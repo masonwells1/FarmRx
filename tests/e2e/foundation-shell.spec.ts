@@ -1762,11 +1762,66 @@ test('Today points to the actual service reminder, task, pass and low product wi
   await product.selectOption('__new__')
   await expect(newName).toBeVisible()
   await page.locator('input[name="quantity"]').fill('2')
+  await page.locator('input[name="vendor"]').fill('Test supplier')
   await newName.fill('   ')
   await page.getByRole('button', { name: 'Save delivery' }).click()
   await expect(newName).toBeFocused()
   await product.selectOption(productA)
   await expect(newName).toBeHidden()
+  expect(unexpected).toEqual([])
+})
+
+test('a second delivery reuses the product just created', async ({ page, context }) => {
+  await seedSession(context)
+  const rows = todayRows(farms[0])
+  const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, rows)
+  const created: string[] = []
+  const deliveries: string[] = []
+  await page.route('**/rest/v1/inventory_products?*', async route => {
+    const request = route.request()
+    if (request.method() === 'GET' && new URL(request.url()).searchParams.has('id')) return fulfillJson(route, [])
+    if (request.method() !== 'POST') return route.fallback()
+    const product = { ...request.postDataJSON(), created_at: now, updated_at: now }
+    expect(product.name).toBe('Sample product')
+    created.push(product.id)
+    rows.inventory_products!.push(product)
+    await fulfillJson(route, [product])
+  })
+  await page.route('**/rest/v1/rpc/save_inventory_receipt_bundle', async route => {
+    const { p_receipt, p_lines: [line] } = route.request().postDataJSON()
+    expect(p_receipt.vendor_name).toBe('Test supplier')
+    deliveries.push(line.product_id)
+    await fulfillJson(route, {
+      receipt: { ...p_receipt, farm_id: farmA, created_at: now, created_by: userId, cancelled_by: null, cancelled_at: null, cancellation_reason: null },
+      lines: [{ ...line, receipt_id: p_receipt.id, inventory_units_per_entered_unit: 1, quantity_in_inventory_unit: line.entered_quantity }],
+    })
+  })
+  await page.goto('/inventory')
+  await page.getByRole('button', { name: 'Receive product' }).click()
+  const product = page.locator('select[name="product"]')
+  const quantity = page.locator('input[name="quantity"]')
+  const vendor = page.locator('input[name="vendor"]')
+  const save = page.getByRole('button', { name: 'Save delivery' })
+  await product.selectOption('__new__')
+  await page.locator('input[name="newName"]').fill('Sample product')
+  await quantity.fill('2')
+  await vendor.fill('   ')
+  await save.click()
+  await expect(vendor).toBeFocused()
+  expect(created).toEqual([])
+  await vendor.fill('Test supplier')
+  await save.click()
+  await expect(page.getByText('Delivery added to your on-hand count.')).toBeVisible()
+  expect(created).toHaveLength(1)
+  await expect(product).toHaveValue(created[0])
+  await expect(page.locator('input[name="newName"]')).toBeHidden()
+  await expect(quantity).toHaveValue('')
+  await quantity.fill('3')
+  await vendor.fill('Test supplier')
+  await save.click()
+  await expect(quantity).toHaveValue('')
+  expect(deliveries).toEqual([created[0], created[0]])
+  expect(created).toHaveLength(1)
   expect(unexpected).toEqual([])
 })
 
@@ -2816,7 +2871,11 @@ test('settlement records a contract delivery once, accepts an advance, and guard
   await expect(panel).toBeVisible()
   await expect(panel.getByText('Check ticket mismatch: 605 load bu vs 600 contract bu')).toBeVisible()
   await expect(panel.getByText(/load has no scale ticket number/)).toHaveCount(1)
-  const settleForm = page.getByRole('heading', { name: 'Record a settlement' }).locator('xpath=..').locator('form')
+  await page.getByRole('link', { name: 'Settlements', exact: true }).click()
+  await expect(panel.getByRole('heading', { name: 'Settlements and delivery schedule' })).toBeInViewport()
+  const settleForm = panel.locator('form').filter({ has: page.getByRole('button', { name: 'Save settlement', includeHidden: true }) })
+  await expect(settleForm).toBeHidden()
+  await panel.getByText('Record a settlement', { exact: true }).click()
   await settleForm.getByLabel('Delivered sale or contract delivery').selectOption(`delivery:${deliveryId}`)
   await settleForm.getByLabel('Wet bushels').fill('600')
   await settleForm.getByLabel('Dry bushels').fill('590')
@@ -2833,7 +2892,8 @@ test('settlement records a contract delivery once, accepts an advance, and guard
   await expect(page.locator('tfoot td[data-label="Value"]')).toContainText('$5,156.45')
   expect((settlementRecordCalls.find((call) => call.rpc === 'save_grain_settlement')!.body.p_settlement as Record<string, unknown>).grain_contract_delivery_id).toBe(deliveryId)
 
-  const paymentForm = page.getByRole('heading', { name: 'Record a buyer payment' }).locator('xpath=..').locator('form')
+  await panel.getByText('Record a buyer payment', { exact: true }).click()
+  const paymentForm = panel.locator('form').filter({ has: page.getByRole('button', { name: 'Save payment' }) })
   const balances = paymentForm.getByLabel('Open settlement')
   await expect(balances.locator('option').filter({ hasText:'$500.00' })).toContainText('River Mill · contract delivery · 2026-10-02')
   await expect(balances.locator('option').filter({ hasText:'$2,752.70' })).toContainText('Prairie Elevator · contract delivery · 2026-10-05')
@@ -2846,6 +2906,12 @@ test('settlement records a contract delivery once, accepts an advance, and guard
   await expect(panel.locator('.grain-settlement-summary')).toContainText('$2,252.70')
   await expect(panel.getByRole('row').filter({ hasText: 'Advance' })).toContainText('Prairie Elevator · contract delivery · 2026-10-05')
   await expect(panel.getByRole('row').filter({ hasText: 'Advance' })).toContainText('$1,000.00')
+  for (const width of [320, 820]) {
+    await page.setViewportSize({ width, height: 844 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+    expect(await panel.locator('input, select, button, summary').evaluateAll(controls =>
+      controls.every(control => control.getBoundingClientRect().height >= 48))).toBe(true)
+  }
   expect(unexpected).toEqual([])
 })
 

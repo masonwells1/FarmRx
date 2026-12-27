@@ -1263,7 +1263,10 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
         <section className="grain-section contracts-card">
           <div className="section-heading">
             <div>
-              <h2>Contracts</h2>
+              <div className="contracts-title">
+                <h2>Contracts</h2>
+                {workspace.capabilities?.grain_settlements && <a href="#grain-settlements-title">Settlements</a>}
+              </div>
               {deliveryIntent && <p>Record the bushels delivered on a contract.</p>}
             </div>
             <SaveReceipt state={receipt} />
