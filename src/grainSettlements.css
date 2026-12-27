@@ -1,3 +1,25 @@
+.grain-page :is(#grain-contracts-title, #grain-plan-title, #grain-settlements-title) { scroll-margin-top: 8rem; }
+.grain-next { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 12px; }
+.grain-next a {
+  flex: 1 1 auto;
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  padding: 8px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 9px;
+  background: var(--light-green);
+  color: var(--deep-green);
+  font-variant-numeric: tabular-nums;
+  text-underline-offset: 3px;
+}
+.grain-page .grain-next a { text-decoration: none; }
+.grain-balance { margin: 0; line-height: 1.45; }
+.grain-next a span:not(:last-child) { color: var(--charcoal); }
+.grain-next a strong { color: #812323; }
+.grain-next a span:last-child, .grain-next a:not(:has(span)) { text-decoration: underline; }
+.grain-settlement-grid .text-action { background: var(--light-green); color: var(--deep-green); }
+.grain-settlement-grid :is(input, select) { min-width: 0; }
 .contracts-title { display: flex; align-items: center; flex-wrap: wrap; gap: 0 16px; }
 .contracts-title a { display: inline-flex; align-items: center; min-height: 48px; color: var(--deep-green); font-weight: 600; }
 .grain-settlements { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 16px; container-type: inline-size; overflow-wrap: anywhere; color: var(--charcoal); }

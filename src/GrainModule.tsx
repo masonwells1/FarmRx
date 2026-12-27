@@ -166,6 +166,12 @@ const contractLabels: Record<GrainContractType, string> = {
   basis: "Basis",
   hta: "HTA",
 };
+function focusGrainSection(id: string) {
+  const heading = document.getElementById(id);
+  heading?.focus({ preventScroll: true });
+  heading?.scrollIntoView({ block: "start" });
+}
+
 // The everyday pages come first, so on a laptop they fit without scrolling the tab strip and on a phone
 // they sit on the first row of pills. Slugs (and so links and bookmarks) are unchanged.
 const GRAIN_TABS = [
@@ -459,8 +465,11 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
   const [attentionQueueKey, setAttentionQueueKey] = useState<string | null>(null);
   const [lastReceiptId, setLastReceiptId] = useState<string | null>(null);
   const receipt = useSaveReceipt(lastReceiptId);
-  const [selectedEstimateId, setSelectedEstimateId] = useState("");
-  const [filterYear, setFilterYear] = useState<number | null>(null);
+  // The app remounts Grain on every tab change. Carry only the selection, then recheck it against this farm's fresh estimates.
+  const location = useLocation();
+  const view = location.state?.kind === "grain-view" ? location.state : null;
+  const [selectedEstimateId, setSelectedEstimateId] = useState<string>(() => typeof view?.estimateId === "string" ? view.estimateId : "");
+  const [filterYear, setFilterYear] = useState<number | null>(() => Number.isInteger(view?.year) ? view.year : null);
   const [editingTarget, setEditingTarget] = useState<{
     month: number;
     year: number;
@@ -484,11 +493,10 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
   const [saleLimits, setSaleLimits] = useState<Record<string, number | null>>({});
   const refreshWriteLock = useRef(createSubmitLock());
   const planLock = useRef(createSubmitLock());
-  const location = useLocation();
   const rawTab = location.pathname.split("/")[2] ?? "";
   // A Today "Grain delivery" tile arrives with a record intent: the contracts tab opens in delivery mode, with the new-sale form
   // set aside so the only entry offered is the delivered bushels on an existing contract.
-  const requestedDelivery = parseTodayRecordIntent(location.state)?.record === "grain_delivery";
+  const requestedDelivery = parseTodayRecordIntent(location.state)?.record === "grain_delivery" || view?.section === "delivery";
   const [dismissedDelivery, setDismissedDelivery] = useState<string | null>(null);
   const deliveryIntent = requestedDelivery && location.key !== dismissedDelivery;
   // Today's grain line arrives with the estimate it summarized, so the Overview opens on that estimate and shows the same numbers.
@@ -504,6 +512,15 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
   ].includes(rawTab)
     ? rawTab
     : "";
+  const jumpTo = useRef(view?.section);
+  useEffect(() => {
+    if (!workspace || !jumpTo.current) return;
+    if (view?.estimateId === selectedEstimateId && workspace.production_estimates.some(row => row.id === selectedEstimateId)) {
+      if (tabPath === "contracts") focusGrainSection(jumpTo.current === "settlements" ? "grain-settlements-title" : "grain-contracts-title");
+      if (tabPath === "plan") focusGrainSection("grain-plan-title");
+    }
+    jumpTo.current = null;
+  }, [workspace, tabPath, selectedEstimateId, view?.estimateId]);
   const farmAccess = useOptionalFarmAccess();
   // Whether this member may write the farm's grain settings. Read through a ref inside refresh, which older closures (the sync-status
   // subscription) keep calling, so a change of access is always seen.
@@ -1032,8 +1049,8 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
       </div>
       <NeedsAttentionList module="grain" queueKey={attentionQueueKey} onChanged={refresh} />
       <SaveReceipt state={receipt} />
-      <SectionTabs base="/grain" tabs={GRAIN_TABS} />
-      <div className="grain-year">
+      <SectionTabs base="/grain" tabs={GRAIN_TABS} state={{ kind: "grain-view", estimateId: selectedEstimate.id, year: viewYear }} />
+      {(yearOptions.length > 1 || tabPath === "loads" || tabPath === "storage") && <div className="grain-year">
         <label>Harvest year
           <select value={viewYear ?? ""} onChange={(event) => {
             const year = Number(event.target.value);
@@ -1053,7 +1070,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
         {viewYear !== null && <span>{tabPath === "storage" ? "Committed and free by harvest year. Physical bins and bid history cover all years." :
           tabPath === "loads" ? "Recent loads by harvest year. Choose the actual source when recording a load." :
           "Harvest year stays with the grain, even when sold later."}</span>}
-      </div>
+      </div>}
       {tabPath === "" && (
         <>
           {shownAlerts.length > 0 && (
@@ -1085,6 +1102,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
                 estimate={estimate}
                 workspace={workspace}
                 services={services}
+                showShortcuts
                 saleLimit={saleLimitForScope(saleLimits, estimate)}
                 saleLimitPersisted={workspace.capabilities?.persisted_settings === true}
                 canWriteSettings={canWriteSettings}
@@ -1138,7 +1156,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
           <section className="grain-section plan-card">
             <div className="section-heading">
               <div>
-                <h2>Monthly marketing plan</h2>
+                <h2 id="grain-plan-title" tabIndex={-1}>Monthly marketing plan</h2>
                 <p>How much of the crop you plan to sell in each month. Each month adds to the ones before it.</p>
               </div>
               <label className="commodity-picker">
@@ -1264,7 +1282,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
           <div className="section-heading">
             <div>
               <div className="contracts-title">
-                <h2>Contracts</h2>
+                <h2 id="grain-contracts-title" tabIndex={-1}>Contracts</h2>
                 {workspace.capabilities?.grain_settlements && <a href="#grain-settlements-title">Settlements</a>}
               </div>
               {deliveryIntent && <p>Record the bushels delivered on a contract.</p>}
@@ -3020,6 +3038,7 @@ export function PositionCard({
   canWriteSettings = true,
   saleLimitError = "",
   onSaleLimitChange,
+  showShortcuts,
   onSaleLimitCommit,
   onSaved,
 }: {
@@ -3031,6 +3050,7 @@ export function PositionCard({
   /** A member who may read but not edit this farm's settings: a farm-saved sale limit is shown, not offered for editing. */
   canWriteSettings?: boolean;
   saleLimitError?: string;
+  showShortcuts?: boolean;
   onSaleLimitChange: (limit: number | null) => void;
   onSaleLimitCommit?: () => void;
   onSaved: () => Promise<void>;
@@ -3074,9 +3094,13 @@ export function PositionCard({
   const [coverageReadFailed, setCoverageReadFailed] = useState(false);
   const scope = scopeOf(estimate);
   useEffect(() => {
+    let active = true;
+    setBreakeven(null);
     void services.profitabilityRepository
       .getBreakeven(scope, workspace.fields)
-      .then(setBreakeven);
+      .then(value => { if (active) setBreakeven(value); })
+      .catch(() => { if (active) setBreakeven(null); });
+    return () => { active = false; };
   }, [
     services,
     scope.farm_id,
@@ -3095,6 +3119,10 @@ export function PositionCard({
   const plannedPrice = manualPlannedPrice(workspace, scope);
   // Cash targets are all-in; no inferred premium is added to target revenue.
   const ledger = settlementSummary(workspace, scope, planDateFor(new Date(), workspace.fields.farm.time_zone));
+  const cropView = { kind: "grain-view", estimateId: estimate.id, year: estimate.crop_year };
+  const toDeliver = ledger.contracts.reduce((total, row) => total + row.remainingBushels, 0);
+  const toSettle = Math.round((ledger.deliveredBushels - ledger.wetBushels) * 100) / 100;
+  const hasDeliveries = workspace.capabilities?.grain_settlements && ledger.deliveredBushels > 0;
   const position = calculateGrainPosition(production, contracts, basis, plannedPrice, ledger.direct, ledger.settledContracts);
   const { basisOpen, futuresOpen, finalBushels, partiallyPricedBushels, outrightOpen, finalRevenue, plannedRevenue } = position;
   const average = finalBushels ? finalRevenue / finalBushels : null;
@@ -3366,6 +3394,24 @@ export function PositionCard({
         {average === null ? "" : ` at ${pricePerBu.format(average)} average`} ·{" "}
         <strong>{bushels.format(outrightOpen)} bu</strong> {position.directBushels ? "uncommitted" : "not under contract"}
       </p>
+      {showShortcuts && (
+        <div className="grain-next">
+          {workspace.capabilities?.contract_deliveries && toDeliver >= 0.005 && (
+            <Link className="text-action" to="/grain/contracts" state={{ ...cropView, section: "delivery" }}>{displayBushels(toDeliver)} bu left to deliver</Link>
+          )}
+          {hasDeliveries ? (
+            <Link className="text-action" to="/grain/contracts" state={{ ...cropView, section: "settlements" }}>
+              {toSettle > 0 && <span>{displayBushels(toSettle)} bu to settle</span>}
+              {ledger.receivableCents > 0 && <span>{money.format(ledger.receivableCents / 100)} still owed</span>}
+              {ledger.overdueCents > 0 && <strong>Includes {money.format(ledger.overdueCents / 100)} past due</strong>}
+              {toSettle <= 0 && ledger.receivableCents === 0 && <span>{money.format(ledger.paidCents / 100)} received</span>}
+              <span>Settlements &amp; payments</span>
+            </Link>
+          ) : toDeliver < 0.005 && (
+            <Link className="text-action" to="/grain/plan" state={{ ...cropView, section: "plan" }}>Marketing plan</Link>
+          )}
+        </div>
+      )}
       {position.directBushels > 0 && <p className="panel-note">Direct buyer sales include {displayBushels(position.directBushels)} bu, with {displayBushels(position.awaitingSettlement)} bu awaiting settlement. Settled gross uses the paid quantity.</p>}
       {/* LD-3: what is actually in the bins for THIS crop year, against what is still owed on this
           crop year's contracts. A line rather than a fourth tile, because GL-3 settled this card at

@@ -72,7 +72,11 @@ function session(id = userId, lineage = `session-${id}`) {
 }
 
 async function seedSession(context: BrowserContext) {
-  await context.addInitScript(({ sessionKey, intentKey, value, intent }) => { localStorage.setItem(intentKey, JSON.stringify(intent)); localStorage.setItem(sessionKey, JSON.stringify(value)) }, {
+  await context.addInitScript(({ sessionKey, intentKey, value, intent }) => {
+    if (window !== window.top) return
+    localStorage.setItem(intentKey, JSON.stringify(intent))
+    localStorage.setItem(sessionKey, JSON.stringify(value))
+  }, {
     sessionKey: `farm-rx-auth:${projectRef}`,
     intentKey: `farm-rx-auth-intent:v1:${projectRef}`,
     value: session(),
@@ -2871,13 +2875,38 @@ test('settlement records a contract delivery once, accepts an advance, and guard
   const otherBalance = { id:'00000000-0000-4000-8000-000000000070', farm_id:farm.id, grain_load_id:null, grain_contract_delivery_id:earlier.id,
     settled_on:'2026-10-03', wet_bushels:100, dry_bushels:100, paid_bushels:100, shrink_bushels:0, price_dollars_per_bu:5, gross_cents:50000,
     checkoff_cents:0, discounts_cents:0, net_cents:50000, payment_due_on:null, note:null, created_at:now }
-  const rows = { production_estimates: [grainRows('production_estimates', farm)![0]!], grain_contracts: [other, contract], grain_contract_deliveries: [earlier, delivery], grain_settlements: [otherBalance], grain_settlement_payments: [], grain_contract_attachments: [], grain_contract_audit: [], grain_loads: [ticket] }
-  const unexpected = await mockSupabase(page, [farm], [], false, 1, ownerProfile, userId, {}, rows)
-  await page.goto('/grain/contracts')
+  const estimate = grainRows('production_estimates', farm)![0]!
+  const nextCrop = { ...estimate, id: '00000000-0000-4000-8000-000000000052', crop_year: 2027 }
+  const rows = { production_estimates: [estimate, nextCrop], grain_contracts: [other, contract], grain_contract_deliveries: [earlier, delivery], grain_settlements: [otherBalance], grain_settlement_payments: [], grain_contract_attachments: [], grain_contract_audit: [], grain_loads: [ticket] }
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  const unexpected = await mockSupabase(page, [farm], [], true, 1, ownerProfile, userId, {}, rows)
+  // A budget outage must not stop a grower collecting payment for last year's crop.
+  await page.route('**/rest/v1/crop_budgets?**', route => route.fulfill({ status: 403, json: { message: 'Budget unavailable' } }))
+  await page.goto('/grain')
+  const crop = page.locator('article.position-card').filter({ hasText: '2026 crop' })
+  const next = page.locator('article.position-card').filter({ hasText: '2027 crop' })
+  await expect(next.getByRole('link', { name: 'Marketing plan' })).toBeVisible()
+  await expect(next).not.toContainText('still owed')
+  await next.getByRole('link', { name: 'Marketing plan' }).click()
+  await expect(page.getByRole('heading', { name: 'Monthly marketing plan' })).toBeInViewport()
+  await expect(page.getByRole('combobox', { name: 'Harvest year', exact: true })).toHaveValue('2027')
+  await page.getByRole('link', { name: 'Overview', exact: true }).click()
+  await expect(next).toBeVisible()
+  await page.getByRole('combobox', { name: 'Harvest year', exact: true }).selectOption('')
+  await expect(crop.getByRole('link', { name: '400 bu left to deliver' })).toBeVisible()
+  const money = crop.getByRole('link', { name: /Settlements & payments/ })
+  await expect(money).toContainText('600 bu to settle')
+  await expect(money).toContainText('$500.00 still owed')
+  await money.click()
   const panel = page.getByRole('region', { name: 'Settlements and delivery schedule' })
+  await expect(panel.getByRole('heading', { name: 'Settlements and delivery schedule' })).toBeInViewport()
+  await expect(page.locator('.contracts-picker select')).toHaveValue(estimate.id)
   await expect(panel).toBeVisible()
   await expect(panel.getByText('Check ticket mismatch: 605 load bu vs 600 contract bu')).toBeVisible()
   await expect(panel.getByText(/load has no scale ticket number/)).toHaveCount(1)
+  await panel.getByText('Settlement history (1)', { exact: true }).click()
+  await expect(panel.getByRole('heading', { name: /Settlement #000070/ })).toBeVisible()
   await page.getByRole('link', { name: 'Settlements', exact: true }).click()
   await expect(panel.getByRole('heading', { name: 'Settlements and delivery schedule' })).toBeInViewport()
   const settleForm = panel.locator('form').filter({ has: page.getByRole('button', { name: 'Save settlement', includeHidden: true }) })
@@ -2904,8 +2933,20 @@ test('settlement records a contract delivery once, accepts an advance, and guard
   const balances = paymentForm.getByLabel('Open settlement')
   await expect(balances.locator('option').filter({ hasText:'$500.00' })).toContainText('River Mill · contract delivery · 2026-10-02')
   await expect(balances.locator('option').filter({ hasText:'$2,752.70' })).toContainText('Prairie Elevator · contract delivery · 2026-10-05')
-  await balances.selectOption(rows.grain_settlements.find(row => row.grain_contract_delivery_id === deliveryId)!.id)
-  await paymentForm.getByLabel('Payment amount ($)').fill('1000.00')
+  const newBalance = rows.grain_settlements.find(row => row.grain_contract_delivery_id === deliveryId)!.id
+  const fillBalance = paymentForm.getByRole('button', { name: 'Use remaining balance' })
+  const amount = paymentForm.getByLabel('Payment amount ($)')
+  await balances.selectOption(otherBalance.id)
+  await fillBalance.click()
+  await expect(amount).toHaveValue('500.00')
+  await balances.selectOption(newBalance)
+  await expect(amount).toHaveValue('')
+  await expect(balances.locator('option:checked')).toContainText('PE-71')
+  await amount.fill('2752.71')
+  await paymentForm.getByRole('button', { name: 'Save payment' }).click()
+  await expect(paymentForm.getByRole('alert')).toContainText('no more than $2,752.70')
+  expect(settlementRecordCalls.filter(call => call.rpc === 'save_grain_settlement_payment')).toHaveLength(0)
+  await amount.fill('1000.00')
   await paymentForm.getByLabel('Payment date').fill('2026-10-10')
   await paymentForm.getByLabel('Type').selectOption('advance')
   await paymentForm.getByRole('button', { name: 'Save payment' }).click()
@@ -2919,6 +2960,32 @@ test('settlement records a contract delivery once, accepts an advance, and guard
     expect(await panel.locator('input, select, button, summary').evaluateAll(controls =>
       controls.every(control => control.getBoundingClientRect().height >= 48))).toBe(true)
   }
+  await page.getByRole('link', { name: 'Overview', exact: true }).click()
+  await expect(page.getByRole('combobox', { name: 'Harvest year', exact: true })).toHaveValue('2026')
+  await expect(money).toContainText('$2,252.70 still owed')
+  await expect(money).not.toContainText('bu to settle')
+  await crop.getByRole('link', { name: '400 bu left to deliver' }).click()
+  await expect(page.getByText('Recording a grain delivery')).toBeVisible()
+  await page.getByRole('link', { name: 'Settlements', exact: true }).click()
+  await expect(panel.getByRole('heading', { name: 'Settlements and delivery schedule' })).toBeInViewport()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await panel.getByText('Record a buyer payment', { exact: true }).click()
+  for (const [id, due] of [[newBalance, '1752.70'], [otherBalance.id, '500.00']]) {
+    await balances.selectOption(id)
+    await fillBalance.click()
+    await expect(amount).toHaveValue(due)
+    await expect(paymentForm.getByLabel('Type')).toHaveValue('payment')
+    await paymentForm.getByRole('button', { name: 'Save payment' }).click()
+    await expect(balances.locator(`option[value="${id}"]`)).toHaveCount(0)
+    await expect(fillBalance).toHaveCount(0)
+  }
+  expect(settlementRecordCalls.filter(call => call.rpc === 'save_grain_settlement_payment')).toHaveLength(3)
+  await page.getByRole('link', { name: 'Overview', exact: true }).click()
+  await expect(money).toContainText('$3,252.70 received')
+  await page.reload()
+  await expect(money).toContainText('$3,252.70 received')
+  await expect(money).not.toContainText('still owed')
+  expect(errors).toEqual([])
   expect(unexpected).toEqual([])
 })
 

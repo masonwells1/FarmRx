@@ -1,5 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { parseExpectedGrainAlertAccess, runWithRetainedExpectedOwnerAccess } from '../_shared/grainAlertAccessFence.ts'
+import { isGrainReminderCurrent, isPlanTargetPriceAlertCurrent } from '../_shared/grainAlertRecheck.ts'
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-farm-rx-expected-user-id, x-farm-rx-access-epochs' }
 const delivered = new Map<string, number>(); const hour = 60*60*1000
@@ -7,7 +8,6 @@ const clean = (value:unknown,max=160) => typeof value==='string' ? value.replace
 const json = (body:unknown,status=200) => new Response(JSON.stringify(body),{status,headers:{...cors,'Content-Type':'application/json'}})
 const uuid = (value:string) => /^[0-9a-f-]{36}$/i.test(value); const email=/^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/
 const dayNumber=(value:string)=>Math.floor(Date.parse(`${value}T00:00:00Z`)/86400000)
-const dateDaysBefore=(value:string,days:number)=>new Date(Date.parse(`${value}T00:00:00Z`)-days*86400000).toISOString().slice(0,10)
 function localDate(timeZone:string){ return new Intl.DateTimeFormat('en-CA',{timeZone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()) }
 
 Deno.serve(async(request)=>{
@@ -34,11 +34,11 @@ Deno.serve(async(request)=>{
       const [{data:target},{data:bid}]=await Promise.all([admin.from('marketing_plan_targets').select('id,target_price,commodity_id,farm_id,crop_year').eq('id',targetId).eq('farm_id',farmId).maybeSingle(),admin.from('cash_bids').select('id,cash_price,commodity_id,farm_id,bid_date,delivery_start,delivery_end').eq('id',observationId).eq('farm_id',farmId).is('feed_source',null).maybeSingle()])
       let eligible=false
       if(target&&bid){const {data,error}=await admin.rpc('cash_bid_eligible_for_crop_year',{p_commodity_id:target.commodity_id,p_crop_year:target.crop_year,p_bid_date:bid.bid_date,p_delivery_start:bid.delivery_start,p_delivery_end:bid.delivery_end});if(error)throw error;eligible=data===true}
-      if(!target||!bid||!eligible||bid.cash_price===null||bid.cash_price<target.target_price||bid.commodity_id!==target.commodity_id||bid.bid_date<dateDaysBefore(today,2)||bid.bid_date>today) return json({error:'Alert is no longer current.'},409)
+      if(!target||!bid||!isPlanTargetPriceAlertCurrent({targetPrice:target.target_price,targetCommodityId:target.commodity_id,bidPrice:bid.cash_price,bidCommodityId:bid.commodity_id,bidDate:bid.bid_date,deliveryEligible:eligible,today,now:new Date()})) return json({error:'Alert is no longer current.'},409)
       subject='Farm Rx price target reached'; message=`A saved cash-price target was reached for ${clean(target.commodity_id,80)}.`
     }
-    if(kind==='target_deadline'){ const targetId=clean(body.targetId,36); const {data:target}=await admin.from('marketing_plan_targets').select('id,deadline,commodity_id').eq('id',targetId).eq('farm_id',farmId).maybeSingle(); if(!target?.deadline) return json({error:'Alert is no longer current.'},409); subject='Farm Rx marketing deadline'; message=`A saved marketing deadline is coming up for ${clean(target.commodity_id,80)}.` }
-    if(kind==='usda_report'){ const reportId=clean(body.reportId,36); const {data:report}=await admin.from('usda_report_dates').select('id,report_name,report_date').eq('id',reportId).maybeSingle(); if(!report) return json({error:'Alert is no longer current.'},409); subject='Farm Rx USDA report reminder'; message=`${clean(report.report_name,100)} is scheduled for ${clean(report.report_date,10)}.` }
+    if(kind==='target_deadline'){ const targetId=clean(body.targetId,36); const {data:target}=await admin.from('marketing_plan_targets').select('id,deadline,commodity_id').eq('id',targetId).eq('farm_id',farmId).maybeSingle(); if(!target||!isGrainReminderCurrent(target.deadline,today)) return json({error:'Alert is no longer current.'},409); subject='Farm Rx marketing deadline'; message=`A saved marketing deadline is coming up for ${clean(target.commodity_id,80)}.` }
+    if(kind==='usda_report'){ const reportId=clean(body.reportId,36); const {data:report}=await admin.from('usda_report_dates').select('id,report_name,report_date').eq('id',reportId).maybeSingle(); if(!report||!isGrainReminderCurrent(report.report_date,today)) return json({error:'Alert is no longer current.'},409); subject='Farm Rx USDA report reminder'; message=`${clean(report.report_name,100)} is scheduled for ${clean(report.report_date,10)}.` }
     if(kind.startsWith('marketing_')){
       const ruleId=clean(body.ruleId,36); if(!uuid(ruleId)) return json({error:'Invalid alert.'},400)
       const [{data:rule,error:ruleError},{data:state}]=await Promise.all([admin.from('marketing_alert_rules').select('id,rule_type,active,crop_year,commodity_id,operating_entity_id,enterprise_label,threshold,direction,remind_on').eq('id',ruleId).eq('farm_id',farmId).maybeSingle(),admin.from('alert_rule_states').select('is_condition_true').eq('rule_id',ruleId).maybeSingle()]); if(ruleError) throw ruleError

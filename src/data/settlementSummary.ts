@@ -18,6 +18,8 @@ export function settlementGross(paid: number, price: number) {
   const rate = Math.round(price * 10000)
   if (qty / 100 !== paid || rate / 10000 !== price || qty < 0 || rate < 0 ||
     !Number.isSafeInteger(qty) || !Number.isSafeInteger(rate)) throw new Error('Use two decimals for bushels and up to four for the price.')
+  // grain_settlements.price_dollars_per_bu is numeric(12,4), even for a small paid quantity.
+  if (price >= 100_000_000) throw new Error('Check the price per bushel. It has too many digits.')
   const cents = Number((BigInt(qty) * BigInt(rate) + 5000n) / 10000n)
   if (!Number.isSafeInteger(cents)) throw new Error('Settlement amount too large.')
   return cents

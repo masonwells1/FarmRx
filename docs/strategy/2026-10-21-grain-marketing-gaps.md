@@ -43,6 +43,10 @@ alert checks the bid against the harvest year.
 - Contract fees, landlord shares, discounts, and checkoff are shown separately. Receivables cover
   recorded settlements only. Signed-contract alerts continue to use contract quantities.
   The lender report shows whole-farm bins even for an operating entity.
+- On Grain Overview, open the crop you want to work on. The amount left to deliver opens its
+  contracts. Settlements & payments shows how much is still owed for settled grain and which
+  deliveries need a statement. Switching Grain tabs keeps the selected crop and harvest year.
+  Use remaining balance fills the payment amount. Save payment records it.
 - Prices and corrections, document actions, settlement and payment entry require a connection.
   Record a separate advance or payment for each settlement. Check the original statement first
   because recorded settlements and payments are append-only.
