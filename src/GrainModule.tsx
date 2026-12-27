@@ -166,14 +166,14 @@ const contractLabels: Record<GrainContractType, string> = {
   basis: "Basis",
   hta: "HTA",
 };
-// The everyday pages come first, so on a laptop they fit without scrolling the tab strip and on a phone
-// they sit on the first row of pills. Slugs (and so links and bookmarks) are unchanged.
 function focusGrainSection(id: string) {
   const heading = document.getElementById(id);
   heading?.focus({ preventScroll: true });
   heading?.scrollIntoView({ block: "start" });
 }
 
+// The everyday pages come first, so on a laptop they fit without scrolling the tab strip and on a phone
+// they sit on the first row of pills. Slugs (and so links and bookmarks) are unchanged.
 const GRAIN_TABS = [
   { slug: "", label: "Overview" },
   { slug: "contracts", label: "Contracts" },
@@ -515,12 +515,12 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
   const jumpTo = useRef(view?.section);
   useEffect(() => {
     if (!workspace || !jumpTo.current) return;
-    if (workspace.production_estimates.some(row => row.id === selectedEstimateId)) {
+    if (view?.estimateId === selectedEstimateId && workspace.production_estimates.some(row => row.id === selectedEstimateId)) {
       if (tabPath === "contracts") focusGrainSection(jumpTo.current === "settlements" ? "grain-settlements-title" : "grain-contracts-title");
       if (tabPath === "plan") focusGrainSection("grain-plan-title");
     }
     jumpTo.current = null;
-  }, [workspace, tabPath, selectedEstimateId]);
+  }, [workspace, tabPath, selectedEstimateId, view?.estimateId]);
   const farmAccess = useOptionalFarmAccess();
   // Whether this member may write the farm's grain settings. Read through a ref inside refresh, which older closures (the sync-status
   // subscription) keep calling, so a change of access is always seen.

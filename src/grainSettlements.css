@@ -13,6 +13,8 @@
   font-variant-numeric: tabular-nums;
   text-underline-offset: 3px;
 }
+.grain-page .grain-next a { text-decoration: none; }
+.grain-balance { margin: 0; line-height: 1.45; }
 .grain-next a span:not(:last-child) { color: var(--charcoal); }
 .grain-next a strong { color: #812323; }
 .grain-next a span:last-child, .grain-next a:not(:has(span)) { text-decoration: underline; }

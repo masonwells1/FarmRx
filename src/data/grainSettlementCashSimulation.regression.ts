@@ -50,4 +50,3 @@ try {
 } finally {
   if (previousStorage) Object.defineProperty(globalThis, 'localStorage', previousStorage); else delete (globalThis as { localStorage?: unknown }).localStorage
 }
-

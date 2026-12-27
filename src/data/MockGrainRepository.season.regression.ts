@@ -1,10 +1,10 @@
-import { MockGrainRepository } from './MockGrainRepository'
+import { MockGrainRepository, writeGrainEnvelope } from './MockGrainRepository'
 import { fieldsSeedForRegression } from './MockFieldsRepository'
 import { activeProductionForScope, type GrainContract, type GrainData, type GrainLoadDraft, type GrainSettlement, type GrainSettlementPayment, type PositionScope, type ProductionEstimate } from './grain'
 import { deriveBinOnHand } from './binLedger'
 import { marketingPlanRows } from './grainMarketingPlan'
 import { settlementSummary } from './settlementSummary'
-import { writeGrainEnvelope } from './MockGrainRepository'
+import { evaluateGrainAlerts } from './grainAlerts'
 import type { FieldsRepository } from './fields'
 
 function assert(condition: unknown, message: string): asserts condition { if (!condition) throw new Error(message) }
@@ -28,7 +28,7 @@ async function run() {
       production_estimates: seeded.production_estimates.filter((row) => row.crop_year !== 2027 || row.commodity_id !== 'corn_yellow'),
       grain_contracts: seeded.grain_contracts.filter((row) => row.crop_year !== 2027 || row.commodity_id !== 'corn_yellow'),
       marketing_plan_targets: seeded.marketing_plan_targets.filter((row) => row.crop_year !== 2027 || row.commodity_id !== 'corn_yellow'),
-      insurance_units: seeded.insurance_units.filter((row) => row.crop_year !== 2027 || row.commodity_id !== 'corn_yellow'),
+      cash_bids: [], insurance_units: seeded.insurance_units.filter((row) => row.crop_year !== 2027 || row.commodity_id !== 'corn_yellow'),
       grain_contract_deliveries: [], grain_loads: [], grain_settlements: [], grain_settlement_payments: [], bin_transactions: [],
     }
     localStorage.setItem('farm-rx-local-data', writeGrainEnvelope(null, cleanSeason))
@@ -38,22 +38,11 @@ async function run() {
     let workspace = await repository.getData()
     let savedEstimate = workspace.production_estimates.find((row) => row.id === estimate.id)!
     assert(savedEstimate.planted_acres === 10 && savedEstimate.expected_bushels === 1900 && activeProductionForScope(workspace, scope) === 1900, 'Ten acres at 190 bu/ac must retain 1,900 projected bushels.')
-    await repository.reconcileHarvestActual(savedEstimate, 1800)
-    workspace = await repository.getData()
-    savedEstimate = workspace.production_estimates.find((row) => row.id === estimate.id)!
-    assert(savedEstimate.expected_bushels === 1900 && savedEstimate.actual_bushels === 1800 && activeProductionForScope(workspace, scope) === 1800, 'Harvest actual must drive this season while preserving the 1,900-bu projection.')
 
     await repository.replaceMarketingPlanTargets(scope, [
       { ...scope, id: id(9003), target_month: '2027-10-01', target_pct_of_production: 60, target_price: 4.75, breakeven_relative_pct: null, deadline: null, notes: null, created_at: stamp, updated_at: stamp },
       { ...scope, id: id(9004), target_month: '2027-11-01', target_pct_of_production: 40, target_price: 5.125, breakeven_relative_pct: null, deadline: null, notes: null, created_at: stamp, updated_at: stamp },
     ])
-
-    const contract: GrainContract = { ...scope, id: id(9005), contract_type: 'forward_cash', buyer: 'North Elevator', bushels: 1000, futures_price: null, basis: null, cash_price: 4.75, delivery_start: '2027-10-01', delivery_end: '2027-11-30', contract_number: 'SEASON-2027-01', premium_cents_per_bu: 0, sale_date: '2027-10-01', futures_month: null, pricing_deadline: null, delivery_location: 'North scale', fee_cents: 0, marketing_type: null, minimum_price: null, deferred_payment_date: null, landlord_name: null, landlord_share_pct: null, notes: null, created_at: stamp, updated_at: stamp }
-    await repository.saveContract(contract)
-    const contractBeforeCorrection = (await repository.getData()).grain_contracts.find((row) => row.id === contract.id)!
-    await repository.amendContract(contractBeforeCorrection, { id: id(9006), kind: 'correct', reason: 'Use the scale ticket sale date', crop_year: 2027, value: null, sale_date: '2027-10-02' })
-    const amended = (await repository.getData()).grain_contracts.find((row) => row.id === contract.id)!
-    assert(amended.sale_date === '2027-10-02' && amended.marketing_history?.length === 1, 'The contract amendment must retain its corrected October sale date and audit history.')
 
     const binId = id(9007)
     await repository.upsertGrainBin({ id: binId, farm_id: fields.farm.id, name: '2027 Season Bin', capacity_bu: 2500, location_type: 'on_farm', location_name: 'North farm', notes: null, moisture_pct: null, moisture_checked_on: null, created_at: stamp, updated_at: stamp })
@@ -62,6 +51,26 @@ async function run() {
     await repository.saveLoad(id(9009), draft({ load_date: '2027-09-16', net_bushels: '800', ticket_number: 'FIELD-800' }))
     workspace = await repository.getData()
     assert(received.effect_bin_in && received.effect_harvest && deriveBinOnHand(undefined, workspace.bin_transactions.filter((row) => row.grain_bin_id === binId)).onHand === 1800, 'The two field tickets must add exactly 1,800 bushels to the 2027 bin lot.')
+
+    await repository.reconcileHarvestActual(savedEstimate, 1800)
+    workspace = await repository.getData()
+    savedEstimate = workspace.production_estimates.find((row) => row.id === estimate.id)!
+    assert(savedEstimate.expected_bushels === 1900 && savedEstimate.actual_bushels === 1800 && activeProductionForScope(workspace, scope) === 1800, 'Harvest actual must drive this season while preserving the 1,900-bu projection.')
+
+    const targetBid = { id: id(9021), farm_id: fields.farm.id, commodity_id: scope.commodity_id, elevator: 'North Elevator',
+      bid_date: '2027-10-01', basis: -0.20, cash_price: 4.75, delivery_start: '2027-10-01', delivery_end: '2027-10-31',
+      notes: null, feed_source: null, feed_report_id: null, feed_geography: null, created_at: stamp, updated_at: stamp }
+    await repository.saveCashBid(targetBid)
+    const alerts = evaluateGrainAlerts(await repository.getData(), new Date('2027-10-01T15:00:00Z'))
+    assert(alerts.some(alert => alert.targetId === id(9003) && alert.observationId === targetBid.id)
+      && !alerts.some(alert => alert.targetId === id(9004)), 'The October bid meets the October target only.')
+
+    const contract: GrainContract = { ...scope, id: id(9005), contract_type: 'forward_cash', buyer: 'North Elevator', bushels: 1000, futures_price: null, basis: null, cash_price: 4.75, delivery_start: '2027-10-01', delivery_end: '2027-11-30', contract_number: 'SEASON-2027-01', premium_cents_per_bu: 0, sale_date: '2027-10-01', futures_month: null, pricing_deadline: null, delivery_location: 'North scale', fee_cents: 0, marketing_type: null, minimum_price: null, deferred_payment_date: null, landlord_name: null, landlord_share_pct: null, notes: null, created_at: stamp, updated_at: stamp }
+    await repository.saveContract(contract)
+    const contractBeforeCorrection = (await repository.getData()).grain_contracts.find((row) => row.id === contract.id)!
+    await repository.amendContract(contractBeforeCorrection, { id: id(9006), kind: 'correct', reason: 'Use the scale ticket sale date', crop_year: 2027, value: null, sale_date: '2027-10-02' })
+    const amended = (await repository.getData()).grain_contracts.find((row) => row.id === contract.id)!
+    assert(amended.sale_date === '2027-10-02' && amended.marketing_history?.length === 1, 'The contract amendment must retain its corrected October sale date and audit history.')
 
     const binDelivery = (bushels: string, date: string, ticket: string) => draft({ load_date: date, origin_kind: 'bin', origin_grain_bin_id: binId, origin_crop_assignment_id: '', origin_crop_year: '2027', origin_commodity_id: 'corn_yellow', destination_kind: 'contract', destination_buyer: '', destination_grain_contract_id: contract.id, destination_grain_bin_id: '', sale_kind: 'contract', net_bushels: bushels, ticket_number: ticket, effect_bin_out: true, effect_bin_in: false, effect_contract_delivery: true, effect_harvest: false })
     const firstDeliveryLoad = await repository.saveLoad(id(9010), binDelivery('600', '2027-10-02', 'CONTRACT-600'))
