@@ -257,6 +257,9 @@ export class SupabaseGrainDataGateway implements GrainDataGateway {
       return optimisticSave('grain_contracts', farmId, value.id, { ...contractColumns(value, false), farm_id: farmId }, value.updated_at, context)
     }
   }
+  // Supabase Storage uses the shared fetch in src/lib/supabaseClient.ts. It sets the
+  // farm access epochs and expected user on /storage/v1/ for upload, signing and removal.
+  // These are checked on actual browser requests in the purchase contract journey.
   async uploadContractAttachment(farmId: string, contractId: string, file: File, context: FarmOperationContext) {
     const allowed = new Set(['application/pdf', 'image/jpeg', 'image/png'])
     if (!allowed.has(file.type) || file.size < 1 || file.size > 15 * 1024 * 1024) throw new Error('Choose a PDF, JPEG, or PNG file no larger than 15 MB.')

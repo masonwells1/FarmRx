@@ -2958,5 +2958,12 @@ test('purchase contract entry persists sale terms and private contract documents
   await document.getByRole('button', { name: 'Cancel unfinished upload' }).click()
   await expect.poll(() => attachmentRows.length).toBe(0)
   expect(objectExists).toBe(false)
+  // The shared client must also add both headers on retries, removal and cancellation.
+  const removals = storageCalls.filter(call => call.method === 'DELETE')
+  expect(removals.length).toBeGreaterThanOrEqual(3)
+  for (const call of removals) {
+    expect(call.headers['x-farm-rx-expected-user-id']).toBe(userId)
+    expect(call.headers['x-farm-rx-access-epochs']).toContain(farm.id)
+  }
   expect(unexpected).toEqual([])
 })
