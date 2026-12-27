@@ -184,3 +184,129 @@ reset role;
 select set_config('request.headers','',false);
 select set_config('request.jwt.claims','',false);
 select 'GRAIN_FINANCE_GATE_DISPOSABLE_PASS' as result;
+
+-- ------------------------------------------------- 4. contract terms and price truth (20261227010000)
+\set DP '''00000000-0000-4000-8000-0000000fb020'''
+\set MIN '''00000000-0000-4000-8000-0000000fb021'''
+\set DEF '''00000000-0000-4000-8000-0000000fb022'''
+\set DOC '''00000000-0000-4000-8000-0000000fb025'''
+\set DOC2 '''00000000-0000-4000-8000-0000000fb026'''
+
+select set_config('request.jwt.claims','{"role":"service_role"}',false);
+insert into public.grain_contracts(id,farm_id,crop_year,commodity_id,contract_type,buyer,bushels,cash_price,
+  sale_date,futures_month,pricing_deadline,delivery_location,fee_cents,marketing_type,minimum_price,
+  deferred_payment_date,landlord_name,landlord_share_pct)
+values
+  (:DP,:FRM,2026,'corn_yellow','forward_cash','Gate Elevator',12000,null,'2026-07-13','2026-12-01','2026-11-15','Olney',125,'delayed_price',null,null,'Landlord A',25),
+  (:MIN,:FRM,2026,'corn_yellow','forward_cash','Gate Elevator',8000,null,'2026-07-13','2026-12-01',null,'Olney',0,'minimum_price',3.75,null,null,null),
+  (:DEF,:FRM,2026,'corn_yellow','forward_cash','Gate Elevator',4000,4.50,'2026-07-13',null,null,'Olney',0,'deferred_payment',null,'2027-01-15',null,null);
+
+do $$
+declare v_failed boolean;
+begin
+  if not exists (select 1 from public.grain_contracts where id='00000000-0000-4000-8000-0000000fb020'
+      and cash_price is null and marketing_type='delayed_price' and sale_date='2026-07-13'
+      and futures_month='2026-12-01' and pricing_deadline='2026-11-15' and fee_cents=125
+      and landlord_name='Landlord A' and landlord_share_pct=25)
+    then raise exception 'the unpriced delayed-price contract or its optional terms were not retained'; end if;
+  if not exists (select 1 from public.grain_contracts where id='00000000-0000-4000-8000-0000000fb021'
+      and cash_price is null and marketing_type='minimum_price' and minimum_price=3.75 and bushels=8000)
+    then raise exception 'the unpriced minimum-price contract or gross bushels were not retained'; end if;
+  if not exists (select 1 from public.grain_contracts where id='00000000-0000-4000-8000-0000000fb022'
+      and cash_price=4.50 and marketing_type='deferred_payment' and deferred_payment_date='2027-01-15')
+    then raise exception 'the priced deferred-payment terms were not retained'; end if;
+
+  v_failed := false;
+  begin
+    insert into public.grain_contracts(id,farm_id,crop_year,commodity_id,contract_type,buyer,bushels,cash_price)
+    values ('00000000-0000-4000-8000-0000000fb023','00000000-0000-4000-8000-0000000fa010',2026,'corn_yellow','forward_cash','Gate Elevator',1000,null);
+  exception when check_violation then v_failed := true; end;
+  if not v_failed then raise exception 'an ordinary unpriced forward cash contract passed the price check'; end if;
+
+  v_failed := false;
+  begin
+    insert into public.grain_contracts(id,farm_id,crop_year,commodity_id,contract_type,buyer,bushels,cash_price,marketing_type,minimum_price)
+    values ('00000000-0000-4000-8000-0000000fb024','00000000-0000-4000-8000-0000000fa010',2026,'corn_yellow','forward_cash','Gate Elevator',1000,null,'minimum_price',null);
+  exception when check_violation then v_failed := true; end;
+  if not v_failed then raise exception 'an unpriced minimum-price contract without its floor passed validation'; end if;
+end $$;
+
+-- ------------------------------------------------- 5. document metadata, private access, and storage linkage
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"00000000-0000-4000-8000-0000000fa001"}',false);
+select set_config('request.headers',jsonb_build_object('x-farm-rx-expected-user-id','00000000-0000-4000-8000-0000000fa001','x-farm-rx-access-epochs',jsonb_build_object('00000000-0000-4000-8000-0000000fa010',1)::text)::text,false);
+set role authenticated;
+insert into storage.objects(bucket_id,name,owner,metadata)
+values ('farm-rx-grain-contracts','00000000-0000-4000-8000-0000000fa010/00000000-0000-4000-8000-0000000fb020/00000000-0000-4000-8000-0000000fb025.pdf','00000000-0000-4000-8000-0000000fa001','{"mimetype":"application/pdf","size":100}'::jsonb);
+-- A second upload under the same valid contract path has no metadata row and must not be readable.
+insert into storage.objects(bucket_id,name,owner,metadata)
+values ('farm-rx-grain-contracts','00000000-0000-4000-8000-0000000fa010/00000000-0000-4000-8000-0000000fb020/00000000-0000-4000-8000-0000000fb026.pdf','00000000-0000-4000-8000-0000000fa001','{"mimetype":"application/pdf","size":100}'::jsonb);
+insert into public.grain_contract_attachments(id,farm_id,grain_contract_id,object_path,file_name,content_type,size_bytes)
+values (:DOC,:FRM,:DP,'00000000-0000-4000-8000-0000000fa010/00000000-0000-4000-8000-0000000fb020/00000000-0000-4000-8000-0000000fb025.pdf','signed-contract.pdf','application/pdf',100);
+do $$
+begin
+  if (select count(*) from public.grain_contract_attachments where id='00000000-0000-4000-8000-0000000fb025')<>1
+    then raise exception 'the farm owner could not read private contract document metadata'; end if;
+  if (select count(*) from storage.objects where bucket_id='farm-rx-grain-contracts' and name='00000000-0000-4000-8000-0000000fa010/00000000-0000-4000-8000-0000000fb020/00000000-0000-4000-8000-0000000fb025.pdf')<>1
+    then raise exception 'the linked storage object was not readable by its authorized farm owner'; end if;
+  if (select count(*) from storage.objects where bucket_id='farm-rx-grain-contracts' and name='00000000-0000-4000-8000-0000000fa010/00000000-0000-4000-8000-0000000fb020/00000000-0000-4000-8000-0000000fb026.pdf')<>0
+    then raise exception 'a storage object without contract metadata was readable'; end if;
+end $$;
+
+-- A farmer without financial access can neither read the attachment metadata/object nor attach a second file.
+reset role;
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"00000000-0000-4000-8000-0000000fa002"}',false);
+select set_config('request.headers',jsonb_build_object('x-farm-rx-expected-user-id','00000000-0000-4000-8000-0000000fa002','x-farm-rx-access-epochs',jsonb_build_object('00000000-0000-4000-8000-0000000fa010',1)::text)::text,false);
+set role authenticated;
+do $$
+declare v_failed boolean;
+begin
+  if (select count(*) from public.grain_contract_attachments where id='00000000-0000-4000-8000-0000000fb025')<>0
+    then raise exception 'a worker without financial access read private contract metadata'; end if;
+  if (select count(*) from storage.objects where bucket_id='farm-rx-grain-contracts' and name='00000000-0000-4000-8000-0000000fa010/00000000-0000-4000-8000-0000000fb020/00000000-0000-4000-8000-0000000fb025.pdf')<>0
+    then raise exception 'a worker without financial access read a private storage object'; end if;
+  v_failed := false;
+  begin
+    insert into public.grain_contract_attachments(id,farm_id,grain_contract_id,object_path,file_name,content_type,size_bytes)
+    values ('00000000-0000-4000-8000-0000000fb026','00000000-0000-4000-8000-0000000fa010','00000000-0000-4000-8000-0000000fb021','00000000-0000-4000-8000-0000000fa010/00000000-0000-4000-8000-0000000fb021/00000000-0000-4000-8000-0000000fb026.png','floor.png','image/png',100);
+  exception when insufficient_privilege then v_failed := true; end;
+  if not v_failed then raise exception 'a worker without financial access attached a private contract document'; end if;
+end $$;
+
+-- A financial worker may read, but cannot access an object linked under a different contract path.
+reset role;
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"00000000-0000-4000-8000-0000000fa003"}',false);
+select set_config('request.headers',jsonb_build_object('x-farm-rx-expected-user-id','00000000-0000-4000-8000-0000000fa003','x-farm-rx-access-epochs',jsonb_build_object('00000000-0000-4000-8000-0000000fa010',1)::text)::text,false);
+set role authenticated;
+do $$
+begin
+  if (select count(*) from public.grain_contract_attachments where id='00000000-0000-4000-8000-0000000fb025')<>1
+    then raise exception 'a financial worker could not read private contract metadata'; end if;
+  if not public.request_has_farm_access_epoch('00000000-0000-4000-8000-0000000fa010')
+    then raise exception 'a current farm access epoch was refused'; end if;
+end $$;
+
+-- Storage and metadata writes both reject a stale epoch even when membership and financial access remain active.
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"00000000-0000-4000-8000-0000000fa003"}',false);
+select set_config('request.headers',jsonb_build_object('x-farm-rx-expected-user-id','00000000-0000-4000-8000-0000000fa003','x-farm-rx-access-epochs',jsonb_build_object('00000000-0000-4000-8000-0000000fa010',0)::text)::text,false);
+do $$
+declare v_failed boolean;
+begin
+  if public.request_has_farm_access_epoch('00000000-0000-4000-8000-0000000fa010')
+    then raise exception 'a stale farm access epoch was accepted'; end if;
+  v_failed := false;
+  begin
+    insert into public.grain_contract_attachments(id,farm_id,grain_contract_id,object_path,file_name,content_type,size_bytes)
+    values ('00000000-0000-4000-8000-0000000fb026','00000000-0000-4000-8000-0000000fa010','00000000-0000-4000-8000-0000000fb021','00000000-0000-4000-8000-0000000fa010/00000000-0000-4000-8000-0000000fb021/00000000-0000-4000-8000-0000000fb026.png','floor.png','image/png',100);
+  exception when others then v_failed := true; end;
+  if not v_failed then raise exception 'a stale epoch wrote contract attachment metadata'; end if;
+  v_failed := false;
+  begin
+    insert into storage.objects(bucket_id,name,owner,metadata)
+    values ('farm-rx-grain-contracts','00000000-0000-4000-8000-0000000fa010/00000000-0000-4000-8000-0000000fb021/00000000-0000-4000-8000-0000000fb026.png','00000000-0000-4000-8000-0000000fa003','{"mimetype":"image/png","size":100}'::jsonb);
+  exception when others then v_failed := true; end;
+  if not v_failed then raise exception 'a stale epoch wrote a contract storage object'; end if;
+end $$;
+reset role;
+select set_config('request.headers','',false);
+select set_config('request.jwt.claims','',false);
+select 'GRAIN_CONTRACT_DETAILS_DISPOSABLE_PASS' as result;
