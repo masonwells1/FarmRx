@@ -92,8 +92,13 @@ declare
   v_dry_used numeric;
 begin
   if auth.uid() is null or public.request_uses_service_role() or not public.can_edit_farm(p_farm_id) or not public.can_read_private_financials(p_farm_id) then raise exception 'you do not have permission to record a grain settlement'; end if;
+  perform public.assert_current_farm_access_epoch(p_farm_id);
+  if v_wet <> round(v_wet,2) or v_dry <> round(v_dry,2) or v_paid <> round(v_paid,2) or v_price <> round(v_price,4)
+     or v_price::text in ('NaN','Infinity') or v_wet::text in ('NaN','Infinity') or v_dry::text in ('NaN','Infinity') or v_paid::text in ('NaN','Infinity')
+     then raise exception 'use two decimals for bushels and up to four for dollars per bushel'; end if;
   if v_id is null or ((v_load_id is null) = (v_delivery_id is null)) or v_on is null or v_wet is null or v_wet <= 0 or v_dry is null or v_dry <= 0 or v_dry > v_wet or v_paid is null or v_paid < 0 or v_paid > v_dry or v_price is null or v_price < 0 or v_checkoff < 0 or v_discounts < 0 or length(coalesce(v_note, '')) > 4000 then raise exception 'check the settlement fields'; end if;
   v_gross := round(v_paid * v_price * 100)::bigint;
+  if v_gross > 9007199254740991 then raise exception 'settlement too large'; end if;
   if v_gross < v_checkoff + v_discounts then raise exception 'checkoff and discounts cannot exceed the settlement'; end if;
   if v_load_id is not null then
     select * into v_load from public.grain_loads where id=v_load_id and farm_id=p_farm_id and voided_at is null for update;
@@ -135,6 +140,7 @@ declare
   v_paid bigint;
 begin
   if auth.uid() is null or public.request_uses_service_role() or not public.can_edit_farm(p_farm_id) or not public.can_read_private_financials(p_farm_id) then raise exception 'you do not have permission to record a grain payment'; end if;
+  perform public.assert_current_farm_access_epoch(p_farm_id);
   if v_id is null or v_settlement_id is null or v_on is null or v_amount is null or v_amount <= 0 or v_kind not in ('advance','payment') or length(coalesce(v_note,'')) > 4000 then raise exception 'check the payment fields'; end if;
   select * into v_settlement from public.grain_settlements where id=v_settlement_id and farm_id=p_farm_id for update;
   if not found then raise exception 'that settlement does not belong to this farm'; end if;

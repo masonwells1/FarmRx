@@ -47,7 +47,7 @@ export function averagePriceNeeded(production: number, plantedAcres: number | nu
   return (breakevenPerBu * production + profitPerAcre * (plantedAcres ?? 0) - pricedRevenue) / remainingBushels
 }
 
-export type LenderReportTotals = { committedBushels: number; inBinBushels: number; deliveredUnpricedBushels: number; grossCents?: number; deductionsCents?: number; netCents?: number; paidCents?: number; receivableCents?: number; overdueCents?: number }
+export type LenderReportTotals = { asOf?: string; basis?: string; fees?: number; shares?: number; wholeFarmBins?: boolean; directBushels?: number; committedBushels: number; inBinBushels: number; deliveredUnpricedBushels: number; grossCents?: number; deductionsCents?: number; netCents?: number; paidCents?: number; receivableCents?: number; overdueCents?: number }
 
 export function lenderReportCsv(label: string, cropYear: number, production: number, plan: ReturnType<typeof marketingPlanRows>, totals?: LenderReportTotals) {
   const cell = (value: string | number) => {
@@ -58,10 +58,13 @@ export function lenderReportCsv(label: string, cropYear: number, production: num
   const lines = [
     ['Farm Rx grain position', label],
     ['Crop year', cropYear],
-    ['Production basis', 'Current projected or actual production estimate'],
+    ['Production basis', totals?.basis ?? 'Current projected or actual production estimate'],
+    ...(totals?.asOf ? [['As of',totals.asOf],['Direct buyer sales by load date (bu)',totals.directBushels ?? 0],
+      ['Contract fees (cents, shown separately)', totals.fees ?? 0], ['Landlord bushels included in commitments',totals.shares ?? 0],
+      ['Pricing assumptions', 'Gross priced lots plus settled direct sales. Delivery estimates apply priced portions first. Receivables cover recorded settlements only.']] : []),
     ['Production bushels', production],
     ['Dated commitments including direct sales', plan.datedBushels],
-    ...(totals ? [['Undelivered contractual bushels', totals.committedBushels], ['In-bin bushels', totals.inBinBushels], ['Delivered without a final price', totals.deliveredUnpricedBushels]] : []),
+    ...(totals ? [['Undelivered contractual bushels', totals.committedBushels], [totals.wholeFarmBins ? 'In-bin bushels (whole farm)' : 'In-bin bushels', totals.inBinBushels], ['Delivered without a final price', totals.deliveredUnpricedBushels]] : []),
     ['Contracts with no sale date (excluded from monthly actuals)', plan.unknownDateBushels],
     ['Contracts outside displayed calendar (excluded from monthly actuals)', plan.outsideWindowBushels],
     ['Gross value of priced contract lots and direct sales (not settlement or payment balance)', plan.pricedRevenue],

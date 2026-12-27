@@ -18,6 +18,8 @@ import { getModuleSyncStatus, subscribeSyncStatus, type SyncState } from "./data
 import { useOptionalFarmAccess } from "./auth/FarmAccessContext";
 import { canEditFarmModule } from "./auth/farmContext";
 import { normalizeGrainSaleLimit, stableGrainSaleLimitId } from "./data/grainSettings";
+import { GrainSettlements } from "./GrainSettlements";
+import { directSaleBushels, settlementSummary } from "./data/settlementSummary";
 import { averagePriceNeeded, lenderReportCsv, marketingCalendar, marketingPlanRows, replaceCalendarYearTargets, targetForMarketingMonth } from "./data/grainMarketingPlan";
 // `base` is the row the editing session started from (the version the commit sends, so a row changed elsewhere conflicts);
 // `sent` is the last value this browser saved for the scope, kept so a replayed row of this browser's own is recognised.
@@ -1405,6 +1407,10 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
           )}
         </section>
       )}
+      {tabPath === "contracts" && workspace.capabilities?.grain_settlements && (
+        <GrainSettlements key={selectedEstimate.id} estimate={selectedEstimate} workspace={workspace} services={services}
+          canWrite={canWriteSettings} onSaved={async () => { await refresh(true); whisper(); }} />
+      )}
       {tabPath === "loads" && (
         <LoadsTab viewYear={viewYear} workspace={workspace} services={services} onSaved={refresh} canManageFarm={canManageFarm} />
       )}
@@ -2348,7 +2354,7 @@ function FirmOfferForm({
       : type === "hta"
         ? "Futures $/bu"
         : "Cash $/bu";
-  const contracted = scopeRows(workspace.grain_contracts, scope).reduce((sum, item) => sum + item.bushels, 0);
+  const contracted = directSaleBushels(workspace, scope) + scopeRows(workspace.grain_contracts, scope).reduce((sum, item) => sum + item.bushels, 0);
   // Take this offer out only when it already counts as pending: an open offer past its date is counted nowhere.
   const otherPending = pendingFirmOfferBushels(workspace, scope) - (offer && displayFirmOfferStatus(offer, new Date(), workspace.fields.farm.time_zone) === "open" ? offer.bushels : 0);
   const saleLimitMessage = saleLimitWarning(saleLimit, contracted, otherPending, typedAmount(amount) ?? (amount.trim() ? Number.NaN : 0), "save");
@@ -2654,7 +2660,7 @@ function AlertRuleForm({
             />
           </label>
           <p className="alert-fact">
-            Currently {marketedPercentLabel(currentPct)}% marketed
+            Currently {marketedPercentLabel(currentPct)}% marketed through signed contracts
           </p>
           {/* A paused rule never sends, and one that has already sent waits until the goal is reached first. */}
           {threshold !== "" && Number(threshold) > currentPct && (!rule || (rule.active && !rule.last_triggered_at)) && (
@@ -3079,7 +3085,8 @@ export function PositionCard({
   const basis = latestBasis(workspace, scope);
   const plannedPrice = manualPlannedPrice(workspace, scope);
   // Cash targets are all-in; no inferred premium is added to target revenue.
-  const position = calculateGrainPosition(production, contracts, basis, plannedPrice);
+  const ledger = settlementSummary(workspace, scope, planDateFor(new Date(), workspace.fields.farm.time_zone));
+  const position = calculateGrainPosition(production, contracts, basis, plannedPrice, ledger.direct);
   const { basisOpen, futuresOpen, finalBushels, partiallyPricedBushels, outrightOpen, finalRevenue, plannedRevenue } = position;
   const average = finalBushels ? finalRevenue / finalBushels : null;
   const pricedPct = production ? (finalBushels / production) * 100 : 0;
@@ -3111,7 +3118,7 @@ export function PositionCard({
         0,
       ) / insuredAcres
     : null;
-  const contractedBushels = contracts.reduce(
+  const contractedBushels = position.directBushels + contracts.reduce(
     (sum, contract) => sum + contract.bushels,
     0,
   );
@@ -3348,8 +3355,9 @@ export function PositionCard({
       <p className="position-hero">
         <strong>{Math.round(pricedPct)}% priced</strong>
         {average === null ? "" : ` at ${pricePerBu.format(average)} average`} ·{" "}
-        <strong>{bushels.format(outrightOpen)} bu</strong> not under contract
+        <strong>{bushels.format(outrightOpen)} bu</strong> {position.directBushels ? "uncommitted" : "not under contract"}
       </p>
+      {position.directBushels > 0 && <p className="panel-note">Direct buyer sales include {displayBushels(position.directBushels)} bu, with {displayBushels(position.awaitingSettlement)} bu awaiting settlement. Settled gross uses the paid quantity.</p>}
       {/* LD-3: what is actually in the bins for THIS crop year, against what is still owed on this
           crop year's contracts. A line rather than a fourth tile, because GL-3 settled this card at
           one hero line and three tiles and that shape is worth keeping. Carry-over grain of the same
@@ -3374,7 +3382,7 @@ export function PositionCard({
         <Metric
           label="Partly priced"
           value={`${bushels.format(partiallyPricedBushels)} bu`}
-          note="basis or futures still open"
+          note={position.awaitingSettlement ? "includes loads awaiting settlement" : "basis, futures or cash still open"}
         />
         <Metric
           label="Planned revenue"
@@ -3459,7 +3467,7 @@ export function PositionCard({
           {saleLimitError && <p className="form-error" role="alert" id={saleLimitErrorId}>{saleLimitError}</p>}
           </div>
           <Metric label="Insurance estimate guarantee" value={coverageValue(insuranceEstimate)} note={estimateNote} />
-          <Metric label="Already contracted" value={`${bushels.format(contractedBushels)} bu`} note="Signed contracts" />
+          <Metric label="Already contracted" value={`${bushels.format(contractedBushels)} bu`} note={position.directBushels ? "Signed contracts and direct sales" : "Signed contracts"} />
           <Metric label="Pending offers" value={`${bushels.format(pendingOffers)} bu`} note="Open firm offers; not sold yet" />
           <Metric label="Insurance estimate remaining" value={coverageValue(remainingEstimate)} note={savedCoverageBlocked ? unsupportedCoverageMessage : !coverageChecked ? checkingCoverageNote : coverageUnknown ? unknownCoverageNote : noCoverage ? noCoverageNote : "Guarantee − contracted − pending; never below zero"} />
           <Metric label="Your sale limit remaining" value={remainingSaleLimit === null ? "Set your own sale limit" : `${bushels.format(remainingSaleLimit)} bu`} note={saleLimit === null ? "Set your own sale limit to plan sales." : `${bushels.format(saleLimit)} limit − contracted − pending`} />
@@ -3593,7 +3601,7 @@ export function PlanStatus({
   const targets = scopeRows(workspace.marketing_plan_targets, scope);
   const targetPct = plannedPercentThroughDate(targets, today);
   const contracts = scopeRows(workspace.grain_contracts, scope);
-  const datedSold = contracts.filter((contract) => contract.sale_date && contract.sale_date <= today).reduce((total, contract) => total + contract.bushels, 0);
+  const datedSold = directSaleBushels(workspace, scope) + contracts.filter((contract) => contract.sale_date && contract.sale_date <= today).reduce((total, contract) => total + contract.bushels, 0);
   const missingDates = contracts.filter((contract) => !contract.sale_date).reduce((total, contract) => total + contract.bushels, 0);
   const actualPct = production ? (datedSold / production) * 100 : 0;
   const status =
@@ -3657,13 +3665,18 @@ export function ActualVsPlan({
     (left, right) => left.target_month.localeCompare(right.target_month),
   );
   const contracts = scopeRows(workspace.grain_contracts, scope);
-  const plan = marketingPlanRows(scope.crop_year, production, targets, contracts);
-  const sold = contracts.reduce((sum, contract) => sum + contract.bushels, 0);
-  const position = calculateGrainPosition(production, contracts, 0, null);
+  const asOf = planDateFor(new Date(), workspace.fields.farm.time_zone);
+  const ledger = settlementSummary(workspace, scope, asOf);
+  const canSettle = workspace.capabilities?.grain_settlements === true;
+  const plan = marketingPlanRows(scope.crop_year, production, targets, contracts, ledger.direct);
+  const position = calculateGrainPosition(production, contracts, 0, null, ledger.direct);
+  const sold = position.directBushels + contracts.reduce((sum, contract) => sum + contract.bushels, 0);
+  const fees = contracts.reduce((sum, row) => sum + (row.fee_cents ?? 0), 0);
+  const shares = contracts.filter(row => row.landlord_share_pct).reduce((sum, row) => sum + row.bushels * row.landlord_share_pct! / 100, 0);
   const inventoryPosition = deriveCommittedFreeLot(workspace, scope.commodity_id, scope.crop_year);
   const contractUndelivered = contracts.reduce((sum, contract) => sum + contractUndeliveredBushels(contract, workspace.grain_contract_deliveries), 0);
   const binsAreWholeFarm = scope.operating_entity_id !== null || scope.enterprise_label !== null;
-  const deliveredUnpriced = contracts.filter((contract) => finalCashPrice(contract) === null).reduce((sum, contract) => sum + workspace.grain_contract_deliveries.filter((delivery) => delivery.grain_contract_id === contract.id).reduce((delivered, delivery) => delivered + delivery.bushels, 0), 0);
+  const deliveredUnpriced = ledger.deliveredUnpricedBushels;
   const [breakeven, setBreakeven] = useState<number | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
   const [shortfall, setShortfall] = useState("10");
@@ -3673,7 +3686,11 @@ export function ActualVsPlan({
     return () => { active = false };
   }, [services, scope.farm_id, scope.crop_year, scope.commodity_id, scope.operating_entity_id, scope.enterprise_label, workspace.fields]);
   const downloadCsv = () => {
-    const blob = new Blob([lenderReportCsv(scopeLabel(workspace, scope), scope.crop_year, production, plan, { committedBushels: contractUndelivered, inBinBushels: inventoryPosition.onHand, deliveredUnpricedBushels: deliveredUnpriced })], { type: "text/csv;charset=utf-8" });
+    const blob = new Blob([lenderReportCsv(scopeLabel(workspace, scope), scope.crop_year, production, plan, { committedBushels: contractUndelivered, inBinBushels: inventoryPosition.onHand, deliveredUnpricedBushels: deliveredUnpriced,
+      asOf, basis: estimate.drives_math, fees, shares, wholeFarmBins: binsAreWholeFarm, directBushels: position.directBushels,
+      ...(canSettle ? { grossCents:ledger.grossCents, deductionsCents:ledger.discountsCents + ledger.checkoffCents,
+        netCents:ledger.netCents, paidCents:ledger.paidCents, receivableCents:ledger.receivableCents, overdueCents:ledger.overdueCents } : {})
+    })], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a"); link.href = url; link.download = `farm-rx-grain-position-${scope.crop_year}.csv`; link.click(); URL.revokeObjectURL(url);
   };
@@ -3690,7 +3707,7 @@ export function ActualVsPlan({
         <div>
           <span className="eyebrow">Follow-through</span>
           <h2>Actual vs. plan</h2>
-          <p>Compare planned sales with contracts by the date sold.</p>
+          <p>Compare planned sales with contracts by sale date and direct buyer sales by ticket date.</p>
         </div>
       </div>
       <div
@@ -3758,7 +3775,7 @@ export function ActualVsPlan({
           )}
         </table>
       </div>
-      {plan.unknownDateBushels > 0 && <p className="panel-note">{displayBushels(plan.unknownDateBushels)} contracted bushels have no sale date and are left out of monthly actuals. Add a sale date on the contract to include them.</p>}
+      {plan.unknownDateBushels > 0 && <p className="panel-note">{displayBushels(plan.unknownDateBushels)} contracted bushels have no sale date and are left out of monthly actuals. The date isn’t inferred from delivery or payment.</p>}
       {plan.outsideWindowBushels > 0 && <p className="panel-note">{displayBushels(plan.outsideWindowBushels)} contracted bushels are dated outside this plan window and stay in the total only.</p>}
       <section className="grain-plan-goals" aria-label="Average price still needed">
         <h3>Average price still needed across unpriced bushels</h3>
@@ -3777,9 +3794,20 @@ export function ActualVsPlan({
       {reportOpen && <section className="grain-lender-report">
         <div className="grain-lender-report-toolbar screen-only"><button type="button" className="secondary-action" onClick={() => setReportOpen(false)}>Close</button><button type="button" className="secondary-action" onClick={downloadCsv}>Download CSV</button><button type="button" className="primary-action" onClick={() => window.print()}>Save as PDF</button></div>
         <p className="eyebrow">Farm Rx · Grain position</p><h2>{scopeLabel(workspace, scope)}</h2>
-        <p>Crop year {scope.crop_year} · Prepared {new Date().toLocaleDateString()}</p>
-        <dl><div><dt>Production estimate</dt><dd>{displayBushels(production)} bu ({estimate.drives_math === "actual" && estimate.actual_bushels !== null ? "actual harvest" : "projected"})</dd></div><div><dt>Contracts</dt><dd>{displayBushels(sold)} bu</dd></div><div><dt>Still owed to buyers</dt><dd>{displayBushels(contractUndelivered)} bu</dd></div><div><dt>In bins{binsAreWholeFarm ? " · whole farm" : ""}</dt><dd>{displayBushels(inventoryPosition.onHand)} bu</dd></div><div><dt>Delivered without a final price</dt><dd>{displayBushels(deliveredUnpriced)} bu</dd></div><div><dt>Open or partial pricing</dt><dd>{displayBushels(position.partiallyPricedBushels)} bu</dd></div><div><dt>Priced contract value</dt><dd>{money.format(position.finalRevenue)}</dd></div><div><dt>Average price to break even on remaining bushels</dt><dd>{priceText(neededPrice(0))}</dd></div><div><dt>Average price for $25/acre profit on remaining bushels</dt><dd>{priceText(neededPrice(25))}</dd></div></dl>
-        <p>Monthly actuals use contract sale dates. {displayBushels(plan.unknownDateBushels)} bushels have no sale date and {displayBushels(plan.outsideWindowBushels)} dated bushels fall outside the plan window. Priced value excludes contracts without a final price. The bin and delivery figures come from current Farm Rx records. Production and price targets are records, not guarantees. Payments and settlement status are not included.</p>
+        <p>Crop year {scope.crop_year} · Prepared {formatFarmDate(asOf)}</p>
+        <dl><div><dt>Production estimate</dt><dd>{displayBushels(production)} bu ({estimate.drives_math === "actual" && estimate.actual_bushels !== null ? "actual harvest" : "projected"})</dd></div><div><dt>Committed, including direct sales</dt><dd>{displayBushels(sold)} bu</dd></div><div><dt>Still owed to buyers</dt><dd>{displayBushels(contractUndelivered)} bu</dd></div><div><dt>In bins{binsAreWholeFarm ? " · whole farm" : ""}</dt><dd>{displayBushels(inventoryPosition.onHand)} bu</dd></div><div><dt>Delivered without a final price</dt><dd>{displayBushels(deliveredUnpriced)} bu</dd></div><div><dt>Open or partial pricing</dt><dd>{displayBushels(position.partiallyPricedBushels)} bu</dd></div><div><dt>Gross priced value</dt><dd>{money.format(position.finalRevenue)}</dd></div><div><dt>Average price to break even on remaining bushels</dt><dd>{priceText(neededPrice(0))}</dd></div><div><dt>Average price for $25/acre profit on remaining bushels</dt><dd>{priceText(neededPrice(25))}</dd></div>
+          <div><dt>Direct buyer sales</dt><dd>{displayBushels(position.directBushels)} bu</dd></div>
+          <div><dt>Landlord share of commitments</dt><dd>{displayBushels(shares)} bu</dd></div>
+          <div><dt>Recorded contract fees</dt><dd>{money.format(fees / 100)}</dd></div>
+          {canSettle && <>
+            <div><dt>Settlement deductions</dt><dd>{money.format((ledger.discountsCents + ledger.checkoffCents) / 100)}</dd></div>
+            <div><dt>Net settled</dt><dd>{money.format(ledger.netCents / 100)}</dd></div>
+            <div><dt>Payments and advances</dt><dd>{money.format(ledger.paidCents / 100)}</dd></div>
+            <div><dt>Still owed to farm</dt><dd>{money.format(ledger.receivableCents / 100)}</dd></div>
+            <div><dt>Past due</dt><dd>{money.format(ledger.overdueCents / 100)}</dd></div>
+          </>}
+        </dl>
+        <p>Monthly actuals use contract sale dates or direct buyer ticket dates. {displayBushels(plan.unknownDateBushels)} bushels have no sale date and {displayBushels(plan.outsideWindowBushels)} dated bushels fall outside the plan window. Gross value includes priced portions and settled direct sales before deductions. Delivery estimates apply priced portions first. Totals include landlord shares. {canSettle ? "Receivables cover recorded settlements only. Compare fees with deductions before subtracting them." : "Payment and settlement records are unavailable."}</p>
         <div className="table-scroll"><table><thead><tr><th>Sale month</th><th>Plan %</th><th>Plan bu</th><th>Sold bu</th><th>Bushels short</th><th>Priced value</th></tr></thead><tbody>{plan.rows.map((row) => <tr key={row.targetMonth}><td>{monthLabel(row.targetMonth)}</td><td>{row.targetPct || "—"}</td><td>{row.plannedBushels ? displayBushels(row.plannedBushels) : "—"}</td><td>{row.actualBushels ? displayBushels(row.actualBushels) : "—"}</td><td>{row.planShortfallBushels ? displayBushels(row.planShortfallBushels) : "—"}</td><td>{row.pricedRevenue ? money.format(row.pricedRevenue) : "—"}</td></tr>)}</tbody></table></div>
       </section>}
     </section>
@@ -3852,7 +3880,7 @@ export function ContractEntry({
   // that field rather than reporting a box the farmer cannot see.
   const [detailsOpen, setDetailsOpen] = useState(!!initialOffer);
   const submitLock = useRef(createSubmitLock());
-  const contracted = scopeRows(workspace.grain_contracts, scope).reduce((sum, item) => sum + item.bushels, 0);
+  const contracted = directSaleBushels(workspace, scope) + scopeRows(workspace.grain_contracts, scope).reduce((sum, item) => sum + item.bushels, 0);
   const pending = pendingFirmOfferBushels(workspace, scope);
   const proposedBushels = Number(bushelCount);
   const pendingBeforeProposal = pending - (initialOffer ? initialOffer.bushels : 0);
@@ -4425,7 +4453,8 @@ export function lotGapText(workspace: GrainWorkspace, commodityId: string, cropY
   // adding them would count the same bushels twice. Only when there is no whole-farm estimate are the parts summed.
   const wholeFarm = estimates.filter((estimate) => estimate.operating_entity_id === null && estimate.enterprise_label === null);
   const production = (wholeFarm.length ? wholeFarm : estimates).reduce((sum, estimate) => sum + activeProduction(estimate), 0);
-  const contracted = workspace.grain_contracts.filter((contract) => contract.commodity_id === commodityId && contract.crop_year === cropYear).reduce((sum, contract) => sum + contract.bushels, 0);
+  const soldByLoad = directSaleBushels(workspace, { commodity_id: commodityId, crop_year: cropYear, farm_id: workspace.fields.farm.id, operating_entity_id: null, enterprise_label: null });
+  const contracted = soldByLoad + workspace.grain_contracts.filter((contract) => contract.commodity_id === commodityId && contract.crop_year === cropYear).reduce((sum, contract) => sum + contract.bushels, 0);
   // Whether more is sold than the estimate is decided on the cent figures themselves: 29,740.10 sold against a 29,740.40 bu
   // estimate is not oversold, even though the estimate shows as 29,740. Only the amount shown is then taken against the
   // estimate in whole bushels, as the card's footer and headline show it, so 30,000 sold against a 29,740.65 bu projection

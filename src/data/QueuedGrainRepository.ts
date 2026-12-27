@@ -113,13 +113,28 @@ export class QueuedGrainRepository implements GrainRepository {
   // Offline there is no answer at all, and an empty list that claimed to be complete would read as
   // "no loads contribute" rather than "not known right now".
   async listHarvestLoads() { if (this.dependencies.isOffline()) return { loads: [], complete: false }; return this.writer.listHarvestLoads() }
-  // Naming the crop year of a past movement restates history and is owner-confirmed, so it is never
-  // queued: it happens online against the current ledger or it does not happen.
-  async amendContract(contract: GrainContract, request: import('./grainAmendments').Amendment) {
-    if (this.dependencies.isOffline() || !this.writer.amendContract) throw new Error('Connect to the internet before changing a contract.')
+  // Payment and price changes need the current, confirmed ledger. Carry the same access context through the write.
+  async saveSettlement(value: import('./grain').GrainSettlement) {
+    if (this.dependencies.isOffline() || !this.writer.saveSettlementOperation) throw new Error('Connect to save a settlement.')
     const { context, memoryGuard } = await this.contextAndQueue()
     await this.verifyDirect(context, memoryGuard.fence, memoryGuard)
-    await this.writer.amendContract(contract, request)
+    const saved = await this.writer.saveSettlementOperation(value, memoryGuard.fence)
+    await this.verifyDirect(context, memoryGuard.fence, memoryGuard)
+    return saved
+  }
+  async saveSettlementPayment(value: import('./grain').GrainSettlementPayment) {
+    if (this.dependencies.isOffline() || !this.writer.saveSettlementPaymentOperation) throw new Error('Connect to record a payment.')
+    const { context, memoryGuard } = await this.contextAndQueue()
+    await this.verifyDirect(context, memoryGuard.fence, memoryGuard)
+    const saved = await this.writer.saveSettlementPaymentOperation(value, memoryGuard.fence)
+    await this.verifyDirect(context, memoryGuard.fence, memoryGuard)
+    return saved
+  }
+  async amendContract(contract: GrainContract, request: import('./grainAmendments').Amendment) {
+    if (this.dependencies.isOffline() || !this.writer.amendContractOperation) throw new Error('Connect to the internet before changing a contract.')
+    const { context, memoryGuard } = await this.contextAndQueue()
+    await this.verifyDirect(context, memoryGuard.fence, memoryGuard)
+    await this.writer.amendContractOperation(contract, request, memoryGuard.fence)
     await this.verifyDirect(context, memoryGuard.fence, memoryGuard)
   }
   async assignBinMovementCropYear(transactionId: string, cropYear: number) { if (this.dependencies.isOffline()) throw new Error('Naming the crop year of an older movement needs a connection.'); return this.writer.assignBinMovementCropYear(transactionId, cropYear) }

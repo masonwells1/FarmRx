@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import type { GrainLoad, GrainServices, GrainWorkspace, ProductionEstimate } from './data/grain'
 import { farmCalendarDate } from './data/farmDates'
-import './grainSettlements.css'
 
 type SettlementRow = { id: string; farm_id: string; grain_load_id: string | null; grain_contract_delivery_id: string | null; settled_on: string; wet_bushels: number; dry_bushels: number; paid_bushels: number; shrink_bushels: number; price_dollars_per_bu: number; gross_cents: number; checkoff_cents: number; discounts_cents: number; net_cents: number; payment_due_on: string | null; note: string | null; created_at: string }
 type PaymentRow = { id: string; farm_id: string; grain_settlement_id: string; paid_on: string; amount_cents: number; payment_kind: 'advance' | 'payment'; note: string | null; created_at: string }
