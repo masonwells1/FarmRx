@@ -32,6 +32,9 @@ alert checks the bid against the harvest year.
 - Enter carryover as total harvested bushels, including sales. Record actual bin balances and
   contracts separately. Moving a contract to another harvest requires that crop's position.
   A linked load ticket or filled offer fixes the year. Correcting a price never changes a settlement.
+- A partial fill closes the original offer. The form explains that before saving and prepares
+  a new offer for the remaining quantity with the original expiration. Save that offer only
+  if the buyer is still holding it. To change buyer or base price, edit the original offer first.
 - A direct buyer sale counts once on its ticket date. Contract deliveries never add a second sale.
   Warehouse storage and unclassified legacy loads stay out of sales. Settled wet bushels leave
   production exposure, with gross receipts based on paid bushels. Check differences against dry

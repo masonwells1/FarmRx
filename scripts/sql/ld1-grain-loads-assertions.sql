@@ -72,7 +72,7 @@ begin
   begin perform public.save_grain_load('00000000-0000-4000-8000-0000000000b0', jsonb_build_object(
     'id', gen_random_uuid(), 'load_date','2026-10-01','origin_kind','field',
     'origin_crop_assignment_id','00000000-0000-4000-8000-0000000000c2',
-    'destination_kind','buyer','destination_buyer','Service Role Elevator','net_bushels',900));
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','Service Role Elevator','net_bushels',900));
   exception when others then v_failed := true; end;
   if not v_failed then raise exception 'the service role recorded a load'; end if;
 
@@ -113,7 +113,7 @@ begin
     'id','00000000-0000-4000-8000-0000000000d4'::uuid,
     'load_date','2026-10-01','origin_kind','field',
     'origin_crop_assignment_id','00000000-0000-4000-8000-0000000000c2',
-    'destination_kind','buyer','destination_buyer','Riverside Elevator',
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','Riverside Elevator',
     'net_bushels', 910.5, 'gross_lbs', 80000, 'tare_lbs', 29000,
     'moisture_pct', 15.5, 'ticket_number','A-1001',
     'truck_equipment_id','00000000-0000-4000-8000-0000000000c7'));
@@ -130,7 +130,7 @@ begin
     'id', gen_random_uuid(), 'load_date','2026-10-02','origin_kind','field',
     'origin_crop_assignment_id','00000000-0000-4000-8000-0000000000c2',
     'crop_year', 2025,
-    'destination_kind','buyer','destination_buyer','Riverside Elevator','net_bushels',500));
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','Riverside Elevator','net_bushels',500));
   exception when others then v_failed := true; end;
   if not v_failed then raise exception 'a load kept a crop year the field crop contradicts'; end if;
 end $$;
@@ -142,7 +142,7 @@ begin
   v_row := public.save_grain_load('00000000-0000-4000-8000-0000000000b0', jsonb_build_object(
     'id', gen_random_uuid(), 'load_date','2026-10-03','origin_kind','bin',
     'origin_grain_bin_id','00000000-0000-4000-8000-0000000000c4',
-    'destination_kind','buyer','destination_buyer','Riverside Elevator','net_bushels',800));
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','Riverside Elevator','net_bushels',800));
   -- The bin holds the 2025 crop; nothing in the call said so.
   if (v_row->>'crop_year')::int <> 2025 then
     raise exception 'a load out of the bin took crop year % instead of the bin lot', v_row->>'crop_year'; end if;
@@ -152,7 +152,7 @@ begin
     'id', gen_random_uuid(), 'load_date','2026-10-03','origin_kind','bin',
     'origin_grain_bin_id','00000000-0000-4000-8000-0000000000c4',
     'crop_year', 2026,
-    'destination_kind','buyer','destination_buyer','Riverside Elevator','net_bushels',800));
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','Riverside Elevator','net_bushels',800));
   exception when others then v_failed := true; end;
   if not v_failed then raise exception 'a load claimed a crop year the bin does not hold'; end if;
 end $$;
@@ -205,7 +205,7 @@ begin
   begin perform public.save_grain_load('00000000-0000-4000-8000-0000000000b1', jsonb_build_object(
     'id', gen_random_uuid(), 'load_date','2026-10-06','origin_kind','bin',
     'origin_grain_bin_id','00000000-0000-4000-8000-0000000000c4',
-    'destination_kind','buyer','destination_buyer','Cross Farm Elevator','net_bushels',100));
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','Cross Farm Elevator','net_bushels',100));
   exception when others then v_failed := true; v_message := sqlerrm; end;
   if not v_failed then raise exception 'a load reached a bin belonging to another farm'; end if;
   if v_message not like '%does not belong to this farm%' then
@@ -231,7 +231,7 @@ begin
   begin perform public.save_grain_load('00000000-0000-4000-8000-0000000000b0', jsonb_build_object(
     'id', gen_random_uuid(), 'load_date','2026-10-07','origin_kind','field',
     'origin_crop_assignment_id','00000000-0000-4000-8000-0000000000c2',
-    'destination_kind','buyer','destination_buyer','Riverside Elevator','net_bushels',0));
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','Riverside Elevator','net_bushels',0));
   exception when others then v_failed := true; end;
   if not v_failed then raise exception 'a load with no bushels saved'; end if;
 
@@ -239,7 +239,7 @@ begin
   begin perform public.save_grain_load('00000000-0000-4000-8000-0000000000b0', jsonb_build_object(
     'id', gen_random_uuid(), 'load_date','2026-10-07','origin_kind','field',
     'origin_crop_assignment_id','00000000-0000-4000-8000-0000000000c2',
-    'destination_kind','buyer','destination_buyer','Riverside Elevator','net_bushels',100,
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','Riverside Elevator','net_bushels',100,
     'gross_lbs', 20000, 'tare_lbs', 30000));
   exception when others then v_failed := true; end;
   if not v_failed then raise exception 'a load weighed less loaded than empty'; end if;
@@ -248,7 +248,7 @@ begin
   begin perform public.save_grain_load('00000000-0000-4000-8000-0000000000b0', jsonb_build_object(
     'id', gen_random_uuid(), 'load_date','2026-10-07','origin_kind','field',
     'origin_crop_assignment_id','00000000-0000-4000-8000-0000000000c2',
-    'destination_kind','buyer','destination_buyer','Riverside Elevator','net_bushels',100,
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','Riverside Elevator','net_bushels',100,
     'truck_equipment_id','00000000-0000-4000-8000-0000000000c7','truck_name','Hired Truck'));
   exception when others then v_failed := true; end;
   if not v_failed then raise exception 'a load named a truck two ways at once'; end if;
@@ -264,12 +264,12 @@ begin
     'id','00000000-0000-4000-8000-0000000000d0'::uuid,
     'load_date','2026-10-08','origin_kind','field',
     'origin_crop_assignment_id','00000000-0000-4000-8000-0000000000c2',
-    'destination_kind','buyer','destination_buyer','Retry Elevator','net_bushels',1000));
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','Retry Elevator','net_bushels',1000));
   v_again := public.save_grain_load('00000000-0000-4000-8000-0000000000b0', jsonb_build_object(
     'id','00000000-0000-4000-8000-0000000000d0'::uuid,
     'load_date','2026-10-08','origin_kind','field',
     'origin_crop_assignment_id','00000000-0000-4000-8000-0000000000c2',
-    'destination_kind','buyer','destination_buyer','Retry Elevator','net_bushels',1000));
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','Retry Elevator','net_bushels',1000));
   if v_first->>'id' is distinct from v_again->>'id'
      or v_first->>'created_at' is distinct from v_again->>'created_at' then
     raise exception 'a retry returned a different ticket'; end if;
@@ -281,7 +281,7 @@ begin
     'id','00000000-0000-4000-8000-0000000000d0'::uuid,
     'load_date','2026-10-08','origin_kind','field',
     'origin_crop_assignment_id','00000000-0000-4000-8000-0000000000c2',
-    'destination_kind','buyer','destination_buyer','Retry Elevator','net_bushels',1200));
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','Retry Elevator','net_bushels',1200));
   exception when others then v_failed := true; v_message := sqlerrm; end;
   if not v_failed then raise exception 'one ticket id was spent on two different loads'; end if;
   if v_message is distinct from 'FARM_RX_LOAD_ID_REUSED' then
@@ -298,6 +298,10 @@ declare
   patch jsonb;
   saved jsonb;
 begin
+  begin
+    perform public.save_grain_load(f,payload - 'sale_kind');
+    raise exception 'accepted an unclassified new buyer load';
+  exception when others then if sqlerrm <> 'classify the buyer load as sold, delayed pricing or warehouse storage' then raise; end if; end;
   saved := public.save_grain_load(f,payload);
   if saved is distinct from public.save_grain_load(f,payload) then raise exception 'an identical ticket was not replayed'; end if;
   for patch in select value from jsonb_array_elements('[{"gross_lbs":83100},{"tare_lbs":26900},{"ticket_number":"S-204"},
@@ -310,7 +314,7 @@ begin
   end loop;
 end $$;
 
--- One explicit sale. The old (unclassified) buyer ticket above is never assumed to be a sale.
+-- One explicit sale. A warehouse ticket above is never assumed to be a sale.
 do $$
 declare
   f uuid := '00000000-0000-4000-8000-0000000000b0';
@@ -440,7 +444,7 @@ begin
   begin perform public.save_grain_load('00000000-0000-4000-8000-0000000000b0', jsonb_build_object(
     'id', gen_random_uuid(), 'load_date','2026-10-09','origin_kind','field',
     'origin_crop_assignment_id','00000000-0000-4000-8000-0000000000c2',
-    'destination_kind','buyer','destination_buyer','Worker Elevator','net_bushels',400));
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','Worker Elevator','net_bushels',400));
   exception when others then v_failed := true; end;
   if not v_failed then raise exception 'a worker without financial access recorded a load'; end if;
 

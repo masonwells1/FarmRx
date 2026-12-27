@@ -153,6 +153,8 @@ begin
   if not found then select * into v_contract from public.grain_contracts where firm_offer_id = p_offer_id; end if;
   if not found then raise exception 'could not create the firm-offer contract'; end if;
 
+  -- A partial fill closes this offer. As in FirmOffers, the unsold remainder only
+  -- becomes a new pending offer when the farmer confirms the buyer still holds it.
   update public.firm_offers
   set status = 'filled', filled_contract_id = v_contract.id, updated_at = now()
   where id = v_offer.id

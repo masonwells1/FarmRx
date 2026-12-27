@@ -447,6 +447,12 @@ begin
     raise exception using errcode = 'P0001', message = 'FARM_RX_LOAD_ID_REUSED';
   end if;
 
+  -- Existing unclassified tickets remain readable and exactly replayable. Never guess
+  -- whether a new buyer delivery changed ownership.
+  if v_destination_kind = 'buyer' and v_sale_kind is null then
+    raise exception 'classify the buyer load as sold, delayed pricing or warehouse storage';
+  end if;
+
   insert into public.grain_loads (
     id, farm_id, load_date, truck_equipment_id, truck_name,
     origin_kind, origin_grain_bin_id, origin_crop_assignment_id,
