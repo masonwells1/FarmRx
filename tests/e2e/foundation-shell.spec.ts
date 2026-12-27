@@ -2613,17 +2613,24 @@ test('settlement records a contract delivery once, accepts an advance, and guard
   const contractId = '00000000-0000-4000-8000-000000000071'
   const deliveryId = '00000000-0000-4000-8000-000000000072'
   const contract = { id: contractId, farm_id: farm.id, crop_year: 2026, commodity_id: commodityId, operating_entity_id: null, enterprise_label: null, contract_type: 'forward_cash', buyer: 'Prairie Elevator', bushels: 1000, futures_price: null, basis: null, cash_price: 4.75, delivery_start: '2026-10-01', delivery_end: '2026-11-30', contract_number: 'PE-71', premium_cents_per_bu: 0, notes: null, created_at: now, updated_at: now, sale_date: null, futures_month: null, pricing_deadline: null, delivery_location: null, fee_cents: 0, marketing_type: null, minimum_price: null, deferred_payment_date: null, landlord_name: null, landlord_share_pct: null }
-  const delivery = { id: deliveryId, farm_id: farm.id, grain_contract_id: contractId, bushels: 600, delivered_on: '2026-10-05', note: null, created_at: now, grain_load_id: null }
+  const ticket = { id:'00000000-0000-4000-8000-000000000074', farm_id:farm.id, load_date:'2026-10-05', origin_kind:'field',
+    origin_crop_assignment_id:'00000000-0000-4000-8000-000000000075', origin_grain_bin_id:null, destination_kind:'contract',
+    destination_grain_contract_id:contractId, destination_grain_bin_id:null, destination_buyer:null, sale_kind:'contract', effect_contract_delivery:true,
+    crop_year:2026, commodity_id:commodityId, truck_equipment_id:null, truck_name:null, gross_lbs:null, tare_lbs:null, net_bushels:605,
+    moisture_pct:null, ticket_number:null, photo_path:null, notes:null, voided_at:null, void_reason:null, created_at:now, updated_at:now }
+  const delivery = { id: deliveryId, farm_id: farm.id, grain_contract_id: contractId, bushels: 600, delivered_on: '2026-10-05', note: null, created_at: now, grain_load_id: ticket.id }
   const other = { ...contract, id:'00000000-0000-4000-8000-000000000068', buyer:'River Mill', contract_number:'RM-68', bushels:100, cash_price:5 }
-  const earlier = { ...delivery, id:'00000000-0000-4000-8000-000000000069', grain_contract_id:other.id, bushels:100, delivered_on:'2026-10-02' }
+  const earlier = { ...delivery, grain_load_id:null, id:'00000000-0000-4000-8000-000000000069', grain_contract_id:other.id, bushels:100, delivered_on:'2026-10-02' }
   const otherBalance = { id:'00000000-0000-4000-8000-000000000070', farm_id:farm.id, grain_load_id:null, grain_contract_delivery_id:earlier.id,
     settled_on:'2026-10-03', wet_bushels:100, dry_bushels:100, paid_bushels:100, shrink_bushels:0, price_dollars_per_bu:5, gross_cents:50000,
     checkoff_cents:0, discounts_cents:0, net_cents:50000, payment_due_on:null, note:null, created_at:now }
-  const rows = { production_estimates: [grainRows('production_estimates', farm)![0]!], grain_contracts: [other, contract], grain_contract_deliveries: [earlier, delivery], grain_settlements: [otherBalance], grain_settlement_payments: [], grain_contract_attachments: [], grain_contract_audit: [], grain_loads: [] }
+  const rows = { production_estimates: [grainRows('production_estimates', farm)![0]!], grain_contracts: [other, contract], grain_contract_deliveries: [earlier, delivery], grain_settlements: [otherBalance], grain_settlement_payments: [], grain_contract_attachments: [], grain_contract_audit: [], grain_loads: [ticket] }
   const unexpected = await mockSupabase(page, [farm], [], false, 1, ownerProfile, userId, {}, rows)
   await page.goto('/grain/contracts')
   const panel = page.getByRole('region', { name: 'Settlements and delivery schedule' })
   await expect(panel).toBeVisible()
+  await expect(panel.getByText('Check ticket mismatch: 605 load bu vs 600 contract bu')).toBeVisible()
+  await expect(panel.getByText(/load has no scale ticket number/)).toHaveCount(1)
   const settleForm = page.getByRole('heading', { name: 'Record a settlement' }).locator('xpath=..').locator('form')
   await settleForm.getByLabel('Delivered sale or contract delivery').selectOption(`delivery:${deliveryId}`)
   await settleForm.getByLabel('Wet bushels').fill('600')
