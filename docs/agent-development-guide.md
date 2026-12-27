@@ -25,7 +25,7 @@ Current code, migrations, executable tests, current grants, and fresh read-only 
 
 ### Farmer experience
 
-- Design for a farmer using a phone in poor connectivity. Keep required text at least 16px, use an 18px base, keep tap targets at least 48px, and keep common actions within two taps.
+- Design for a farmer using a phone in poor connectivity. Use a 16px base for content and form controls, reserve smaller type for the compact captions in the design guide, keep tap targets at least 48px, and keep common actions within two taps.
 - Use plain agricultural language, visible save/recovery status, and clear next actions. Follow `docs/design/README.md`; do not create a parallel design system.
 - Build on the existing modules and navigation. A missing integration is out of scope unless the requested flow or an accepted scenario proves it is needed.
 

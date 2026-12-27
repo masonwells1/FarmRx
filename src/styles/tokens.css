@@ -1,6 +1,6 @@
 :root {
   --crx-green: #28A26A;
-  --deep-green: #218A5C;
+  --deep-green: #1A7A50;
   --charcoal: #2E2E2E;
   --matte-gray: #4E4E4E;
   --light-green: #E8F5EE;
@@ -8,9 +8,9 @@
   --premix-bg: #F5F5F5;
   --warn-red: #C62828;
   --warn-bg: #FFF3E0;
-  --chrome-green: #17513A;
+  --chrome-green: #166340;
   --amber: #E8A33D;
-  --hairline: #E5E2DA;
+  --hairline: #E5E7EB;
   --surface: #FFFFFF;
   --on-dark: #F8FCF9;
   --on-dark-accent: #BCEFCF;
@@ -19,9 +19,9 @@
   --nav-muted: #9CA3AF;
   --cream: #F9F7F2;
   --cream-dark: #F0EDE6;
-  --radius: 16px;
-  --shadow-card: 0 1px 2px rgb(0 0 0 / 4%), 0 1px 3px rgb(0 0 0 / 5%);
+  --radius: 14px;
+  --shadow-card: 0 1px 3px rgb(21 45 32 / 5%);
   --shadow-card-hover: 0 2px 4px rgb(0 0 0 / 4%), 0 8px 20px rgb(0 0 0 / 7%);
-  --brand-font: Inter, Helvetica, Arial, sans-serif;
-  --ui-font: 'Inter', Helvetica, Arial, sans-serif;
+  --brand-font: 'Barlow Semi Condensed', -apple-system, Inter, sans-serif;
+  --ui-font: -apple-system, BlinkMacSystemFont, Inter, system-ui, sans-serif;
 }

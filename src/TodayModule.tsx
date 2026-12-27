@@ -106,12 +106,14 @@ export function TodayPage({ fieldsRepository, equipmentTasksRepository, notifica
     <div className="today-overview">
       <header className="today-heading">
         <time dateTime={today}>Today · {formatFarmDate(today)}</time>
-        <h1 id="today-title">{canEdit ? 'What are you recording?' : 'Your farm today'}</h1>
+        <h1 id="today-title">{canEdit ? <>What are you <span>recording?</span></> : 'Your farm today'}</h1>
         {!canEdit && <p>You can view records. Ask the farm owner if you need to add them.</p>}
       </header>
       {canEdit && tiles.length > 0 && <RecordTiles tiles={tiles} label="Record" />}
-      {showWeather && <SprayCard card={sprayCard} fieldsLoaded={fields !== null} />}
-      {grainLine && <GrainLine line={grainLine} />}
+      {(showWeather || grainLine) && <div className="today-brief">
+        {showWeather && <SprayCard card={sprayCard} fieldsLoaded={fields !== null} />}
+        {grainLine && <GrainLine line={grainLine} />}
+      </div>}
     </div>
     <section className="today-next-up" aria-labelledby="today-next-up-title">
       <h2 id="today-next-up-title">Next up{nextUp.length > 0 && <span aria-hidden="true">{nextUp.length}</span>}</h2>

@@ -1758,8 +1758,31 @@ test('A populated budget fits a small phone and keeps field columns for printing
   expect(unexpected).toEqual([])
 })
 
-test('Back returns to the same spot after a long task list loads again', async ({ page, context }) => {
+test('Today fits all recording choices and the first reminders above the phone bar', async ({ page, context }) => {
   await page.setViewportSize({ width: 390, height: 844 })
+  await seedSession(context)
+  const unexpected = await mockSupabase(page, [farms[0]], todayNotifications(farms[0]), true, 1, ownerProfile, userId, {}, todayRows(farms[0]))
+  await page.goto('/today')
+  const reminders = page.locator('.today-next-up-row')
+  await expect(reminders.nth(2)).toBeVisible()
+  await page.evaluate(async () => { await document.fonts.ready })
+  await expect(page.locator('body')).toHaveCSS('font-size', '16px')
+  const tiles = page.getByRole('list', { name: 'Record' }).getByRole('button')
+  await expect(tiles).toHaveCount(7)
+  const barTop = await page.locator('.mobile-nav').evaluate(el => el.getBoundingClientRect().top)
+  for (const target of [...await tiles.all(), reminders.nth(2)]) {
+    const rect = await target.boundingBox()
+    expect(rect).not.toBeNull()
+    expect(rect!.height).toBeGreaterThanOrEqual(48)
+    expect(rect!.width).toBeGreaterThanOrEqual(48)
+    expect(rect!.y).toBeGreaterThanOrEqual(0)
+    expect(rect!.y + rect!.height).toBeLessThanOrEqual(barTop)
+  }
+  expect(unexpected).toEqual([])
+})
+
+test('Back returns to the same spot after a long task list loads again', async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 440 })
   await seedSession(context)
   const unexpected = await mockSupabase(page, [farms[0]], todayNotifications(farms[0]), true, 1, ownerProfile, userId, {}, todayRows(farms[0]))
   await page.goto('/tasks')

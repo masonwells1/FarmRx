@@ -8,21 +8,12 @@
 - **Sidebar (desktop):** 262px, `NAV_DARK` charcoal (CRX Manager family look). Farm
   identity top, nav middle, "Powered by Crop RX" pinned bottom. Active nav item = white
   text on a faint white wash with a 3px `CRX_GREEN` bar on the left edge and a green icon.
-- **Phone:** Keep the bottom bar visible and use at least 48px tap targets. Record opens the same forms as Today.
-- **Topbar:** sticky, cream at 82% opacity with backdrop blur, 72px, page context left,
-  sync status + alert bell right.
-- **Content area:** max-width 1320px, 32px padding (16-20px on phone).
+- **Phone** uses a compact charcoal header and fixed bottom bar with at least 48px tap targets. Record opens the same forms as Today.
+- **Desktop** uses a sticky cream top bar. Keep the work area at most 1320px wide, with 24px side padding on wide screens and 14px on phones.
 
-## Dashboard ("Am I okay today?")
+## Today
 
-Order, top to bottom:
-1. Greeting + date + weather one-liner (plain words).
-2. Anything red or amber (alerts) — only if there is one.
-3. Three stat boxes: the numbers the farmer checks daily.
-4. Today's work (tasks due, passes due).
-5. Grain snapshot (sold vs open, today's bid move).
-
-If nothing is wrong, the dashboard should feel like a calm "all clear."
+Show the date, available recording shortcuts, and any pass due today. Group weather and grain summaries together above the reminders on phones. Place Next up alongside the shortcuts on wide screens. Keep each reminder linked to its work.
 
 ## List pages (Fields, Contracts, Inventory)
 

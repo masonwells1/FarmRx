@@ -286,6 +286,14 @@ export function FarmSwitcher({ farms, activeFarm, chooseFarm }: { farms: FarmAcc
   );
 }
 
+function CropRxCredit() {
+  return (
+    <div className="powered-by">
+      Powered by <img src="/crop-rx-solutions.png" alt="Crop RX Solutions" width="96" height="30" />
+    </div>
+  );
+}
+
 function AppLayout() {
   const { signOut, user } = useAuth();
   const farmAccess = useFarmAccess();
@@ -366,12 +374,7 @@ function AppLayout() {
           <div className="farm-name">{farmName}</div>
         </div>
         <Navigation className="sidebar-nav" items={allowedNavigation(farmAccess)} />
-        <div className="powered-by">
-          <div className="powered-mark">
-            Crop <span>RX</span>
-          </div>
-          <div>Powered by Crop RX</div>
-        </div>
+        <CropRxCredit />
       </aside>
       <main className="app-main">
         <header className="topbar">
@@ -1301,7 +1304,7 @@ function LoginPage() {
             : <p className="auth-help">Need password help? Contact your Crop RX representative.</p>}
         </form>}
         <p className="slogan">INNOVATIVE SOLUTIONS. UNMATCHED RESULTS.</p>
-        <p className="byline">by Crop RX Solutions</p>
+        <CropRxCredit />
       </section>
     </main>
   );
