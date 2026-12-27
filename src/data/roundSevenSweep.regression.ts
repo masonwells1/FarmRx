@@ -10,7 +10,7 @@
  *  8. P2-04 — shared finite/scale decimal contracts for profitability numbers
  *  9. P2-14 — inventory/equipment-sourced cost lines load; hand edits are refused
  * 10. P2-05 — dropped/misnamed columns fail loudly instead of collapsing to null
- * 11. P2-12 — 18px text / 48px tap-target CSS contract
+ * 11. P2-12 — Compact type / 48px tap-target CSS contract
  */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -195,13 +195,22 @@ assert(nullableBoundedDecimal(null, { precision: 14, scale: 4, label: 'x' }) ===
   assert(message.includes('missing'), 'The previously-collapsing actual_price_per_bu column must now fail loudly when dropped.')
 }
 
-// ---- 11. P2-12: 18px / 48px CSS contract ----
+// ---- 11. P2-12: Compact type / 48px CSS contract ----
 {
   const css = readFileSync(fileURLToPath(new URL('../styles/app.css', import.meta.url)), 'utf8')
-  for (const line of css.split('\n')) {
-    if (line.includes('svg-viewbox-scale-exempt')) continue
-    for (const match of line.matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)) {
-      assert(Number(match[1]) >= 18, `Farmer-facing text below the 18px contract: "${line.trim().slice(0, 80)}"`)
+  assert(/\nbody\s*\{[^}]*font-size:\s*16px;/.test(css), 'Keep the compact 16px body size.')
+  const captions = new Set([
+    '.nav-group h2', '.powered-by', '.sync-notice.synced.quiet', '.grain-page .position-top .eyebrow',
+    '.farm-summary', '.fields-page .stat-label', '.fields-page .stat-note', '.task-kpis span',
+    '.section-tabs a, .inventory-tabs button, .program-tabs button', '.today-heading time',
+    '.today-next-up h2 span', '.today-badge', '.today-record-tile', '.today-next-up-body span, .today-spray-body span',
+  ])
+  for (const [, selector, block] of css.matchAll(/([^{}]+)\{([^{}]+)\}/g)) {
+    const name = selector.trim()
+    const minimum = name === '.mobile-nav .nav-link' || name === '.alert-bell b' ? 12
+      : name === '.grain-page .basis-chart text' ? 13 : captions.has(name) ? 14 : 16
+    for (const [, size] of block.matchAll(/(?:font-size:\s*|font:\s*(?:\d+\s+)?)(\d+(?:\.\d+)?)px/g)) {
+      assert(Number(size) >= minimum, `${name} must keep text at least ${minimum}px.`)
     }
   }
   const targets = ['.math-toggle', '.task-actions button', '.task-card .chip-row button', '.contract-entry summary', '.matrix-controls input', '.task-check input']

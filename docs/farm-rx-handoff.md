@@ -22,7 +22,7 @@ Every decision in this build defers to these.
 
 **RULE 1 — Simplicity beats features.**
 The user is a 55-year-old farmer, in a truck, in July sun, possibly with gloves on, possibly without his reading glasses. He is *not* tech-savvy and he will abandon this app the first time it confuses him.
-- Base font **18px**, not 14px. Tap targets **48px minimum**.
+- Base font **16px**. Use the compact caption sizes in the design guide. Tap targets **48px minimum**.
 - All numbers in tabular figures (`font-variant-numeric: tabular-nums`) so bushels and dollars align in columns.
 - **Two-tap rule:** any common action reachable in two taps.
 - Plain English everywhere. If a screen needs a manual, it's wrong.

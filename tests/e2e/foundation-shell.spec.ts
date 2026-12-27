@@ -480,7 +480,7 @@ async function mockSupabase(page: Page, accessible = farms, notifications: unkno
     if (rest && Object.hasOwn(grainReadQueries, rest)) { const farm = requestedFarm(url); const expected = grainReadQueries[rest]!(farm); const shapes = Array.isArray(expected) ? expected : [expected]; if (route.request().method() !== 'GET' || !shapes.some((shape) => exactQuery(url, shape))) { await rejectShape(`${rest} query`); return }; await fulfillJson(route, moduleRows[rest] ?? grainRows(rest, farm)); return }
     // The profitability workspace load probes for the U of I badge column when the farm has no cost lines (an undefined column answers 42703 live); the mock's schema has it.
     if (emptyUnknownReads && rest === 'budget_cost_lines' && route.request().method() === 'GET' && exactQuery(url, { select: 'university_default_amount', farm_id: `eq.${requestedFarm(url).id}`, limit: '1' })) { await fulfillJson(route, []); return }
-    if (emptyUnknownReads && rest && Object.hasOwn(profitabilityReadQueries, rest)) { const farm = requestedFarm(url); if (route.request().method() !== 'GET' || !exactQuery(url, profitabilityReadQueries[rest]!(farm))) { await rejectShape(`${rest} query`); return }; await fulfillJson(route, []); return }
+    if (emptyUnknownReads && rest && Object.hasOwn(profitabilityReadQueries, rest)) { const farm = requestedFarm(url); if (route.request().method() !== 'GET' || !exactQuery(url, profitabilityReadQueries[rest]!(farm))) { await rejectShape(`${rest} query`); return }; await fulfillJson(route, moduleRows[rest] ?? []); return }
     unexpected.push(`${route.request().method()} ${url.pathname}`)
     await route.abort('blockedbyclient')
   })
@@ -1728,6 +1728,253 @@ test('mobile navigation keeps five non-overlapping targets and exposes every des
   expect(unexpected).toEqual([])
 })
 
+test('Today points to the actual service reminder, task, pass and low product without starting an edit', async ({ page, context }) => {
+  await seedSession(context)
+  const assignment = '00000000-0000-4000-8000-000000000611'
+  const unexpected = await mockSupabase(page, [farms[0]], todayNotifications(farms[0]), true, 1, ownerProfile, userId, {}, {
+    ...todayRows(farms[0]),
+    program_assignment_tracker: [{
+      assignment_id: assignment, farm_id: farmA, program_id: '00000000-0000-4000-8000-000000000612',
+      program_name_snapshot: 'Corn program', program_kind_snapshot: 'chemical', assignment_status: 'active', template_revision: 1, current_template_revision: 1,
+      crop_assignment_id: '00000000-0000-4000-8000-000000000051', field_id: fieldA, field_name: 'North Forty', commodity_id: commodityId,
+      commodity_name: 'Corn', crop_year: 2026, planting_sequence: 1, planting_date: '2026-05-10', planted_acres: 80,
+      passes: [{ assignment_id: assignment, id: passA, source_program_pass_id: '00000000-0000-4000-8000-000000000613', source_revision: 1,
+        sequence: 1, name: 'Corn pass 2', pass_type: 'post', activity_type: 'spray', timing_label: null, target_date: null, planting_offset_days: 21,
+        reminder_lead_days: 3, notes: null, due_on: farmToday(), due_source: 'planting_offset', is_field_override: false, status: 'planned',
+        applied_on: null, applied_acres: null, skipped_on: null, skip_reason: null, cancelled_at: null, cancel_reason: null, application_record_id: null, products: [] }],
+    }],
+  })
+  for (const [name, selector, text] of [
+    ['Service overdue', '.list-row', 'Engine oil'], ['Task overdue', '.task-card', 'Fix the planter'],
+    ['Program pass due', '.tracker-pass', 'Corn pass 2'], ['Low inventory', '.shelf-card', 'Atrazine 4L'],
+  ]) {
+    await page.goto('/today')
+    await page.getByRole('region', { name: 'Next up' }).getByRole('link', { name: new RegExp(name) }).click()
+    const target = page.locator(selector).filter({ hasText: text })
+    await expect(target).toBeFocused()
+    await expect(target).toBeInViewport()
+    if (name === 'Service overdue') {
+      await target.getByRole('button', { name: 'Go to service log' }).click()
+      await expect(page.getByLabel('Work performed')).toBeFocused()
+      await expect(page.getByLabel('Reset a reminder')).toHaveValue('')
+    }
+  }
+  await page.getByRole('button', { name: 'Receive product' }).click()
+  const product = page.locator('select[name="product"]')
+  const newName = page.locator('input[name="newName"]')
+  await expect(newName).toBeHidden()
+  await product.selectOption('__new__')
+  await expect(newName).toBeVisible()
+  await page.locator('input[name="quantity"]').fill('2')
+  await page.locator('input[name="vendor"]').fill('Test supplier')
+  await newName.fill('   ')
+  await page.getByRole('button', { name: 'Save delivery' }).click()
+  await expect(newName).toBeFocused()
+  await product.selectOption(productA)
+  await expect(newName).toBeHidden()
+  expect(unexpected).toEqual([])
+})
+
+test('a second delivery reuses the product just created', async ({ page, context }) => {
+  await seedSession(context)
+  const rows = todayRows(farms[0])
+  const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, rows)
+  const created: string[] = []
+  const deliveries: string[] = []
+  await page.route('**/rest/v1/inventory_products?*', async route => {
+    const request = route.request()
+    if (request.method() === 'GET' && new URL(request.url()).searchParams.has('id')) return fulfillJson(route, [])
+    if (request.method() !== 'POST') return route.fallback()
+    const product = { ...request.postDataJSON(), created_at: now, updated_at: now }
+    expect(product.name).toBe('Sample product')
+    created.push(product.id)
+    rows.inventory_products!.push(product)
+    await fulfillJson(route, [product])
+  })
+  await page.route('**/rest/v1/rpc/save_inventory_receipt_bundle', async route => {
+    const { p_receipt, p_lines: [line] } = route.request().postDataJSON()
+    expect(p_receipt.vendor_name).toBe('Test supplier')
+    deliveries.push(line.product_id)
+    await fulfillJson(route, {
+      receipt: { ...p_receipt, farm_id: farmA, created_at: now, created_by: userId, cancelled_by: null, cancelled_at: null, cancellation_reason: null },
+      lines: [{ ...line, receipt_id: p_receipt.id, inventory_units_per_entered_unit: 1, quantity_in_inventory_unit: line.entered_quantity }],
+    })
+  })
+  await page.goto('/inventory')
+  await page.getByRole('button', { name: 'Receive product' }).click()
+  const product = page.locator('select[name="product"]')
+  const quantity = page.locator('input[name="quantity"]')
+  const vendor = page.locator('input[name="vendor"]')
+  const save = page.getByRole('button', { name: 'Save delivery' })
+  await product.selectOption('__new__')
+  await page.locator('input[name="newName"]').fill('Sample product')
+  await quantity.fill('2')
+  await vendor.fill('   ')
+  await save.click()
+  await expect(vendor).toBeFocused()
+  expect(created).toEqual([])
+  await vendor.fill('Test supplier')
+  await save.click()
+  await expect(page.getByText('Delivery added to your on-hand count.')).toBeVisible()
+  expect(created).toHaveLength(1)
+  await expect(product).toHaveValue(created[0])
+  await expect(page.locator('input[name="newName"]')).toBeHidden()
+  await expect(quantity).toHaveValue('')
+  await quantity.fill('3')
+  await vendor.fill('Test supplier')
+  await save.click()
+  await expect(quantity).toHaveValue('')
+  expect(deliveries).toEqual([created[0], created[0]])
+  expect(created).toHaveLength(1)
+  expect(unexpected).toEqual([])
+})
+
+test('A populated budget fits a small phone and keeps field columns for printing', async ({ page, context }) => {
+  await page.setViewportSize({ width: 320, height: 844 })
+  await seedSession(context)
+  const budget = '00000000-0000-4000-8000-000000007101'
+  const row = { farm_id: farmA, created_at: now, updated_at: now, notes: null }
+  const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, {
+    crop_budgets: [{ ...row, id: budget, crop_year: 2026, commodity_id: commodityId, operating_entity_id: null, enterprise_label: null,
+      name: 'Base', expected_yield_per_acre: 200, expected_price_per_bushel: 4.5, rp_coverage_pct: null, rp_aph_yield: null,
+      rp_projected_price: null, rp_premium_per_acre: null, copied_from_budget_id: null }],
+    budget_cost_lines: [{ ...row, id: '00000000-0000-4000-8000-000000007102', budget_id: budget, category: 'seed', label: 'Seed',
+      university_default_amount: null, amount_per_acre: 120, source_kind: 'manual', source_record_id: null, sort_order: 0, equipment_period_start: null,
+      equipment_period_end: null, equipment_total_source_amount: null, equipment_allocation_acres: null, equipment_included_row_count: null,
+      equipment_excluded_null_cost_count: null, equipment_captured_at: null }],
+    budget_field_allocations: [{ ...row, id: '00000000-0000-4000-8000-000000007103', budget_id: budget, crop_assignment_id: fieldA.slice(0, -2) + '31',
+      allocated_acres: 50, expected_yield_override: null, expected_price_override: null }],
+  })
+  await page.route('**/rest/v1/rpc/replace_profitability_matrix_steps', async (route) => {
+    const body = route.request().postDataJSON()
+    expect(route.request().method()).toBe('POST')
+    expect(body).toEqual({ p_farm_id: expect.any(String), p_budget_id: expect.any(String), p_steps: [], p_expected_steps: [] })
+    expect(body.p_farm_id).not.toBe(farmA)
+    await route.fulfill({ status: 403, json: { code: '42501', message: 'Permission to edit this farm' } })
+  })
+  await page.goto('/profitability/budgets')
+  const toggle = page.getByRole('button', { name: 'Hide Seed costs' })
+  await expect(toggle).toBeVisible()
+  await expect(toggle).toHaveCSS('height', '48px')
+  await toggle.click()
+  await expect(page.getByRole('button', { name: 'Show Seed costs' })).toBeVisible()
+  await page.getByText('Reports', { exact: true }).click()
+  await page.getByRole('button', { name: /Open banker report/ }).click()
+  const report = page.getByRole('dialog')
+  await expect(report.getByText('North Forty', { exact: true })).toBeVisible()
+  expect(await report.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+  const fields = page.locator('.banker-report [aria-label="By field"] table')
+  await expect(fields).toHaveCSS('display', 'block')
+  await page.emulateMedia({ media: 'print' })
+  await expect(fields).toHaveCSS('display', 'table')
+  await expect(fields).toHaveCSS('visibility', 'visible')
+  expect(unexpected).toEqual([])
+})
+
+test('Today fits all recording choices and the first reminders above the phone bar', async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await seedSession(context)
+  const unexpected = await mockSupabase(page, [farms[0]], todayNotifications(farms[0]), true, 1, ownerProfile, userId, {}, todayRows(farms[0]))
+  await page.goto('/today')
+  const reminders = page.locator('.today-next-up-row')
+  await expect(reminders.nth(2)).toBeVisible()
+  await page.evaluate(async () => { await document.fonts.ready })
+  await expect(page.locator('body')).toHaveCSS('font-size', '16px')
+  const tiles = page.getByRole('list', { name: 'Record' }).getByRole('button')
+  await expect(tiles).toHaveCount(7)
+  const barTop = await page.locator('.mobile-nav').evaluate(el => el.getBoundingClientRect().top)
+  for (const target of [...await tiles.all(), reminders.nth(2)]) {
+    const rect = await target.boundingBox()
+    expect(rect).not.toBeNull()
+    expect(rect!.height).toBeGreaterThanOrEqual(48)
+    expect(rect!.width).toBeGreaterThanOrEqual(48)
+    expect(rect!.y).toBeGreaterThanOrEqual(0)
+    expect(rect!.y + rect!.height).toBeLessThanOrEqual(barTop)
+  }
+  expect(unexpected).toEqual([])
+})
+
+test('Back returns to the same spot after a long task list loads again', async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 440 })
+  await seedSession(context)
+  const unexpected = await mockSupabase(page, [farms[0]], todayNotifications(farms[0]), true, 1, ownerProfile, userId, {}, todayRows(farms[0]))
+  await page.goto('/tasks')
+  await expect(page.locator('.task-card').first()).toBeVisible()
+  const scrollTop = () => page.evaluate(() => window.scrollY)
+  await page.evaluate(() => window.scrollTo(0, 385))
+  await expect.poll(scrollTop).toBe(385)
+  await page.getByRole('navigation', { name: 'Farm Rx navigation' }).getByRole('link', { name: 'Fields', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Fields', exact: true })).toBeVisible()
+  await expect.poll(scrollTop).toBe(0)
+  await page.goBack()
+  await expect(page.locator('.task-card').first()).toBeVisible()
+  await expect.poll(scrollTop).toBe(385)
+  expect(unexpected).toEqual([])
+})
+
+test('More opens the equipment list even from a service link and a machine card updates the address', async ({ page, context }) => {
+  await page.setViewportSize({ width: 320, height: 844 })
+  await seedSession(context)
+  const unexpected = await mockSupabase(page, [farms[0]], todayNotifications(farms[0]), true, 1, ownerProfile, userId, {}, todayRows(farms[0]))
+  await page.goto(`/equipment?machine=${equipmentA}&service=${intervalA}`)
+  await expect(page.getByRole('button', { name: 'Go to service log' })).toBeVisible()
+  await page.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('region', { name: 'More Farm Rx destinations' }).getByRole('link', { name: 'Equipment' }).click()
+  await page.getByRole('button', { name: /John Deere 8R 340/ }).click()
+  await expect(page).toHaveURL(`/equipment?machine=${equipmentA}`)
+  await expect(page.getByRole('button', { name: 'Go to service log' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Back to machines' }).click()
+  await expect(page).toHaveURL('/equipment')
+  await page.getByRole('button', { name: 'Add machine', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Add machine' })).toBeVisible()
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(page.getByRole('button', { name: /John Deere 8R 340/ })).toBeVisible()
+  expect(unexpected).toEqual([])
+})
+
+test('Record works on the current screen and a repeat tap keeps a task draft', async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await seedSession(context)
+  const unexpected = await mockSupabase(page, [farms[0]], todayNotifications(farms[0]), true, 1, ownerProfile, userId, {}, todayRows(farms[0]))
+  const record = page.getByRole('navigation', { name: 'Farm Rx navigation' }).getByRole('button', { name: 'Record' })
+  async function choose(name: string) {
+    await record.click()
+    await page.getByRole('region', { name: 'Record' }).getByRole('button', { name, exact: true }).click()
+  }
+  for (const [route, tile, heading] of [
+    ['/field-log', 'Rain', 'Add rain'], ['/scouting', 'Scouting note', 'New scouting note'],
+    ['/harvest', 'Harvest', 'Enter harvest'], ['/programs', 'Pass due today', 'Season progress'], ['/tasks', 'Task', 'Add task'],
+  ]) {
+    await page.goto(route)
+    await expect(page.locator('main h1')).toBeVisible()
+    await choose(tile)
+    await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
+  }
+  const title = page.locator('input[name="title"]')
+  await expect(title).toBeInViewport()
+  await title.fill('Check the drill')
+  await choose('Task')
+  await expect(title).toHaveValue('Check the drill')
+  await page.getByRole('button', { name: 'More', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: 'More', exact: true })).toBeFocused()
+  await expect(title).toHaveValue('Check the drill')
+  await choose('Spray record')
+  const pest = page.getByLabel('Target pest')
+  await pest.fill('Thistle')
+  await choose('Spray record')
+  await expect(pest).toHaveValue('Thistle')
+  await expect(page.locator('#spray-record')).toBeInViewport()
+  await page.goto(`/inventory?product=${productA}`)
+  const lowProduct = page.locator('.shelf-card').filter({ hasText: 'Atrazine 4L' })
+  await expect(lowProduct).toBeFocused()
+  await choose('Spray record')
+  await expect(pest).toBeVisible()
+  await page.goBack()
+  await expect(lowProduct).toBeFocused()
+  expect(unexpected).toEqual([])
+})
+
 // FD-1: Today is the front door. These journeys prove the role matrix through the built shell; src/data/today.regression.ts proves
 // the projection and scripts/sql/fd-today-role-assertions.sql proves the row-level side on a disposable database.
 test('Today opens by default with record tiles and Next up, and hands the Rain and Task tiles to the owning forms', async ({ page, context }, testInfo) => {
@@ -1749,7 +1996,7 @@ test('Today opens by default with record tiles and Next up, and hands the Rain a
   await expect(rows.nth(0)).toContainText('Service overdue')
   await expect(rows.nth(0)).toContainText('John Deere 8R 340 · Engine oil')
   await expect(rows.nth(0)).toContainText('12 hours over')
-  await expect(rows.nth(0)).toHaveAttribute('href', '/equipment')
+  await expect(rows.nth(0)).toHaveAttribute('href', `/equipment?machine=${equipmentA}&service=${intervalA}`)
   await expect(rows.nth(1)).toContainText('Task overdue')
   await expect(rows.nth(1)).toContainText('Fix the planter')
   await expect(rows.nth(2)).toContainText('Program pass due')
@@ -1757,7 +2004,7 @@ test('Today opens by default with record tiles and Next up, and hands the Rain a
   await expect(rows.nth(3)).toContainText('Low inventory')
   await expect(rows.nth(3)).toContainText('Atrazine 4L')
   await expect(rows.nth(3)).toContainText('4 gal left')
-  await expect(rows.nth(3)).toHaveAttribute('href', '/inventory')
+  await expect(rows.nth(3)).toHaveAttribute('href', `/inventory?product=${productA}`)
   await expect(rows.nth(4)).toContainText('Grain alert')
   await expect(rows.nth(4)).toContainText('Corn hit your $4.60 target')
   await expect(page.getByText('River Bend corn hit $4.80')).toHaveCount(0)
@@ -2657,7 +2904,11 @@ test('settlement records a contract delivery once, accepts an advance, and guard
   await expect(panel).toBeVisible()
   await expect(panel.getByText('Check ticket mismatch: 605 load bu vs 600 contract bu')).toBeVisible()
   await expect(panel.getByText(/load has no scale ticket number/)).toHaveCount(1)
-  const settleForm = page.getByRole('heading', { name: 'Record a settlement' }).locator('xpath=..').locator('form')
+  await page.getByRole('link', { name: 'Settlements', exact: true }).click()
+  await expect(panel.getByRole('heading', { name: 'Settlements and delivery schedule' })).toBeInViewport()
+  const settleForm = panel.locator('form').filter({ has: page.getByRole('button', { name: 'Save settlement', includeHidden: true }) })
+  await expect(settleForm).toBeHidden()
+  await panel.getByText('Record a settlement', { exact: true }).click()
   await settleForm.getByLabel('Delivered sale or contract delivery').selectOption(`delivery:${deliveryId}`)
   await settleForm.getByLabel('Wet bushels').fill('600')
   await settleForm.getByLabel('Dry bushels').fill('590')
@@ -2674,7 +2925,8 @@ test('settlement records a contract delivery once, accepts an advance, and guard
   await expect(page.locator('tfoot td[data-label="Value"]')).toContainText('$5,156.45')
   expect((settlementRecordCalls.find((call) => call.rpc === 'save_grain_settlement')!.body.p_settlement as Record<string, unknown>).grain_contract_delivery_id).toBe(deliveryId)
 
-  const paymentForm = page.getByRole('heading', { name: 'Record a buyer payment' }).locator('xpath=..').locator('form')
+  await panel.getByText('Record a buyer payment', { exact: true }).click()
+  const paymentForm = panel.locator('form').filter({ has: page.getByRole('button', { name: 'Save payment' }) })
   const balances = paymentForm.getByLabel('Open settlement')
   await expect(balances.locator('option').filter({ hasText:'$500.00' })).toContainText('River Mill · contract delivery · 2026-10-02')
   await expect(balances.locator('option').filter({ hasText:'$2,752.70' })).toContainText('Prairie Elevator · contract delivery · 2026-10-05')
@@ -2695,15 +2947,22 @@ test('settlement records a contract delivery once, accepts an advance, and guard
   await expect(panel.locator('.grain-settlement-summary')).toContainText('$2,252.70')
   await expect(panel.getByRole('row').filter({ hasText: 'Advance' })).toContainText('Prairie Elevator · contract delivery · 2026-10-05')
   await expect(panel.getByRole('row').filter({ hasText: 'Advance' })).toContainText('$1,000.00')
+  for (const width of [320, 820]) {
+    await page.setViewportSize({ width, height: 844 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+    expect(await panel.locator('input, select, button, summary').evaluateAll(controls =>
+      controls.every(control => control.getBoundingClientRect().height >= 48))).toBe(true)
+  }
   await page.getByRole('link', { name: 'Overview', exact: true }).click()
   await expect(page.getByRole('combobox', { name: 'Harvest year', exact: true })).toHaveValue('2026')
   await expect(money).toContainText('$2,252.70 still owed')
   await expect(money).not.toContainText('bu to settle')
   await crop.getByRole('link', { name: '400 bu left to deliver' }).click()
   await expect(page.getByText('Recording a grain delivery')).toBeVisible()
-  await page.getByRole('link', { name: 'Settlements & payments', exact: true }).click()
+  await page.getByRole('link', { name: 'Settlements', exact: true }).click()
   await expect(panel.getByRole('heading', { name: 'Settlements and delivery schedule' })).toBeInViewport()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await panel.getByText('Record a buyer payment', { exact: true }).click()
   for (const [id, due] of [[newBalance, '1752.70'], [otherBalance.id, '500.00']]) {
     await balances.selectOption(id)
     await fillBalance.click()
@@ -2971,7 +3230,12 @@ test('purchase contract entry persists sale terms and private contract documents
   // Delayed-price is a real unpriced purchase contract: there is no price box to accidentally fill
   // with a made-up value, but its bushels still show in the saved farm position.
   await entry.getByRole('spinbutton', { name: 'Bushels', exact: true }).fill('3000')
-  await entry.getByLabel('Sales arrangement').selectOption('delayed_price')
+  const arrangement = entry.getByLabel('Sales arrangement')
+  const viewport = page.viewportSize()!
+  await page.setViewportSize({ width: 320, height: 844 })
+  expect(await arrangement.evaluate(select => select.scrollWidth <= select.clientWidth)).toBe(true)
+  await arrangement.selectOption('delayed_price')
+  await page.setViewportSize(viewport)
   await expect(entry.getByLabel('Cash $/bu')).toHaveCount(0)
   await entry.getByRole('button', { name: 'Add contract' }).click()
   await expect.poll(() => contractWrites.length).toBe(2)
