@@ -243,6 +243,44 @@ end $$;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"00000000-0000-4000-8000-0000000fa001"}',false);
 select set_config('request.headers',jsonb_build_object('x-farm-rx-expected-user-id','00000000-0000-4000-8000-0000000fa001','x-farm-rx-access-epochs',jsonb_build_object('00000000-0000-4000-8000-0000000fa010',1)::text)::text,false);
 set role authenticated;
+-- Locked offer terms win over stale form values. A retry returns the same contract.
+do $$
+declare
+  offer_id uuid := gen_random_uuid();
+  next_month date := (date_trunc('month',current_date) + interval '1 month')::date;
+  draft jsonb := '{"buyer":"Gate Elevator","contract_type":"forward_cash","bushels":12000,"cash_price":4.75}';
+  changed jsonb;
+  filled jsonb;
+  revision timestamptz;
+begin
+  insert into public.firm_offers(id,farm_id,crop_year,commodity_id,buyer,offer_type,bushels,price,contract_month)
+    values (offer_id,'00000000-0000-4000-8000-0000000fa010',2026,'corn_yellow','Gate Elevator','cash',12000,4.75,to_char(next_month,'YYYY-MM')) returning updated_at into revision;
+  draft := draft || jsonb_build_object('delivery_start',next_month);
+  for changed in select value from jsonb_array_elements('[{"buyer":"Other"},{"bushels":1},{"contract_type":"hta"},{"cash_price":5},{"bushels":6000,"offered_bushels":12000,"expected_offer_updated_at":"2025-01-01"}]') loop
+    begin
+      perform public.fill_firm_offer(offer_id, draft || changed, current_date);
+      raise exception 'accepted mismatched offer terms %', changed;
+    exception when others then if sqlerrm <> 'contract terms do not match the saved firm offer' then raise; end if; end;
+  end loop;
+  filled := public.fill_firm_offer(offer_id,draft,current_date);
+  if filled->'offer'->>'status' is distinct from 'filled'
+    or (filled->'contract'->>'bushels')::numeric is distinct from 12000
+    or (filled->'contract'->>'sale_date')::date is distinct from current_date
+    or (filled->'contract'->>'delivery_start')::date is distinct from next_month
+    or filled is distinct from public.fill_firm_offer(offer_id,draft,current_date)
+  then raise exception 'wrong firm offer terms or duplicate fill'; end if;
+  offer_id := gen_random_uuid();
+  insert into public.firm_offers(id,farm_id,crop_year,commodity_id,buyer,offer_type,bushels,price)
+    values (offer_id,'00000000-0000-4000-8000-0000000fa010',2026,'corn_yellow','Gate Elevator','hta',12000,5)
+    returning updated_at into revision;
+  filled := public.fill_firm_offer(offer_id,jsonb_build_object('buyer','Gate Elevator','contract_type','hta',
+    'bushels',6000,'offered_bushels',12000,'expected_offer_updated_at',revision,'futures_price',5,'fee_cents',125),current_date);
+  if (filled->'contract'->>'bushels')::numeric is distinct from 6000
+    or (filled->'contract'->>'fee_cents')::integer is distinct from 125
+    or (filled->'contract'->>'futures_price')::numeric is distinct from 5
+  then raise exception 'valid partial HTA fill lost its terms'; end if;
+end $$;
+
 insert into public.grain_contract_attachments(id,farm_id,grain_contract_id,object_path,file_name,content_type,size_bytes)
 values (:DOC,:FRM,:DP,'00000000-0000-4000-8000-0000000fa010/00000000-0000-4000-8000-0000000fb020/00000000-0000-4000-8000-0000000fb025.pdf','signed-contract.pdf','application/pdf',100)
 returning id;
@@ -250,9 +288,12 @@ returning id;
 do $$
 declare v_failed boolean := false;
 begin
-  if (select upload_state from public.grain_contract_attachments where id='00000000-0000-4000-8000-0000000fb025') <> 'ready'
-    then raise exception 'legacy fixture did not default its attachment to ready'; end if;
-  update public.grain_contract_attachments set upload_state='uploading' where id='00000000-0000-4000-8000-0000000fb025';
+  if (select upload_state from public.grain_contract_attachments where id='00000000-0000-4000-8000-0000000fb025') <> 'uploading'
+    then raise exception 'new attachment did not start as a reservation'; end if;
+  begin
+    update public.grain_contract_attachments set upload_state='ready' where id='00000000-0000-4000-8000-0000000fb025';
+    raise exception 'published a contract without its file';
+  exception when others then if sqlerrm <> 'invalid contract document transition or missing upload' then raise; end if; end;
   insert into storage.objects(bucket_id,name,owner,metadata)
   values ('farm-rx-grain-contracts','00000000-0000-4000-8000-0000000fa010/00000000-0000-4000-8000-0000000fb020/00000000-0000-4000-8000-0000000fb025.pdf','00000000-0000-4000-8000-0000000fa001','{"mimetype":"application/pdf","size":100}'::jsonb);
   if (select count(*) from storage.objects where bucket_id='farm-rx-grain-contracts' and name='00000000-0000-4000-8000-0000000fa010/00000000-0000-4000-8000-0000000fb020/00000000-0000-4000-8000-0000000fb025.pdf')<>1

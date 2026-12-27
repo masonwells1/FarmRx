@@ -135,7 +135,7 @@ declare
   v_id uuid := (p_payment->>'id')::uuid;
   v_settlement_id uuid := (p_payment->>'grain_settlement_id')::uuid;
   v_on date := (p_payment->>'paid_on')::date;
-  v_amount bigint := (p_payment->>'amount_cents')::bigint;
+  v_amount numeric := (p_payment->>'amount_cents')::numeric;
   v_kind text := coalesce(nullif(p_payment->>'payment_kind',''),'payment');
   v_note text := nullif(btrim(p_payment->>'note'), '');
   v_settlement public.grain_settlements%rowtype;
@@ -144,7 +144,7 @@ declare
 begin
   if auth.uid() is null or public.request_uses_service_role() or not public.can_edit_farm(p_farm_id) or not public.can_read_private_financials(p_farm_id) then raise exception 'you do not have permission to record a grain payment'; end if;
   perform public.assert_current_farm_access_epoch(p_farm_id);
-  if v_id is null or v_settlement_id is null or v_on is null or v_amount is null or v_amount <= 0 or v_kind not in ('advance','payment') or length(coalesce(v_note,'')) > 4000 then raise exception 'check the payment fields'; end if;
+  if v_id is null or v_settlement_id is null or v_on is null or v_amount is null or v_amount <= 0 or v_amount <> trunc(v_amount) or v_kind not in ('advance','payment') or length(coalesce(v_note,'')) > 4000 then raise exception 'check the payment fields'; end if;
   select * into v_settlement from public.grain_settlements where id=v_settlement_id and farm_id=p_farm_id for update;
   if not found then raise exception 'that settlement does not belong to this farm'; end if;
   select * into v_existing from public.grain_settlement_payments where id=v_id for update;

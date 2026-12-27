@@ -338,6 +338,10 @@ begin
     perform public.save_grain_settlement(f,statement_data || jsonb_build_object('id',gen_random_uuid()));
     raise exception 'settled the same ticket twice';
   exception when others then if sqlerrm <> 'settled bushels cannot exceed the load or delivery' then raise; end if; end;
+  begin
+    perform public.save_grain_settlement_payment(f,advance || '{"amount_cents":100.5}');
+    raise exception 'accepted fractional payment cents';
+  exception when others then if sqlerrm <> 'check the payment fields' then raise; end if; end;
   saved := public.save_grain_settlement_payment(f,advance);
   if saved is distinct from public.save_grain_settlement_payment(f,advance) then raise exception 'duplicate payment'; end if;
   begin

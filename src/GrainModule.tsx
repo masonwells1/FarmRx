@@ -3950,6 +3950,11 @@ export function ContractEntry({
       }
       // The form is valid now, so an earlier problem goes before any question is asked.
       setError("");
+      if (preset && (buyer.trim() !== preset.buyer.trim() || type !== preset.contract_type ||
+          draft.cash_price !== preset.cash_price || draft.futures_price !== preset.futures_price || draft.basis !== preset.basis)) {
+        setError("The buyer, type and base price must match the firm offer. Edit the offer first if the agreed terms changed.")
+        return;
+      }
       if (draft.basis !== null && basisLooksLikeCents(draft.basis) && !(await confirmDialog(basisCentsPrompt(draft.basis)))) return;
       // The premium box is in cents among $/bu boxes, so 0.10 typed for ten cents saves a tenth of a cent.
       if (draft.premium_cents_per_bu > 0 && draft.premium_cents_per_bu < 1) {
