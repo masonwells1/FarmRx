@@ -92,6 +92,8 @@ reset role;
 
 -- The fixtures below reuse the owner, financial worker and delivered cash contract from the gate above.
 select set_config('request.jwt.claims','{"role":"service_role"}',false);
+insert into public.production_estimates(farm_id,crop_year,commodity_id,aph_yield,expected_bushels,actual_bushels,drives_math)
+values (:FRM,2025,'corn_yellow',170,0,3125.25,'actual');
 insert into public.grain_contracts(id,farm_id,crop_year,commodity_id,contract_type,buyer,bushels,futures_price,futures_month,premium_cents_per_bu)
 values ('00000000-0000-4000-8000-0000000fa040',:FRM,2026,'corn_yellow','hta','Amendment Elevator',10000,5,'2026-12-01',10);
 
@@ -118,7 +120,18 @@ declare
   reply jsonb;
   piece jsonb := jsonb_build_object('id', gen_random_uuid(), 'kind','price','bushels',2000,'value',-0.30,'reason','first allocation');
 begin
+  if has_table_privilege('authenticated','public.grain_contracts','UPDATE') then raise exception 'cannot give direct contract updates to clients'; end if;
   select updated_at into strict stamp from public.grain_contracts where id=ticket;
+  begin
+    perform public.amend_grain_contract(farm,ticket,stamp,jsonb_build_object(
+      'id',gen_random_uuid(),'kind','correct','crop_year',2025.5,'value',null,'reason','invalid year'));
+    raise exception 'rounded invalid harvest year';
+  exception when others then if sqlerrm <> 'invalid harvest year' then raise; end if; end;
+  begin
+    perform public.amend_grain_contract(farm,ticket,stamp,jsonb_build_object(
+      'id',gen_random_uuid(),'kind','roll','month','2027-03-01','spread',0.15,'fee_cents',1.5,'reason','invalid fee'));
+    raise exception 'rounded invalid fee';
+  exception when others then if sqlerrm <> 'invalid roll fee' then raise; end if; end;
   reply := public.amend_grain_contract(farm,ticket,stamp,piece);
   if (reply->>'cash_price') is not null or (reply->'marketing_history'->0->>'price')::numeric <> 4.8 then raise exception 'first price piece wrong'; end if;
   if public.amend_grain_contract(farm,ticket,stamp,piece) <> reply then raise exception 'retry changed price'; end if;
@@ -148,6 +161,11 @@ begin
   if (reply->>'cash_price')::numeric <> 4.55 or (reply->'marketing_history'->0->'before'->>'cash_price')::numeric <> 4.75
     or (select sum(bushels) from public.grain_contract_deliveries where grain_contract_id=sold) is distinct from 1000
     then raise exception 'post-delivery correction changed delivery or lost original'; end if;
+  reply := public.amend_grain_contract(farm,sold,(reply->>'updated_at')::timestamptz,jsonb_build_object(
+    'id',gen_random_uuid(),'kind','correct','crop_year',2025,'value',null,'reason','move to old harvest'));
+  if (reply->>'crop_year')::integer <> 2025 or (reply->>'cash_price')::numeric <> 4.55
+    or (select sum(bushels) from public.grain_contract_deliveries where grain_contract_id=sold) is distinct from 1000
+    then raise exception 'corrected year must retain delivered contract and price'; end if;
   -- Legacy rows and pre-migration clients may omit the extended terms, but never the cash price on a plain sale.
   begin
     insert into public.grain_contracts(farm_id,crop_year,commodity_id,contract_type,buyer,bushels)

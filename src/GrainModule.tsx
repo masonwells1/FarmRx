@@ -3301,6 +3301,7 @@ export function PositionCard({
           </span>
           <h2>{commodity.name}</h2>
           <span>{estimate.actual_bushels !== null ? "Harvested" : harvestActual > 0 ? "Harvest underway" : "Projected"}</span>
+          {estimate.notes?.startsWith("Opening position as of ") && <small>{estimate.notes}</small>}
         </div>
         <div className="position-top-actions">
         <div

@@ -13,9 +13,20 @@ begin
     raise exception 'keep this amended contract for its pricing history';
   end if;
   if tg_op = 'DELETE' then return old; end if;
-  if old.marketing_history <> '[]'::jsonb and old.marketing_history = new.marketing_history
-      and (old.bushels,old.futures_price,old.basis,old.cash_price,old.crop_year)
-      is distinct from (new.bushels,new.futures_price,new.basis,new.cash_price,new.crop_year) then
+  if new.marketing_history is distinct from old.marketing_history then
+    -- The invoker must be the amendment function's owner, appending exactly one verified receipt.
+    if current_user <> pg_get_userbyid((select proowner from pg_proc where oid =
+          'public.amend_grain_contract(uuid,uuid,timestamptz,jsonb)'::regprocedure))
+      or current_setting('farmrx.amending_contract_id',true) is distinct from old.id::text
+      or (new.marketing_history - (-1)) is distinct from old.marketing_history
+      or new.bushels is distinct from old.bushels then
+      raise exception 'only an amendment can append contract history';
+    end if;
+    return new;
+  end if;
+  if old.marketing_history <> '[]'::jsonb
+      and (old.bushels,old.futures_price,old.basis,old.cash_price,old.crop_year,old.futures_month,old.fee_cents,old.premium_cents_per_bu)
+      is distinct from (new.bushels,new.futures_price,new.basis,new.cash_price,new.crop_year,new.futures_month,new.fee_cents,new.premium_cents_per_bu) then
     raise exception 'use an amendment for a contract with price history';
   end if;
   return new;
@@ -43,8 +54,9 @@ declare
   open_price boolean;
   premium numeric;
 begin
-  if auth.uid() is null or not public.can_edit_farm(p_farm_id) or not public.can_read_private_financials(p_farm_id)
+  if auth.uid() is null or public.request_uses_service_role() or not public.can_edit_farm(p_farm_id) or not public.can_read_private_financials(p_farm_id)
     then raise exception 'financial edit access required'; end if;
+  perform public.assert_current_farm_access_epoch(p_farm_id);
   if receipt is null or k is null or k not in ('price','roll','correct')
      or jsonb_typeof(p_request->'reason') is distinct from 'string'
      or length(btrim(p_request->>'reason')) not between 1 and 400 or length(p_request::text) > 2000
@@ -91,14 +103,18 @@ begin
         or jsonb_typeof(p_request->'fee_cents') is distinct from 'number'
         then raise exception 'check HTA reference months, spread and fee'; end if;
     spread := (p_request->>'spread')::numeric;
-    fee := (p_request->>'fee_cents')::bigint;
+    if (p_request->>'fee_cents')::numeric <> trunc((p_request->>'fee_cents')::numeric)
+      or (p_request->>'fee_cents')::numeric not between 0 and 2147483647-c.fee_cents then raise exception 'invalid roll fee'; end if;
+    fee := (p_request->>'fee_cents')::numeric::bigint;
     if spread<>round(spread,6) or c.futures_price+spread<=0 or fee<0 then raise exception 'invalid spread or fee'; end if;
     c.futures_month := (p_request->>'month')::date;
     c.futures_price := c.futures_price + spread;
     c.fee_cents := coalesce(c.fee_cents,0)+fee;
   else
     if jsonb_typeof(p_request->'crop_year') is distinct from 'number' then raise exception 'missing crop year'; end if;
-    yr := (p_request->>'crop_year')::integer;
+    if (p_request->>'crop_year')::numeric <> trunc((p_request->>'crop_year')::numeric)
+      or (p_request->>'crop_year')::numeric not between 1900 and 2200 then raise exception 'invalid harvest year'; end if;
+    yr := (p_request->>'crop_year')::numeric::integer;
     if yr <> c.crop_year then
       if exists(select 1 from public.grain_loads where farm_id=c.farm_id and destination_grain_contract_id=c.id)
          or c.firm_offer_id is not null or exists(select 1 from public.firm_offers where farm_id=c.farm_id and filled_contract_id=c.id)
@@ -116,12 +132,15 @@ begin
       c.cash_price := val + case when c.contract_type in ('hta','basis') then premium else 0 end;
     end if;
   end if;
+  perform set_config('farmrx.amending_contract_id',c.id::text,true);
   perform set_config('farmrx.finalizing_contract_id',c.id::text,true);
   update public.grain_contracts set crop_year=c.crop_year,futures_price=c.futures_price,basis=c.basis,
     cash_price=c.cash_price,fee_cents=c.fee_cents,futures_month=c.futures_month,updated_at=clock_timestamp(),
     marketing_history=c.marketing_history || jsonb_build_array(jsonb_build_object(
       'request',p_request,'at',clock_timestamp(),'by',auth.uid(),'before',original,'price',price))
     where id=c.id and farm_id=p_farm_id returning * into c;
+  perform set_config('farmrx.amending_contract_id','',true);
+  perform set_config('farmrx.finalizing_contract_id','',true);
   return to_jsonb(c);
 end $$;
 revoke all on function public.amend_grain_contract(uuid,uuid,timestamptz,jsonb) from public,anon;

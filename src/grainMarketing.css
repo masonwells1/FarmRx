@@ -16,6 +16,11 @@
   max-width: 100%;
   min-width: 0;
   min-height: 48px;
+  padding: 9px 10px;
+  border: 2px solid var(--hairline);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--charcoal);
   font-size: 1rem;
 }
 .grain-opening summary, .grain-history summary, .grain-amend summary {

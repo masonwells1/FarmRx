@@ -17,7 +17,8 @@ const amount = (form: FormData, name: string) => {
 }
 
 export function OpeningCrop({ workspace, services, onSaved }: Props) {
-  const year = Number(planDateFor(new Date(), workspace.fields.farm.time_zone).slice(0,4))
+  const today = planDateFor(new Date(), workspace.fields.farm.time_zone)
+  const year = Number(today.slice(0,4))
   const [receiptId, setReceiptId] = useState<string | null>(null)
   const receipt = useSaveReceipt(receiptId)
   const [error, setError] = useState('')
@@ -29,7 +30,8 @@ export function OpeningCrop({ workspace, services, onSaved }: Props) {
     const data = new FormData(form)
     const crop_year = amount(data, 'year')
     const commodity_id = String(data.get('commodity'))
-    if (workspace.production_estimates.some(e => e.crop_year === crop_year && e.commodity_id === commodity_id))
+    if (String(data.get('asOf')) < crop_year + '-01-01') return setError('The opening date cannot be before the harvest year.')
+    if (workspace.production_estimates.some(e => e.crop_year === crop_year && e.commodity_id === commodity_id && e.operating_entity_id === null && e.enterprise_label === null))
       return setError('This crop already has a position. Use its card to update actual bushels.')
     if (!lock.current.acquire()) return
     setSaving(true)
@@ -50,10 +52,9 @@ export function OpeningCrop({ workspace, services, onSaved }: Props) {
     } catch (err) { setError(farmerError(err, 'save the opening position')) }
     finally { lock.current.release(); setSaving(false) }
   }
-  const today = planDateFor(new Date(), workspace.fields.farm.time_zone)
   return <details className="grain-section grain-opening">
     <summary>Add carryover from an earlier harvest</summary>
-    <p>Start with total bushels harvested for this crop, including any already sold. You can enter them without adding fields.</p>
+    <p>Start with the whole farm’s total bushels harvested for this crop, including any already sold. You can enter them without adding fields.</p>
     <form className="grain-marketing-form" onSubmit={save}>
       <label>Harvest year<input name="year" type="number" min="1900" max={year} required defaultValue={year - 1} /></label>
       <label>Crop<select name="commodity" required defaultValue=""><option value="">Choose a crop</option>

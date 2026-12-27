@@ -2598,3 +2598,44 @@ test('harvest years stay separate and a partial HTA retains its whole delivery o
   expect(errors).toEqual([])
   expect(unexpected).toEqual([])
 })
+
+test('carryover without planted fields retains actual harvest and rejects a second opening', async ({ page, context }) => {
+  await seedSession(context)
+  const farm = farms[0]!
+  const rows: unknown[] = []
+  const unexpected = await mockSupabase(page, [farm], [], true, 1, ownerProfile, userId, {}, { production_estimates:rows })
+  await page.route('**/rest/v1/production_estimates?*', async route => {
+    const request = route.request()
+    if (request.method() === 'GET' && new URL(request.url()).searchParams.has('id')) return fulfillJson(route, [])
+    if (request.method() !== 'POST') return route.fallback()
+    const record = request.postDataJSON()
+    expect(record).toMatchObject({ farm_id:farm.id, crop_year:2025, commodity_id:commodityId, operating_entity_id:null,
+      planted_acres:0, expected_bushels:0, actual_bushels:3125.25, aph_yield:170, drives_math:'actual', notes:'Opening position as of 2025-12-31' })
+    const saved = { ...record, created_at:now, updated_at:now }
+    rows.push(saved)
+    await fulfillJson(route, [saved])
+  })
+  await page.goto('/grain')
+  const opening = page.locator('.grain-opening')
+  async function enter() {
+    if (!await opening.getByLabel('Harvest year').isVisible()) await opening.locator('summary').click()
+    await opening.getByLabel('Harvest year').fill('2025')
+    await opening.getByRole('combobox', { name:'Crop', exact:true }).selectOption(commodityId)
+    await opening.getByLabel('Historical yield').fill('170')
+    await opening.getByLabel('Harvested bushels').fill('3125.25')
+  }
+  await enter()
+  await opening.getByLabel('As of').fill('2024-12-31')
+  await opening.getByRole('button', { name:'Add opening position' }).click()
+  await expect(opening.getByRole('alert')).toContainText('before the harvest year')
+  await opening.getByLabel('As of').fill('2025-12-31')
+  await opening.getByRole('button', { name:'Add opening position' }).click()
+  await expect(page.getByText('Opening position as of 2025-12-31', { exact:true })).toBeVisible()
+  await expect(page.locator('.position-hero')).toContainText('3,125')
+  await enter()
+  await opening.getByLabel('As of').fill('2025-12-31')
+  await opening.getByRole('button', { name:'Add opening position' }).click()
+  await expect(opening.getByRole('alert')).toContainText('already has a position')
+  expect(rows).toHaveLength(1)
+  expect(unexpected).toEqual([])
+})
