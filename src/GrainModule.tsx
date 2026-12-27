@@ -229,8 +229,6 @@ function CropYearReconciliation({ workspace, services, canManageFarm, onSaved }:
               <td>{commodityLabel(movement.commodity_id)}</td>
               <td>{movement.direction === "in" ? "In" : "Out"} {movement.bushels.toLocaleString()} bu</td>
               <td>
-                {/* aria-label rather than a hidden label: the repo's `sr-only` class is used in
-                    places but is not defined in any stylesheet, so text relying on it is visible. */}
                 <select aria-label={`Crop year for the ${movement.occurred_on} movement`} value={picked[movement.id] ?? ""} onChange={(event) => setPicked((current) => ({ ...current, [movement.id]: event.target.value }))}>
                   <option value="">Pick a year</option>
                   {years.map((year) => <option key={year} value={year}>{year}</option>)}

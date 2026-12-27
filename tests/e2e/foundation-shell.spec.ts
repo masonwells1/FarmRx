@@ -445,7 +445,7 @@ async function mockSupabase(page: Page, accessible = farms, notifications: unkno
     if (rest && Object.hasOwn(grainReadQueries, rest)) { const farm = requestedFarm(url); const expected = grainReadQueries[rest]!(farm); const shapes = Array.isArray(expected) ? expected : [expected]; if (route.request().method() !== 'GET' || !shapes.some((shape) => exactQuery(url, shape))) { await rejectShape(`${rest} query`); return }; await fulfillJson(route, moduleRows[rest] ?? grainRows(rest, farm)); return }
     // The profitability workspace load probes for the U of I badge column when the farm has no cost lines (an undefined column answers 42703 live); the mock's schema has it.
     if (emptyUnknownReads && rest === 'budget_cost_lines' && route.request().method() === 'GET' && exactQuery(url, { select: 'university_default_amount', farm_id: `eq.${requestedFarm(url).id}`, limit: '1' })) { await fulfillJson(route, []); return }
-    if (emptyUnknownReads && rest && Object.hasOwn(profitabilityReadQueries, rest)) { const farm = requestedFarm(url); if (route.request().method() !== 'GET' || !exactQuery(url, profitabilityReadQueries[rest]!(farm))) { await rejectShape(`${rest} query`); return }; await fulfillJson(route, []); return }
+    if (emptyUnknownReads && rest && Object.hasOwn(profitabilityReadQueries, rest)) { const farm = requestedFarm(url); if (route.request().method() !== 'GET' || !exactQuery(url, profitabilityReadQueries[rest]!(farm))) { await rejectShape(`${rest} query`); return }; await fulfillJson(route, moduleRows[rest] ?? []); return }
     unexpected.push(`${route.request().method()} ${url.pathname}`)
     await route.abort('blockedbyclient')
   })
@@ -1713,6 +1713,48 @@ test('Today points to the actual service reminder, task, pass and low product wi
   await expect(newName).toBeFocused()
   await product.selectOption(productA)
   await expect(newName).toBeHidden()
+  expect(unexpected).toEqual([])
+})
+
+test('A populated budget fits a small phone and keeps field columns for printing', async ({ page, context }) => {
+  await page.setViewportSize({ width: 320, height: 844 })
+  await seedSession(context)
+  const budget = '00000000-0000-4000-8000-000000007101'
+  const row = { farm_id: farmA, created_at: now, updated_at: now, notes: null }
+  const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, {
+    crop_budgets: [{ ...row, id: budget, crop_year: 2026, commodity_id: commodityId, operating_entity_id: null, enterprise_label: null,
+      name: 'Base', expected_yield_per_acre: 200, expected_price_per_bushel: 4.5, rp_coverage_pct: null, rp_aph_yield: null,
+      rp_projected_price: null, rp_premium_per_acre: null, copied_from_budget_id: null }],
+    budget_cost_lines: [{ ...row, id: '00000000-0000-4000-8000-000000007102', budget_id: budget, category: 'seed', label: 'Seed',
+      university_default_amount: null, amount_per_acre: 120, source_kind: 'manual', source_record_id: null, sort_order: 0, equipment_period_start: null,
+      equipment_period_end: null, equipment_total_source_amount: null, equipment_allocation_acres: null, equipment_included_row_count: null,
+      equipment_excluded_null_cost_count: null, equipment_captured_at: null }],
+    budget_field_allocations: [{ ...row, id: '00000000-0000-4000-8000-000000007103', budget_id: budget, crop_assignment_id: fieldA.slice(0, -2) + '31',
+      allocated_acres: 50, expected_yield_override: null, expected_price_override: null }],
+  })
+  await page.route('**/rest/v1/rpc/replace_profitability_matrix_steps', async (route) => {
+    const body = route.request().postDataJSON()
+    expect(route.request().method()).toBe('POST')
+    expect(body).toEqual({ p_farm_id: expect.any(String), p_budget_id: expect.any(String), p_steps: [], p_expected_steps: [] })
+    expect(body.p_farm_id).not.toBe(farmA)
+    await route.fulfill({ status: 403, json: { code: '42501', message: 'Permission to edit this farm' } })
+  })
+  await page.goto('/profitability/budgets')
+  const toggle = page.getByRole('button', { name: 'Hide Seed costs' })
+  await expect(toggle).toBeVisible()
+  await expect(toggle).toHaveCSS('height', '48px')
+  await toggle.click()
+  await expect(page.getByRole('button', { name: 'Show Seed costs' })).toBeVisible()
+  await page.getByText('Reports', { exact: true }).click()
+  await page.getByRole('button', { name: /Open banker report/ }).click()
+  const report = page.getByRole('dialog')
+  await expect(report.getByText('North Forty', { exact: true })).toBeVisible()
+  expect(await report.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+  const fields = page.locator('.banker-report [aria-label="By field"] table')
+  await expect(fields).toHaveCSS('display', 'block')
+  await page.emulateMedia({ media: 'print' })
+  await expect(fields).toHaveCSS('display', 'table')
+  await expect(fields).toHaveCSS('visibility', 'visible')
   expect(unexpected).toEqual([])
 })
 

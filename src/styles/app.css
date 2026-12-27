@@ -21,6 +21,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 button, input, select, textarea { font: inherit; }
 button, input, select, textarea { min-width: 48px; min-height: 48px; }
 button { cursor: pointer; }
@@ -1212,7 +1213,15 @@ tbody tr:nth-child(even) td { background: var(--cream); }
 .phone-stack td.phone-full { min-width: 0; }
 .empty-state .primary-action, .empty-state .secondary-action, .teaching-empty .primary-action, .empty-weather .primary-action { display: inline-flex; align-items: center; justify-content: center; min-height: 52px; margin-top: 4px; }
 .teaching-empty .primary-action, .empty-weather .primary-action { margin-top: 12px; }
-@media (max-width: 767px) {
+@media screen and (max-width: 767px) {
+  .banker-report-layer { padding: 10px; }
+  .banker-report-toolbar > div, .banker-report .report-total-bar { flex-wrap: wrap; }
+  .banker-report-toolbar button { flex: 1 1 auto; }
+  .banker-report { overflow-wrap: anywhere; }
+  .banker-report .report-date { white-space: normal; }
+  .banker-report .report-kpis { grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr)); }
+  .banker-report .phone-stack tr { padding-inline: 0; }
+  .banker-report .phone-stack td:first-child { grid-column: 1 / -1; font-weight: 700; }
   .phone-only-hint { display: block; padding-right: 16px; padding-left: 16px; }
   .phone-stack { display: block; width: 100%; min-width: 0; border-collapse: collapse; }
   .phone-stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -1225,8 +1234,9 @@ tbody tr:nth-child(even) td { background: var(--cream); }
   .phone-stack td.phone-full { grid-column: 1 / -1; }
   .phone-stack td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 4px; color: var(--matte-gray); font-size: 18px; font-weight: 700; letter-spacing: 0; text-transform: none; }
   .phone-stack td input, .phone-stack td select { width: 100%; min-width: 0; }
-  .phone-stack tr.cost-category-subtotal { grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; background: var(--green-tint); }
-  .phone-stack tr.cost-category-subtotal > th { grid-column: auto; }
+  .phone-stack tr.cost-category-subtotal { grid-template-columns: minmax(0, 1fr) auto; align-items: center; background: var(--green-tint); }
+  .phone-stack tr.cost-category-subtotal > th, .phone-stack tr.cost-category-subtotal > td.numeric { grid-column: 1; padding: 0; border: 0; overflow-wrap: anywhere; }
+  .phone-stack tr.cost-category-subtotal > td:last-child { grid-column: 2; grid-row: 1 / 3; padding: 0; border: 0; }
   .phone-stack tr.cost-category-subtotal > th span, .phone-stack tr.cost-category-subtotal > th small { display: inline; }
   .phone-stack tr.cost-category-subtotal > th small { margin-left: 6px; }
   .phone-stack tr.active-plan { background: var(--light-green); }
