@@ -212,7 +212,11 @@ const grainReadQueries: Record<string, (farm: FarmFixture) => Record<string, str
   production_estimates: (farm) => ({ select: '*', farm_id: `eq.${farm.id}`, order: 'crop_year.asc,commodity_id.asc,id.asc' }),
   // Summed reads page by id (readAllPages): the first page of each is the first 1,000 rows in id order, with the exact
   // count asked for, so a capped reply is never a short total. The repository restores the display order.
-  grain_contracts: (farm) => ({ select: '*', farm_id: `eq.${farm.id}`, order: 'id.asc', limit: '1000' }),
+  grain_contracts: (farm) => [
+    { select: '*', farm_id: 'eq.' + farm.id, order: 'id.asc', limit: '1000' },
+    { select: 'sale_date,futures_month,pricing_deadline,delivery_location,fee_cents,marketing_type,minimum_price,deferred_payment_date,landlord_name,landlord_share_pct', farm_id: 'eq.' + farm.id, limit: '1' },
+  ],
+  grain_contract_attachments: (farm) => ({ select: '*', farm_id: 'eq.' + farm.id }),
   grain_contract_deliveries: (farm) => ({ select: '*', farm_id: `eq.${farm.id}`, order: 'id.asc', limit: '1000' }),
   marketing_plan_targets: (farm) => ({ select: '*', farm_id: `eq.${farm.id}`, order: 'crop_year.asc,commodity_id.asc,target_month.asc,id.asc' }),
   insurance_units: (farm) => ({ select: '*', farm_id: `eq.${farm.id}`, order: 'crop_year.asc,commodity_id.asc,unit_name.asc,id.asc' }),
@@ -2637,5 +2641,42 @@ test('carryover without planted fields retains actual harvest and rejects a seco
   await opening.getByRole('button', { name:'Add opening position' }).click()
   await expect(opening.getByRole('alert')).toContainText('already has a position')
   expect(rows).toHaveLength(1)
+  expect(unexpected).toEqual([])
+})
+
+test('lender report prints only the selected harvest and exports the sale month and partial price', async ({ page, context }) => {
+  await seedSession(context)
+  const farm = farms[0]!
+  const contract = {
+    id:'00000000-0000-4000-8000-000000000073', farm_id:farm.id, commodity_id:commodityId, crop_year:2026,
+    operating_entity_id:null, enterprise_label:null, contract_type:'hta', buyer:'Prairie Elevator',
+    bushels:10000, futures_price:5, basis:null, cash_price:null, delivery_start:null, delivery_end:null,
+    contract_number:'HTA-62', premium_cents_per_bu:10, notes:null, created_at:now, updated_at:now,
+    sale_date:'2025-10-20', futures_month:'2026-12-01', fee_cents:0,
+    marketing_history:[{ request:{ kind:'price', id:'00000000-0000-4000-8000-000000000072', reason:'October confirmation', value:-0.30, bushels:2000 }, before:{crop_year:2026}, by:userId, at:now, price:4.8 }],
+  }
+  const estimate = grainRows('production_estimates',farm)![0]
+  const unexpected = await mockSupabase(page,[farm],[],true,1,ownerProfile,userId,{}, {
+    production_estimates:[{ ...estimate, drives_math:'actual', actual_bushels:12000 }], grain_contracts:[contract],
+  })
+  await page.goto('/grain/plan')
+  await page.getByLabel('What if production drops').fill('25')
+  await expect(page.locator('.grain-plan-goals')).toContainText('1,000 bu short of commitments')
+  await page.getByRole('button',{ name:'Lender position report' }).click()
+  const report = page.locator('.grain-lender-report')
+  await expect(report).toContainText('$9,600.00')
+  await expect(report.locator('tbody tr')).toHaveCount(36)
+  const download = page.waitForEvent('download')
+  await report.getByRole('button',{ name:'Download CSV' }).click()
+  const file = await download
+  const csv = await (await import('node:fs/promises')).readFile(await file.path(),'utf8')
+  expect(csv.split('\r\n').find(line => line.startsWith('"2025-10"'))).toContain('"10000"')
+  expect(csv.split('\r\n').find(line => line.startsWith('"2025-10"'))).toContain('"9600"')
+  expect(csv.split('\r\n').find(line => line.startsWith('"2026-10"'))).not.toContain('"9600"')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true)
+  await page.emulateMedia({ media:'print' })
+  await expect(report).toBeVisible()
+  await expect(page.getByText('Monthly marketing plan',{exact:true})).toBeHidden()
+  await expect(report.locator('tbody tr').last()).toBeVisible()
   expect(unexpected).toEqual([])
 })

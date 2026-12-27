@@ -1,3 +1,4 @@
+import { marketingPlanRows } from './grainMarketingPlan'
 import { amendPreview, priceLots, readHistory } from './grainAmendments'
 import assert from 'node:assert/strict'
 import type { CashBid, GrainContract, GrainWorkspace } from './grain'
@@ -36,6 +37,13 @@ assert.throws(() => amendPreview(first, { ...piece, bushels: 500 }, 'practice', 
 assert.throws(() => amendPreview(first, { ...piece, id:'excess', bushels: 8000.01 }, 'practice', original.updated_at))
 const partial = calculateGrainPosition(12000, [first], -0.25, 4)
 assert.deepEqual([partial.finalBushels, partial.partiallyPricedBushels, partial.outrightOpen, partial.finalRevenue], [2000,8000,2000,9600])
+const direct = [{ sale_date:'2026-10-13', bushels:1000, settledBushels:500, grossCents:240000 }]
+const withLoad = calculateGrainPosition(12000, [first], -0.25, 4, direct)
+assert.deepEqual([withLoad.finalBushels,withLoad.outrightOpen,withLoad.awaitingSettlement,withLoad.finalRevenue], [2500,1000,500,12000])
+const october = marketingPlanRows(2026,12000,[],[{ ...first, sale_date:'2026-10-03' }],direct)
+assert.equal(october.pricedRevenue,12000)
+assert.equal(october.rows.find(row => row.targetMonth === '2026-10-01')?.actualBushels,11000)
+assert.equal(october.rows.find(row => row.targetMonth === '2026-10-01')?.pricedRevenue,12000)
 const moved = amendPreview(first, { id:'year', kind:'correct', crop_year:2025, value:null, reason:'old crop' }, 'practice', original.updated_at)
 assert.deepEqual(calculateGrainPosition(12000, [moved], -0.25, 4).finalBushels, 2000)
 assert.throws(() => amendPreview(moved, { ...piece, id:'excess', bushels:8001 }, 'practice', original.updated_at))

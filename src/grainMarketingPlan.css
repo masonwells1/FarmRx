@@ -14,11 +14,17 @@
 .grain-lender-report th, .grain-lender-report td { padding: 9px; border-bottom: 1px solid var(--hairline); text-align: right; }
 .grain-lender-report th:first-child, .grain-lender-report td:first-child { text-align: left; }
 @media (max-width: 767px) { .grain-lender-report dl { grid-template-columns: 1fr; }.grain-lender-report { padding: 18px 12px; } }
+.grain-plan-goals input { display: block; max-width: 100%; min-height: 48px; padding: 8px; border: 2px solid var(--hairline); border-radius: 9px; font-size: 1rem; }
+.grain-lender-report-toolbar { flex-wrap: wrap; }
+.grain-lender-report dd { overflow-wrap: anywhere; }
 @media print {
-  body * { visibility: hidden; }
-  .grain-lender-report, .grain-lender-report * { visibility: visible; }
-  .grain-lender-report { position: absolute; inset: 0; max-width: none; margin: 0; padding: 0; }
+  body:has(.grain-lender-report) :not(:has(.grain-lender-report), .grain-lender-report, .grain-lender-report *) { display: none !important; }
+  body:has(.grain-lender-report), body :has(.grain-lender-report), .grain-lender-report, .grain-lender-report .table-scroll {
+    display: block !important; width: auto; height: auto; min-height: 0; max-height: none; max-width: none;
+    overflow: visible; margin: 0; padding: 0; box-shadow: none; border: none;
+  }
   .grain-lender-report-toolbar { display: none !important; }
   .grain-lender-report table { font-size: 10pt; }
   .grain-lender-report th, .grain-lender-report td { padding: 5px; }
+  .grain-lender-report tr, .grain-lender-report dl > div { break-inside: avoid; }
 }

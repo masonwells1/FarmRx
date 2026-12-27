@@ -1211,7 +1211,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
             )}
             <PlanStatus estimate={selectedEstimate} workspace={workspace} />
           </section>
-          <ActualVsPlan estimate={selectedEstimate} workspace={workspace} services={services} />
+          <ActualVsPlan key={selectedEstimate.id} estimate={selectedEstimate} workspace={workspace} services={services} />
         </>
       )}
       {/* A sale-limit error already shows under the box on its card, so it is not repeated down here. */}
@@ -3663,6 +3663,7 @@ export function ActualVsPlan({
   const deliveredUnpriced = contracts.filter((contract) => finalCashPrice(contract) === null).reduce((sum, contract) => sum + workspace.grain_contract_deliveries.filter((delivery) => delivery.grain_contract_id === contract.id).reduce((delivered, delivery) => delivered + delivery.bushels, 0), 0);
   const [breakeven, setBreakeven] = useState<number | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
+  const [shortfall, setShortfall] = useState("10");
   useEffect(() => {
     let active = true;
     if (services) void services.profitabilityRepository.getBreakeven(scope, workspace.fields).then((value) => { if (active) setBreakeven(value) }).catch(() => { if (active) setBreakeven(null) });
@@ -3673,7 +3674,12 @@ export function ActualVsPlan({
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a"); link.href = url; link.download = `farm-rx-grain-position-${scope.crop_year}.csv`; link.click(); URL.revokeObjectURL(url);
   };
-  const neededPrice = (profitPerAcre: number) => averagePriceNeeded(production, estimate.planted_acres, breakeven, position.finalRevenue, position.finalBushels, profitPerAcre);
+  const reduction = shortfall.trim() === "" ? NaN : Number(shortfall);
+  const stressed = Number.isFinite(reduction) && reduction >= 0 && reduction <= 100 ? production * (1 - reduction / 100) : null;
+  const neededPrice = (profitPerAcre: number, scenarioProduction = production) =>
+    averagePriceNeeded(scenarioProduction, estimate.planted_acres,
+      breakeven === null || scenarioProduction <= 0 ? null : breakeven * production / scenarioProduction,
+      position.finalRevenue, position.finalBushels, profitPerAcre);
   const priceText = (value: number | null) => value === null ? "Not available" : value <= 0 ? "$0 or less per bu" : `${pricePerBu.format(value)} per bu`;
   return (
     <section className="grain-section actual-plan-card">
@@ -3753,8 +3759,16 @@ export function ActualVsPlan({
       {plan.outsideWindowBushels > 0 && <p className="panel-note">{displayBushels(plan.outsideWindowBushels)} contracted bushels are dated outside this plan window and stay in the total only.</p>}
       <section className="grain-plan-goals" aria-label="Average price still needed">
         <h3>Average price still needed across unpriced bushels</h3>
-        <p>Uses priced contract value, current breakeven, and current production. Partly priced bushels stay in the unpriced amount until their price is complete.</p>
+        <p>Uses priced contract value, current breakeven, and current production. Only the portions with a final price count toward priced revenue. Fees and deductions are excluded.</p>
         {[0, 25, 50].map((profit) => <p key={profit}>{profit === 0 ? "To break even" : `For $${profit} profit per acre`}: <strong>{priceText(neededPrice(profit))}</strong></p>)}
+        <label>What if production drops by (%)?
+          <input type="number" min="0" max="100" step="any" value={shortfall} onChange={event => setShortfall(event.target.value)} />
+        </label>
+        <p aria-live="polite">{stressed === null ? "Enter a loss from 0 to 100 percent." : <>
+          {displayBushels(stressed)} bu available at the same total cost. {sold > stressed + 0.00001
+            ? <strong>{displayBushels(sold - stressed)} bu short of commitments.</strong>
+            : <>Break even at <strong>{priceText(neededPrice(0, stressed))}</strong> on unpriced bushels.</>}
+        </>}</p>
       </section>
       <div className="screen-only grain-report-actions"><button type="button" className="secondary-action" onClick={() => setReportOpen((open) => !open)}>{reportOpen ? "Close lender report" : "Lender position report"}</button></div>
       {reportOpen && <section className="grain-lender-report">

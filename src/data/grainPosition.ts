@@ -31,23 +31,30 @@ export function finalCashPrice(contract: GrainContract): number | null {
   return contract.cash_price === null ? null : contract.cash_price + premium
 }
 
+// Only buyer sales that are independent of a contract. Use ticket bushels for the production
+// balance and gross settlement cents for the priced portion, so shrink never looks sellable again.
+export type DirectSale = { sale_date: string; bushels: number; settledBushels: number; grossCents: number }
+
 /** Cash targets are all-in prices. Never add an inferred or contract premium here. */
-export function calculateGrainPosition(production: number, contracts: GrainContract[], currentBasis: number, cashTarget: number | null) {
+export function calculateGrainPosition(production: number, contracts: GrainContract[], currentBasis: number, cashTarget: number | null, sales: DirectSale[] = []) {
+  const directBushels = sales.reduce((sum, sale) => sum + Math.round(sale.bushels * 100), 0) / 100
+  const settled = sales.reduce((sum, sale) => sum + Math.round(sale.settledBushels * 100), 0) / 100
+  const awaitingSettlement = Math.round((directBushels - settled) * 100) / 100
   const finalContracts = contracts.filter((contract) => finalCashPrice(contract) !== null)
   const open = contracts.filter(contract => finalCashPrice(contract) === null)
     .map(contract => ({ ...contract, bushels: priceLots(contract).remaining }))
   const basisOpen = open.filter(contract => contract.contract_type === 'hta')
   const futuresOpen = open.filter(contract => contract.contract_type === 'basis')
   const cashOpen = open.filter(contract => contract.contract_type !== 'hta' && contract.contract_type !== 'basis')
-  const finalBushels = contracts.reduce((sum, contract) => sum + (finalCashPrice(contract) !== null ? contract.bushels : priceLots(contract).priced), 0)
-  const partiallyPricedBushels = open.reduce((sum, contract) => sum + contract.bushels, 0)
+  const finalBushels = settled + contracts.reduce((sum, contract) => sum + (finalCashPrice(contract) !== null ? contract.bushels : priceLots(contract).priced), 0)
+  const partiallyPricedBushels = awaitingSettlement + open.reduce((sum, contract) => sum + contract.bushels, 0)
   const outrightOpen = Math.max(0, production - finalBushels - partiallyPricedBushels)
-  const finalRevenue = contracts.reduce((sum, contract) => {
+  const finalRevenue = sales.reduce((sum, sale) => sum + sale.grossCents, 0) / 100 + contracts.reduce((sum, contract) => {
     const lots = priceLots(contract)
     return sum + (lots.priced ? lots.cents / 100 : contract.bushels * (finalCashPrice(contract) ?? 0))
   }, 0)
-  const partialRevenue = basisOpen.reduce((sum, contract) => sum + contract.bushels * ((contract.futures_price ?? 0) + currentBasis + contract.premium_cents_per_bu / 100), 0) + (cashTarget === null ? 0 : [...futuresOpen, ...cashOpen].reduce((sum, contract) => sum + contract.bushels * cashTarget, 0))
-  return { finalContracts, basisOpen, futuresOpen, cashOpen, finalBushels, partiallyPricedBushels, outrightOpen, finalRevenue, partialRevenue, plannedRevenue: cashTarget === null ? null : finalRevenue + partialRevenue + outrightOpen * cashTarget }
+  const partialRevenue = basisOpen.reduce((sum, contract) => sum + contract.bushels * ((contract.futures_price ?? 0) + currentBasis + contract.premium_cents_per_bu / 100), 0) + (cashTarget === null ? 0 : awaitingSettlement * cashTarget + [...futuresOpen, ...cashOpen].reduce((sum, contract) => sum + contract.bushels * cashTarget, 0))
+  return { finalContracts, directBushels, awaitingSettlement, basisOpen, futuresOpen, cashOpen, finalBushels, partiallyPricedBushels, outrightOpen, finalRevenue, partialRevenue, plannedRevenue: cashTarget === null ? null : finalRevenue + partialRevenue + outrightOpen * cashTarget }
 }
 
 export function remainingMarketingCapacity(guaranteedBushels: number, contractedBushels: number, pendingOfferBushels: number) {
