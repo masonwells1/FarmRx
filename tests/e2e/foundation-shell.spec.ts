@@ -3164,7 +3164,12 @@ test('purchase contract entry persists sale terms and private contract documents
   // Delayed-price is a real unpriced purchase contract: there is no price box to accidentally fill
   // with a made-up value, but its bushels still show in the saved farm position.
   await entry.getByRole('spinbutton', { name: 'Bushels', exact: true }).fill('3000')
-  await entry.getByLabel('Sales arrangement').selectOption('delayed_price')
+  const arrangement = entry.getByLabel('Sales arrangement')
+  const viewport = page.viewportSize()!
+  await page.setViewportSize({ width: 320, height: 844 })
+  expect(await arrangement.evaluate(select => select.scrollWidth <= select.clientWidth)).toBe(true)
+  await arrangement.selectOption('delayed_price')
+  await page.setViewportSize(viewport)
   await expect(entry.getByLabel('Cash $/bu')).toHaveCount(0)
   await entry.getByRole('button', { name: 'Add contract' }).click()
   await expect.poll(() => contractWrites.length).toBe(2)
