@@ -59,8 +59,7 @@ export function GrainSettlements({ workspace, services, onSaved, estimate, canWr
     ...workspace.grain_loads.filter((load) => !load.voided_at && load.farm_id === estimate.farm_id && load.crop_year === estimate.crop_year && load.commodity_id === estimate.commodity_id && !load.ticket_number?.trim() && (directSales.includes(load) || scopedContractLoadIds.has(load.id))).map((load) => ({ date: load.load_date, label: `${load.destination_buyer || 'Buyer'} load has no scale ticket number`, kind: 'ticket_reminder', bushels: load.net_bushels, cents: null })),
   ].sort((a, b) => (a.date ?? '9999-12-31').localeCompare(b.date ?? '9999-12-31'))
   const settlementById = new Map(settlements.map((row) => [row.id, row]))
-  const settlementsAvailable = workspace.capabilities?.grain_settlements === true
-  const writable = canWrite && settlementsAvailable && !!services.grainRepository.saveSettlement && !!services.grainRepository.saveSettlementPayment
+  const writable = canWrite && workspace.capabilities?.grain_settlements !== false && !!services.grainRepository.saveSettlement && !!services.grainRepository.saveSettlementPayment
 
   const [sourceId, setSourceId] = useState('')
   const [wet, setWet] = useState('')
@@ -139,7 +138,7 @@ export function GrainSettlements({ workspace, services, onSaved, estimate, canWr
 
   return <section className="grain-settlements" aria-labelledby="grain-settlements-title">
     <header><h2 id="grain-settlements-title" tabIndex={-1}>Settlements and delivery schedule</h2><p>{scopeLabel(workspace, scope)}</p></header>
-    <dl className="grain-settlement-summary"><div><dt>Delivered</dt><dd>{summary.deliveredBushels.toLocaleString()} bu</dd></div><div><dt>Net settled</dt><dd>{settlementsAvailable ? dollars(summary.netCents) : '—'}</dd></div><div><dt>Payments received</dt><dd>{settlementsAvailable ? dollars(summary.paidCents) : '—'}</dd></div><div><dt>Still owed</dt><dd>{settlementsAvailable ? dollars(summary.receivableCents) : '—'}</dd></div><div><dt>Overdue</dt><dd>{settlementsAvailable ? dollars(summary.overdueCents) : '—'}</dd></div></dl>
+    <dl className="grain-settlement-summary"><div><dt>Delivered</dt><dd>{summary.deliveredBushels.toLocaleString()} bu</dd></div><div><dt>Net settled</dt><dd>{dollars(summary.netCents)}</dd></div><div><dt>Payments received</dt><dd>{dollars(summary.paidCents)}</dd></div><div><dt>Still owed</dt><dd>{dollars(summary.receivableCents)}</dd></div><div><dt>Overdue</dt><dd>{dollars(summary.overdueCents)}</dd></div></dl>
     {settlements.length > 0 && <details className="grain-history">
       <summary>Settlement history ({settlements.length})</summary>
       {settlements.map(row => {
