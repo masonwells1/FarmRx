@@ -12,6 +12,7 @@ import type { GrainRepository, GrainWorkspace } from './data/grain'
 import { todayGrainLine, todayNextUp, todayRecordTiles, todaySprayWindow, type TodayGrainLine, type TodayNextUpItem, type TodayRecordKind, type TodaySprayCard } from './data/today'
 import { readCachedForecast } from './data/weatherService'
 import { WeatherCredit } from './components/WeatherCredit'
+import { formatFarmDate } from './lib/farmDate'
 import { farmerError } from './lib/farmerErrors'
 
 // Today (GOAL.md, Initiative FD-1) is the front door: a read-only projection of records the modules already own. It reads through
@@ -65,7 +66,6 @@ export async function loadTodaySnapshots(profile: LoadedFarmAccessProfile, repos
 
 export function TodayPage({ fieldsRepository, equipmentTasksRepository, notificationsRepository, inventoryRepository, programsRepository, grainRepository }: { fieldsRepository: FieldsRepository; equipmentTasksRepository: EquipmentTasksRepository; notificationsRepository: NotificationsRepository; inventoryRepository: InventoryRepository; programsRepository: ProgramsRepository; grainRepository: GrainRepository }) {
   const { profile, activeFarm } = useFarmAccess()
-  const navigate = useNavigate()
   const [snapshots, setSnapshots] = useState<TodaySnapshots>({ fields: loading, equipment: loading, notifications: loading, inventory: loading, programs: loading, grain: loading })
   const [nowMs, setNowMs] = useState(() => Date.now())
   // The spray card's freshness gate is judged against the clock, not the load time: a phone left open on Today past the two-hour
@@ -103,13 +103,20 @@ export function TodayPage({ fieldsRepository, equipmentTasksRepository, notifica
   const sectionErrors = [snapshots.fields, snapshots.equipment, snapshots.notifications, snapshots.inventory, snapshots.programs, snapshots.grain].flatMap((section) => section.status === 'failed' ? [section.message] : [])
 
   return <section className="page today-page" aria-labelledby="today-title">
-    <header className="page-heading today-heading"><div><h1 id="today-title">{canEdit ? 'What are you recording?' : 'Your farm today'}</h1>{!canEdit && <p>You can view records. Ask the farm owner if you need to add them.</p>}</div></header>
-    {canEdit && tiles.length > 0 && <ul className="today-record-grid" aria-label="Record">{tiles.map((tile) => <li key={tile.kind}><button type="button" className="today-record-tile" data-record={tile.kind} onClick={() => navigate(tile.to, { state: tile.state })}><span className="today-record-icon" aria-hidden="true">{tileGlyph(tile.kind)}</span><span className="today-record-label">{tile.label}</span></button></li>)}</ul>}
-    {showWeather && <SprayCard card={sprayCard} fieldsLoaded={fields !== null} />}
-    {grainLine && <GrainLine line={grainLine} />}
+    <div className="today-overview">
+      <header className="today-heading">
+        <time dateTime={today}>Today · {formatFarmDate(today)}</time>
+        <h1 id="today-title">{canEdit ? 'What are you recording?' : 'Your farm today'}</h1>
+        {!canEdit && <p>You can view records. Ask the farm owner if you need to add them.</p>}
+      </header>
+      {canEdit && tiles.length > 0 && <RecordTiles tiles={tiles} label="Record" />}
+      {showWeather && <SprayCard card={sprayCard} fieldsLoaded={fields !== null} />}
+      {grainLine && <GrainLine line={grainLine} />}
+    </div>
     <section className="today-next-up" aria-labelledby="today-next-up-title">
-      <h2 id="today-next-up-title">Next up</h2>
+      <h2 id="today-next-up-title">Next up{nextUp.length > 0 && <span aria-hidden="true">{nextUp.length}</span>}</h2>
       {[...new Set(sectionErrors)].map((message) => <p className="form-error" key={message}>{message}</p>)}
+      {sectionErrors.length > 0 && <button type="button" className="secondary-action" onClick={() => setReloadKey((key) => key + 1)}>Check again</button>}
       {stillLoading && nextUp.length === 0 ? <p className="loading-state today-loading">Checking today…</p> : nextUp.length ? <ul className="today-next-up-list">{nextUp.map((item) => <NextUpRow key={item.id} item={item} />)}</ul> : !sectionErrors.length && <p className="today-all-clear">Nothing is overdue or due today.</p>}
     </section>
   </section>
@@ -120,7 +127,6 @@ export function TodayPage({ fieldsRepository, equipmentTasksRepository, notifica
  * fetched, replayed, generated, or written by opening it; a read that fails simply leaves the tiles that need no data. */
 export function RecordSheet({ repositories, onClose }: { repositories: { fieldsRepository: FieldsRepository; equipmentTasksRepository: EquipmentTasksRepository; notificationsRepository: NotificationsRepository; inventoryRepository: InventoryRepository; programsRepository: ProgramsRepository; grainRepository: GrainRepository }; onClose: () => void }) {
   const { profile, activeFarm } = useFarmAccess()
-  const navigate = useNavigate()
   const [nextUp, setNextUp] = useState<TodayNextUpItem[]>([])
   const today = farmCalendarDate(new Date(), activeFarm.time_zone)
   useEffect(() => {
@@ -130,13 +136,36 @@ export function RecordSheet({ repositories, onClose }: { repositories: { fieldsR
   }, [profile, repositories, today])
   const tiles = todayRecordTiles(profile, nextUp)
   return <section className="mobile-more-menu mobile-record-menu" id="mobile-record-menu" aria-label="Record">
-    <header><strong>What are you recording?</strong><button type="button" onClick={onClose} aria-label="Close record options">Close</button></header>
-    <ul className="today-record-grid" aria-label="Record options">{tiles.map((tile) => <li key={tile.kind}><button type="button" className="today-record-tile" data-record={tile.kind} onClick={() => { onClose(); navigate(tile.to, { state: tile.state }) }}><span className="today-record-icon" aria-hidden="true">{tileGlyph(tile.kind)}</span><span className="today-record-label">{tile.label}</span></button></li>)}</ul>
+    <header><strong>What are you recording?</strong><button type="button" autoFocus onClick={onClose} aria-label="Close record options">Close</button></header>
+    <RecordTiles tiles={tiles} label="Record options" onClose={onClose} />
   </section>
 }
+
+function RecordTiles({ tiles, label, onClose }: { tiles: ReturnType<typeof todayRecordTiles>; label: string; onClose?: () => void }) {
+  const navigate = useNavigate()
+  return <ul className="today-record-grid" aria-label={label}>
+    {tiles.map((tile) => <li key={tile.kind}>
+      <button type="button" className="today-record-tile" data-record={tile.kind} onClick={() => {
+        onClose?.()
+        // A new Inventory route clears the form, so return to an open spray record in place.
+        const draft = tile.kind === 'spray' && document.getElementById('spray-record')
+        if (draft) {
+          draft.focus({ preventScroll: true })
+          draft.scrollIntoView({ block: 'start' })
+          return
+        }
+        navigate(tile.to, { state: tile.state })
+      }}>
+        <span className="today-record-icon" aria-hidden="true">{glyph(tileGlyphs[tile.kind])}</span>
+        <span className="today-record-label">{tile.label}</span>
+      </button>
+    </li>)}
+  </ul>
+}
+
 /** FD-2: one plain-English grain line, a read-only pointer into the Grain Overview on the same estimate. */
 function GrainLine({ line }: { line: TodayGrainLine }) {
-  return <Link className="today-grain-line" to={line.to} state={line.state} aria-label={`Grain: ${line.headline}. ${line.detail}`}><span className="today-spray-icon" aria-hidden="true">{glyph('M12 3c-3 3-5 6-5 9a5 5 0 0 0 10 0c0-3-2-6-5-9zM12 21v-6')}</span><span className="today-spray-body"><strong>{line.headline}</strong><span>{line.detail}</span></span><span className="today-chevron" aria-hidden="true">›</span></Link>
+  return <Link className="today-grain-line" to={line.to} state={line.state} aria-label={`Grain: ${line.headline}. ${line.detail}`}><span className="today-spray-icon" aria-hidden="true">{glyph('M3 20h18M6 20V8l6-4 6 4v12M6 10h12M10 20v-5h4v5')}</span><span className="today-spray-body"><strong>{line.headline}</strong><span>{line.detail}</span></span><span className="today-chevron" aria-hidden="true">›</span></Link>
 }
 function SprayCard({ card, fieldsLoaded }: { card: TodaySprayCard | null; fieldsLoaded: boolean }) {
   if (!card) return <Link className="today-spray-card is-unknown" to="/weather"><span className="today-spray-icon" aria-hidden="true">{glyph('M6 16a4 4 0 0 1 .5-8 6 6 0 0 1 11.5 1.5A3.5 3.5 0 0 1 17.5 16z')}</span><span className="today-spray-body"><strong>{fieldsLoaded ? 'Check the spray window' : 'Weather & Spray'}</strong><span>{fieldsLoaded ? 'Open Weather for a current forecast on your fields.' : 'Open Weather to see field conditions.'}</span></span><span className="today-chevron" aria-hidden="true">›</span></Link>
@@ -150,15 +179,14 @@ function NextUpRow({ item }: { item: TodayNextUpItem }) {
 function glyph(d: string): ReactNode { return <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg> }
 const tileGlyphs: Record<TodayRecordKind, string> = {
   rain: 'M7 16a4 4 0 0 1 .5-8 6 6 0 0 1 11.5 1.5A3.5 3.5 0 0 1 18.5 16zM8 19l-1 2M12 19l-1 2M16 19l-1 2',
-  scouting: 'M4 20c4-9 12-9 16 0M9 11a3 3 0 1 0 6 0 3 3 0 1 0-6 0M12 3v5',
+  scouting: 'M19 10a7 7 0 1 0-14 0c0 5 7 11 7 11s7-6 7-11M15 10a3 3 0 1 0-6 0 3 3 0 1 0 6 0',
   spray: 'M9 3h6v4H9zM7 7h10l1 14H6zM12 11v6',
   task: 'M5 5h14v14H5zM8 12l3 3 5-6',
   harvest: 'M3 20h18M5 20V10l7-6 7 6v10M9 20v-6h6v6',
   grain_delivery: 'M3 16V7h11v9M14 10h4l3 4v2M6 19a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0M16 19a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0', program_pass: 'M4 4h16v16H4zM4 10h16M9 4v6'
 }
-function tileGlyph(kind: TodayRecordKind): ReactNode { return glyph(tileGlyphs[kind]) }
 function nextUpGlyph(item: TodayNextUpItem): ReactNode {
-  if (item.kind === 'service') return glyph('M14 7a4 4 0 0 0 5 5l-8 8-2-2 8-8a4 4 0 0 0-5-5zM5 19l2 2')
+  if (item.kind === 'service') return glyph('M21 6l-5 5-3-3 5-5a6 6 0 0 0-8 7L3 17a2.8 2.8 0 0 0 4 4l7-7a6 6 0 0 0 7-8z')
   if (item.kind === 'task') return glyph('M5 5h14v14H5zM8 12l3 3 5-6')
   if (item.kind === 'program') return glyph('M4 4h16v16H4zM4 10h16M9 4v6')
   if (item.kind === 'low_inventory') return glyph('M9 3h6v4H9zM7 7h10l1 14H6zM8 15h8')

@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, Suspense, lazy, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type FormEvent, type ReactNode, Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   Navigate,
   Link,
@@ -99,29 +99,34 @@ function NavGlyph({ d }: { d: string }) {
   );
 }
 
-type NavigationItem = { label: string; path: string; icon: ReactNode; module: FarmAppModule };
+const groups = ["Daily work", "In the field", "Farm business", "Account"] as const;
+type NavigationItem = { group: typeof groups[number]; label: string; path: string; icon: ReactNode; module: FarmAppModule };
 // The pinned Grade Rx frame only opens under this exact parent path, so the page keeps its Fields address.
 const gradeRxPath = "/fields/grade-rx";
 const navigation: NavigationItem[] = [
   {
+    group: "Daily work",
     label: "Today",
     path: "/today",
     module: "fields",
     icon: <NavGlyph d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0" />,
   },
   {
+    group: "In the field",
     label: "Fields",
     path: "/fields",
     module: "fields",
     icon: <NavGlyph d="M4 4h16v16H4zM4 12h16M12 4v16" />,
   },
   {
+    group: "Farm business",
     label: "Grain",
     path: "/grain",
     module: "grain",
     icon: <NavGlyph d="M3 20h18M6 20V8l6-4 6 4v12" />,
   },
   {
+    group: "Daily work",
     label: "Weather",
     path: "/weather",
     module: "weather",
@@ -130,12 +135,14 @@ const navigation: NavigationItem[] = [
     ),
   },
   {
+    group: "In the field",
     label: "Field Log",
     path: "/field-log",
     module: "field_log",
     icon: <NavGlyph d="M4 6h16M4 12h16M4 18h10" />,
   },
   {
+    group: "In the field",
     label: "Scouting",
     path: "/scouting",
     module: "scouting",
@@ -144,18 +151,21 @@ const navigation: NavigationItem[] = [
     ),
   },
   {
+    group: "In the field",
     label: "Programs",
     path: "/programs",
     module: "programs",
     icon: <NavGlyph d="M8 4h12M8 12h12M8 20h12M4 4h.01M4 12h.01M4 20h.01" />,
   },
   {
+    group: "Farm business",
     label: "Inventory",
     path: "/inventory",
     module: "inventory",
     icon: <NavGlyph d="M21 8v13H3V8M1 3h22v5H1zM10 12h4" />,
   },
   {
+    group: "In the field",
     label: "Harvest",
     path: "/harvest",
     module: "harvest",
@@ -164,6 +174,7 @@ const navigation: NavigationItem[] = [
     ),
   },
   {
+    group: "Daily work",
     label: "Tasks",
     path: "/tasks",
     module: "tasks",
@@ -172,6 +183,7 @@ const navigation: NavigationItem[] = [
     ),
   },
   {
+    group: "Daily work",
     label: "Equipment",
     path: "/equipment",
     module: "equipment",
@@ -180,6 +192,7 @@ const navigation: NavigationItem[] = [
     ),
   },
   {
+    group: "Farm business",
     label: "Profitability",
     path: "/profitability",
     module: "profitability",
@@ -188,12 +201,14 @@ const navigation: NavigationItem[] = [
     ),
   },
   {
+    group: "In the field",
     label: "Soil Rx",
     path: "/soil-rx",
     module: "soil_rx",
     icon: <NavGlyph d="M4 19c4-8 12-8 16 0M7 14c2-4 8-4 10 0M12 3v8" />,
   },
   {
+    group: "Account",
     label: "Alerts",
     path: "/notifications",
     module: "notifications",
@@ -202,12 +217,14 @@ const navigation: NavigationItem[] = [
     ),
   },
   {
+    group: "In the field",
     label: "Grade Rx",
     path: gradeRxPath,
     module: "fields",
     icon: <NavGlyph d="M12 3c-4 5-6 8-6 11a6 6 0 0 0 12 0c0-3-2-6-6-11zM9 15a3 3 0 0 0 3 3" />,
   },
   {
+    group: "Account",
     label: "Farm settings",
     path: "/privacy",
     module: "fields",
@@ -287,6 +304,13 @@ function AppLayout() {
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const signOutLock = useRef(createSubmitLock());
   const farmName = activeFarm.name;
+  const content = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // A new page should not inherit the previous page’s scroll or steal focus from a form it opened.
+    if (!content.current || content.current.contains(document.activeElement)) return;
+    window.scrollTo(0, 0);
+    content.current.focus({ preventScroll: true });
+  }, [location.pathname, location.key]);
   async function handleSignOut() {
     if (!signOutLock.current.acquire()) return;
     setSigningOut(true);
@@ -347,7 +371,7 @@ function AppLayout() {
         )}
         <SyncNotice />
         <OfflineDataNotice />
-        <div className="content-area">
+        <div className="content-area" ref={content} tabIndex={-1}>
           <RevokedFarmRecovery userId={user?.id ?? null} />
           <LazyRouteErrorBoundary key={location.pathname}>
             <Suspense fallback={<p className="loading-state" role="status">Opening this page…</p>}>
@@ -961,9 +985,26 @@ function NavItemLink({ item, onNavigate }: { item: NavigationItem; onNavigate?: 
 }
 
 function Navigation({ className, items, onNavigate }: { className: string; items: NavigationItem[]; onNavigate?: () => void }) {
+  const list = useRef<HTMLDivElement>(null);
+  const { pathname } = useLocation();
+  useLayoutEffect(() => {
+    const panel = list.current;
+    const current = panel?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!panel || !current || onNavigate) return;
+    const offset = current.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+    if (offset < 0 || offset + current.offsetHeight > panel.clientHeight) panel.scrollTop += offset - panel.clientHeight / 2;
+  }, [pathname, onNavigate]);
   return (
-    <div className={className}>
-      {items.map((item) => <NavItemLink key={item.path} item={item} onNavigate={onNavigate} />)}
+    <div className={className} ref={list}>
+      {groups.map((group) => {
+        const links = items.filter((item) => item.group === group);
+        return links.length ? (
+          <div className="nav-group" key={group}>
+            <h2>{group}</h2>
+            {links.map((item) => <NavItemLink key={item.path} item={item} onNavigate={onNavigate} />)}
+          </div>
+        ) : null;
+      })}
     </div>
   );
 }
@@ -972,8 +1013,21 @@ function MobileNavigation() {
   const farmAccess = useFarmAccess();
   const { profile } = farmAccess;
   const location = useLocation();
-  const [moreOpen, setMoreOpen] = useState(false);
-  const [recordOpen, setRecordOpen] = useState(false);
+  const [sheet, setSheet] = useState<"more" | "record" | null>(null);
+  const bar = useRef<HTMLElement>(null);
+  const moreOpen = sheet === "more";
+  const recordOpen = sheet === "record";
+  function closeSheet() {
+    bar.current?.querySelector<HTMLButtonElement>('[aria-expanded="true"]')?.focus({ preventScroll: true });
+    setSheet(null);
+  }
+  useEffect(() => {
+    if (!sheet) return;
+    const desktop = window.matchMedia("(min-width: 768px)");
+    const dismiss = () => setSheet(null);
+    desktop.addEventListener("change", dismiss);
+    return () => desktop.removeEventListener("change", dismiss);
+  }, [sheet]);
   // Record opens the same tiles Today shows, loaded through the same pure reads; a member with no tiles has no button.
   const canRecord = todayRecordTiles(profile).length > 0;
   const allowed = allowedNavigation(farmAccess);
@@ -981,41 +1035,46 @@ function MobileNavigation() {
   const mobileMoreNavigation = allowed.filter((item) => !mobilePrimaryNavigation.includes(item));
   const moreActive = mobileMoreNavigation.some((item) => isNavActive(item.path, location.pathname));
   // A route change means the view that asked a question is gone; drop the question with it.
-  useEffect(() => { setMoreOpen(false); setRecordOpen(false); cancelPendingDialogs(); }, [location.pathname]);
+  useEffect(() => { setSheet(null); cancelPendingDialogs(); }, [location.pathname]);
   useEffect(() => () => cancelPendingDialogs(), []);
   return (
-    <>
+    <div className="mobile-navigation" onKeyDown={(event) => {
+      if (sheet && event.key === "Escape") closeSheet();
+    }} onBlur={(event) => {
+      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setSheet(null);
+    }}>
+      {sheet && <div className="mobile-shade" aria-hidden="true" onClick={closeSheet} />}
       {recordOpen && canRecord && (
         // The sheet's chunk loads outside the route boundary, so a persistent chunk failure is caught here and shown as the same
         // retry screen in the sheet's own frame, never left to blank the shell. Closing and reopening the sheet resets it.
         <LazyRouteErrorBoundary className="mobile-more-menu mobile-record-menu">
           <Suspense fallback={<section className="mobile-more-menu mobile-record-menu" id="mobile-record-menu" aria-label="Record"><p className="loading-state" role="status">Opening Record…</p></section>}>
-            <RecordSheet repositories={{ fieldsRepository, equipmentTasksRepository, notificationsRepository, inventoryRepository, programsRepository, grainRepository: grainServices.grainRepository }} onClose={() => setRecordOpen(false)} />
+            <RecordSheet repositories={{ fieldsRepository, equipmentTasksRepository, notificationsRepository, inventoryRepository, programsRepository, grainRepository: grainServices.grainRepository }} onClose={closeSheet} />
           </Suspense>
         </LazyRouteErrorBoundary>
       )}
       {moreOpen && (
         <section className="mobile-more-menu" id="mobile-more-menu" aria-label="More Farm Rx destinations">
-          <header><strong>More</strong><button type="button" onClick={() => setMoreOpen(false)} aria-label="Close more navigation">Close</button></header>
-          <Navigation className="mobile-more-grid" items={mobileMoreNavigation} onNavigate={() => setMoreOpen(false)} />
+          <header><strong>More</strong><button type="button" autoFocus onClick={closeSheet} aria-label="Close more navigation">Close</button></header>
+          <Navigation className="mobile-more-grid" items={mobileMoreNavigation} onNavigate={() => setSheet(null)} />
         </section>
       )}
-      <nav className="mobile-nav" aria-label="Farm Rx navigation">
+      <nav ref={bar} className="mobile-nav" aria-label="Farm Rx navigation">
         <div className="mobile-nav-list">
           {mobilePrimaryNavigation.map((item) => <NavItemLink key={item.path} item={item} />)}
           {canRecord && (
-            <button className={`nav-link mobile-record-toggle${recordOpen ? " active" : ""}`} type="button" aria-expanded={recordOpen} aria-controls="mobile-record-menu" onClick={() => { setMoreOpen(false); setRecordOpen((open) => !open); }}>
+            <button className={`nav-link mobile-record-toggle${recordOpen ? " active" : ""}`} type="button" aria-expanded={recordOpen} aria-controls="mobile-record-menu" onClick={() => setSheet(recordOpen ? null : "record")}>
               <span className="nav-icon" aria-hidden="true"><NavGlyph d="M12 5v14M5 12h14" /></span>
               <span>Record</span>
             </button>
           )}
-          <button className={`nav-link mobile-more-toggle${moreActive ? " active" : ""}`} type="button" aria-expanded={moreOpen} aria-controls="mobile-more-menu" onClick={() => { setRecordOpen(false); setMoreOpen((open) => !open); }}>
+          <button className={`nav-link mobile-more-toggle${moreOpen || (!recordOpen && moreActive) ? " active" : ""}`} type="button" aria-expanded={moreOpen} aria-controls="mobile-more-menu" onClick={() => setSheet(moreOpen ? null : "more")}>
             <span className="nav-icon" aria-hidden="true"><NavGlyph d="M5 12h.01M12 12h.01M19 12h.01" /></span>
             <span>More</span>
           </button>
         </div>
       </nav>
-    </>
+    </div>
   );
 }
 

@@ -93,10 +93,10 @@ const notifications: Notification[] = [
 const today = '2026-07-15'
 const ownerNextUp = todayNextUp({ profile: owner, today, equipment: workspace, notifications })
 assert.deepEqual(ownerNextUp.map((item) => [item.kind, item.title, item.detail, item.badge, item.urgency, item.to]), [
-  ['service', 'Service overdue', 'John Deere 8R 340 · Engine oil', '12 hours over', 'overdue', '/equipment'],
-  ['service', 'Service overdue', 'Grain truck · Tire rotation', '3 days over', 'overdue', '/equipment'],
-  ['task', 'Task overdue', 'Fix the planter', '2 days late', 'overdue', '/tasks'],
-  ['task', 'Task due today', 'Walk beans', null, 'due', '/tasks'],
+  ['service', 'Service overdue', 'John Deere 8R 340 · Engine oil', '12 hours over', 'overdue', `/equipment?machine=${tractor.id}&service=${oil.id}`],
+  ['service', 'Service overdue', 'Grain truck · Tire rotation', '3 days over', 'overdue', `/equipment?machine=${truck.id}&service=${tires.id}`],
+  ['task', 'Task overdue', 'Fix the planter', '2 days late', 'overdue', `/tasks?task=${workspace.tasks[0].id}`],
+  ['task', 'Task due today', 'Walk beans', null, 'due', `/tasks?task=${workspace.tasks[1].id}`],
   ['program', 'Program pass due', 'Corn pass 2 is due', null, 'due', '/programs?pass=00000000-0000-4000-8000-000000000601'],
   ['grain_alert', 'Grain alert', 'Corn hit your $4.60 target', null, 'info', '/grain'],
 ], 'An owner sees overdue service, overdue and due tasks, program passes due, and unread grain alerts, overdue first; future, done, undated, read, unlinked and unknown-link rows are absent; another farm\'s alerts are absent; the generated service task and program task are not listed beside the service-due row and the pass alert they duplicate.')
@@ -272,9 +272,9 @@ const atrazine = product('00000000-0000-4000-8000-000000000701', 'Atrazine 4L', 
 const inventory: InventoryWorkspace = { fields: fieldsData, products: [roundup, atrazine, seed, retired, shortfall, never], receipts: [], receipt_lines: [], adjustments: [], applications: [], application_products: [], program_application_products: [], rup_completeness: [], on_hand: [{ product_id: atrazine.id, quantity: 4 }, { product_id: roundup.id, quantity: 120 }, { product_id: seed.id, quantity: 5 }, { product_id: retired.id, quantity: 1 }, { product_id: shortfall.id, quantity: -3 }] }
 const lowRows = todayNextUp({ profile: owner, today, equipment: null, notifications: null, inventory })
 assert.deepEqual(lowRows.map((item) => [item.kind, item.title, item.detail, item.badge, item.urgency, item.to]), [
-  ['low_inventory', 'Low inventory', 'Atrazine 4L', '4 gal left', 'due', '/inventory'],
-  ['low_inventory', 'Low inventory', 'DKC 62-08', '5 seed units left', 'due', '/inventory'],
-  ['low_inventory', 'Low inventory', 'Never received', '0 qt left', 'due', '/inventory'],
+  ['low_inventory', 'Low inventory', 'Atrazine 4L', '4 gal left', 'due', `/inventory?product=${atrazine.id}`],
+  ['low_inventory', 'Low inventory', 'DKC 62-08', '5 seed units left', 'due', `/inventory?product=${seed.id}`],
+  ['low_inventory', 'Low inventory', 'Never received', '0 qt left', 'due', `/inventory?product=${never.id}`],
 ], 'Low inventory lists active products at five units or fewer (a product with no on-hand row counts as zero, as on the shelf); plentiful, retired and over-used products are absent.')
 assert.ok(todayNextUp({ profile: namedRep, today, equipment: null, notifications: null, inventory }).some((item) => item.kind === 'low_inventory'), 'A named rep can open Inventory, so low inventory is listed for them too.')
 assert.ok(todayNextUp({ profile: worker, today, equipment: null, notifications: null, inventory }).some((item) => item.kind === 'low_inventory'), 'A worker without financial access sees low inventory.')

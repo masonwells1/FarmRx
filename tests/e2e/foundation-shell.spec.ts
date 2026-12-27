@@ -1670,6 +1670,88 @@ test('mobile navigation keeps five non-overlapping targets and exposes every des
   expect(unexpected).toEqual([])
 })
 
+test('Today points to the actual service reminder, task, pass and low product without starting an edit', async ({ page, context }) => {
+  await seedSession(context)
+  const assignment = '00000000-0000-4000-8000-000000000611'
+  const unexpected = await mockSupabase(page, [farms[0]], todayNotifications(farms[0]), true, 1, ownerProfile, userId, {}, {
+    ...todayRows(farms[0]),
+    program_assignment_tracker: [{
+      assignment_id: assignment, farm_id: farmA, program_id: '00000000-0000-4000-8000-000000000612',
+      program_name_snapshot: 'Corn program', program_kind_snapshot: 'chemical', assignment_status: 'active', template_revision: 1, current_template_revision: 1,
+      crop_assignment_id: '00000000-0000-4000-8000-000000000051', field_id: fieldA, field_name: 'North Forty', commodity_id: commodityId,
+      commodity_name: 'Corn', crop_year: 2026, planting_sequence: 1, planting_date: '2026-05-10', planted_acres: 80,
+      passes: [{ assignment_id: assignment, id: passA, source_program_pass_id: '00000000-0000-4000-8000-000000000613', source_revision: 1,
+        sequence: 1, name: 'Corn pass 2', pass_type: 'post', activity_type: 'spray', timing_label: null, target_date: null, planting_offset_days: 21,
+        reminder_lead_days: 3, notes: null, due_on: farmToday(), due_source: 'planting_offset', is_field_override: false, status: 'planned',
+        applied_on: null, applied_acres: null, skipped_on: null, skip_reason: null, cancelled_at: null, cancel_reason: null, application_record_id: null, products: [] }],
+    }],
+  })
+  for (const [name, selector, text] of [
+    ['Service overdue', '.list-row', 'Engine oil'], ['Task overdue', '.task-card', 'Fix the planter'],
+    ['Program pass due', '.tracker-pass', 'Corn pass 2'], ['Low inventory', '.shelf-card', 'Atrazine 4L'],
+  ]) {
+    await page.goto('/today')
+    await page.getByRole('region', { name: 'Next up' }).getByRole('link', { name: new RegExp(name) }).click()
+    const target = page.locator(selector).filter({ hasText: text })
+    await expect(target).toBeFocused()
+    await expect(target).toBeInViewport()
+    if (name === 'Service overdue') {
+      await target.getByRole('button', { name: 'Go to service log' }).click()
+      await expect(page.getByLabel('Work performed')).toBeFocused()
+      await expect(page.getByLabel('Reset a reminder')).toHaveValue('')
+    }
+  }
+  await page.getByRole('button', { name: 'Receive product' }).click()
+  const product = page.locator('select[name="product"]')
+  const newName = page.locator('input[name="newName"]')
+  await expect(newName).toBeHidden()
+  await product.selectOption('__new__')
+  await expect(newName).toBeVisible()
+  await page.locator('input[name="quantity"]').fill('2')
+  await newName.fill('   ')
+  await page.getByRole('button', { name: 'Save delivery' }).click()
+  await expect(newName).toBeFocused()
+  await product.selectOption(productA)
+  await expect(newName).toBeHidden()
+  expect(unexpected).toEqual([])
+})
+
+test('Record works on the current screen and a repeat tap keeps a task draft', async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await seedSession(context)
+  const unexpected = await mockSupabase(page, [farms[0]], todayNotifications(farms[0]), true, 1, ownerProfile, userId, {}, todayRows(farms[0]))
+  const record = page.getByRole('navigation', { name: 'Farm Rx navigation' }).getByRole('button', { name: 'Record' })
+  async function choose(name: string) {
+    await record.click()
+    await page.getByRole('region', { name: 'Record' }).getByRole('button', { name, exact: true }).click()
+  }
+  for (const [route, tile, heading] of [
+    ['/field-log', 'Rain', 'Add rain'], ['/scouting', 'Scouting note', 'New scouting note'],
+    ['/harvest', 'Harvest', 'Enter harvest'], ['/programs', 'Pass due today', 'Season progress'], ['/tasks', 'Task', 'Add task'],
+  ]) {
+    await page.goto(route)
+    await expect(page.locator('main h1')).toBeVisible()
+    await choose(tile)
+    await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
+  }
+  const title = page.locator('input[name="title"]')
+  await expect(title).toBeInViewport()
+  await title.fill('Check the drill')
+  await choose('Task')
+  await expect(title).toHaveValue('Check the drill')
+  await page.getByRole('button', { name: 'More', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: 'More', exact: true })).toBeFocused()
+  await expect(title).toHaveValue('Check the drill')
+  await choose('Spray record')
+  const pest = page.getByLabel('Target pest')
+  await pest.fill('Thistle')
+  await choose('Spray record')
+  await expect(pest).toHaveValue('Thistle')
+  await expect(page.locator('#spray-record')).toBeInViewport()
+  expect(unexpected).toEqual([])
+})
+
 // FD-1: Today is the front door. These journeys prove the role matrix through the built shell; src/data/today.regression.ts proves
 // the projection and scripts/sql/fd-today-role-assertions.sql proves the row-level side on a disposable database.
 test('Today opens by default with record tiles and Next up, and hands the Rain and Task tiles to the owning forms', async ({ page, context }, testInfo) => {
@@ -1691,7 +1773,7 @@ test('Today opens by default with record tiles and Next up, and hands the Rain a
   await expect(rows.nth(0)).toContainText('Service overdue')
   await expect(rows.nth(0)).toContainText('John Deere 8R 340 · Engine oil')
   await expect(rows.nth(0)).toContainText('12 hours over')
-  await expect(rows.nth(0)).toHaveAttribute('href', '/equipment')
+  await expect(rows.nth(0)).toHaveAttribute('href', `/equipment?machine=${equipmentA}&service=${intervalA}`)
   await expect(rows.nth(1)).toContainText('Task overdue')
   await expect(rows.nth(1)).toContainText('Fix the planter')
   await expect(rows.nth(2)).toContainText('Program pass due')
@@ -1699,7 +1781,7 @@ test('Today opens by default with record tiles and Next up, and hands the Rain a
   await expect(rows.nth(3)).toContainText('Low inventory')
   await expect(rows.nth(3)).toContainText('Atrazine 4L')
   await expect(rows.nth(3)).toContainText('4 gal left')
-  await expect(rows.nth(3)).toHaveAttribute('href', '/inventory')
+  await expect(rows.nth(3)).toHaveAttribute('href', `/inventory?product=${productA}`)
   await expect(rows.nth(4)).toContainText('Grain alert')
   await expect(rows.nth(4)).toContainText('Corn hit your $4.60 target')
   await expect(page.getByText('River Bend corn hit $4.80')).toHaveCount(0)
