@@ -6,6 +6,7 @@ import {
   Routes,
   useLocation,
   useNavigate,
+  useNavigationType,
 } from "react-router";
 import type { User } from "@supabase/supabase-js";
 import { useAuth } from "./auth/AuthProvider";
@@ -305,12 +306,43 @@ function AppLayout() {
   const signOutLock = useRef(createSubmitLock());
   const farmName = activeFarm.name;
   const content = useRef<HTMLDivElement>(null);
+  const navigationType = useNavigationType();
+  const positions = useRef(new Map<string, number>());
   useLayoutEffect(() => {
-    // A new page should not inherit the previous page’s scroll or steal focus from a form it opened.
-    if (!content.current || content.current.contains(document.activeElement)) return;
-    window.scrollTo(0, 0);
-    content.current.focus({ preventScroll: true });
-  }, [location.pathname, location.key]);
+    const area = content.current;
+    if (!area) return;
+    const focusedInside = () => document.activeElement !== area && area.contains(document.activeElement);
+    const saved = positions.current;
+    const top = saved.get(location.key);
+    let pending: ResizeObserver | undefined;
+    let timeout: number | undefined;
+    if (navigationType === "POP" && top) {
+      // On Back the list can still be loading when the browser tries to restore its scroll.
+      pending = new ResizeObserver(() => {
+        if (focusedInside()) return pending?.disconnect();
+        if (document.documentElement.scrollHeight < window.innerHeight + top) return;
+        pending?.disconnect();
+        window.scrollTo(0, top);
+      });
+      pending.observe(area);
+      timeout = window.setTimeout(() => pending?.disconnect(), 5000);
+    } else if (navigationType !== "POP" && !focusedInside()) {
+      window.scrollTo(0, 0);
+      area.focus({ preventScroll: true });
+    }
+    const remember = () => {
+      if (window.scrollY) {
+        pending?.disconnect();
+        saved.set(location.key, window.scrollY);
+      } else saved.delete(location.key);
+    };
+    window.addEventListener("scroll", remember);
+    return () => {
+      window.removeEventListener("scroll", remember);
+      pending?.disconnect();
+      window.clearTimeout(timeout);
+    };
+  }, [location.key, navigationType]);
   async function handleSignOut() {
     if (!signOutLock.current.acquire()) return;
     setSigningOut(true);

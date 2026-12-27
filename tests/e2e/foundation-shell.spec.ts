@@ -1716,6 +1716,24 @@ test('Today points to the actual service reminder, task, pass and low product wi
   expect(unexpected).toEqual([])
 })
 
+test('Back returns to the same spot after a long task list loads again', async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await seedSession(context)
+  const unexpected = await mockSupabase(page, [farms[0]], todayNotifications(farms[0]), true, 1, ownerProfile, userId, {}, todayRows(farms[0]))
+  await page.goto('/tasks')
+  await expect(page.locator('.task-card').first()).toBeVisible()
+  const scrollTop = () => page.evaluate(() => window.scrollY)
+  await page.evaluate(() => window.scrollTo(0, 385))
+  await expect.poll(scrollTop).toBe(385)
+  await page.getByRole('navigation', { name: 'Farm Rx navigation' }).getByRole('link', { name: 'Fields', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Fields', exact: true })).toBeVisible()
+  await expect.poll(scrollTop).toBe(0)
+  await page.goBack()
+  await expect(page.locator('.task-card').first()).toBeVisible()
+  await expect.poll(scrollTop).toBe(385)
+  expect(unexpected).toEqual([])
+})
+
 test('More opens the equipment list even from a service link and a machine card updates the address', async ({ page, context }) => {
   await page.setViewportSize({ width: 320, height: 844 })
   await seedSession(context)
