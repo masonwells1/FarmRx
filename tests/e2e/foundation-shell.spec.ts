@@ -1961,6 +1961,13 @@ test('Record works on the current screen and a repeat tap keeps a task draft', a
   await choose('Spray record')
   await expect(pest).toHaveValue('Thistle')
   await expect(page.locator('#spray-record')).toBeInViewport()
+  await page.goto(`/inventory?product=${productA}`)
+  const lowProduct = page.locator('.shelf-card').filter({ hasText: 'Atrazine 4L' })
+  await expect(lowProduct).toBeFocused()
+  await choose('Spray record')
+  await expect(pest).toBeVisible()
+  await page.goBack()
+  await expect(lowProduct).toBeFocused()
   expect(unexpected).toEqual([])
 })
 

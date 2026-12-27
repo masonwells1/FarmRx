@@ -49,7 +49,11 @@ export function InventoryPage({ repository }: { repository: InventoryRepository 
     const next = parseWeatherSprayHandoff(location.state)
     setSprayHandoff(next)
     if (next) setView('spray')
-  }, [location.key])
+    else if (targetProduct) {
+      setSearch('')
+      setView('shelf')
+    }
+  }, [location.key, targetProduct])
   useLayoutEffect(() => {
     if (!manualSprayRecord) return
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' })
