@@ -346,6 +346,8 @@ begin
       -- desc" quietly picked whichever had more -- so a ticket for the emptied soybeans would have
       -- been stamped corn. The commodity travels with the choice now, and an unnamed commodity is
       -- refused rather than guessed when the year alone does not settle it.
+      -- bin_lots returns inventory and transaction history including zero balances.
+      -- LD-4 assertion 10b replays the final 1,200 bu and verifies one movement.
       select count(distinct lots.commodity_id), max(lots.commodity_id)
         into v_lot_matches, v_lot_commodity
         from public.bin_lots(p_farm_id, v_origin_bin) lots

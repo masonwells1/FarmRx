@@ -29,4 +29,15 @@ const closed = deliveryLedger.grain_contracts.map(row => ({ ...row, cash_price: 
 const plan = marketingPlanRows(2026,1200,[],closed,ledger.direct,ledger.settledContracts)
 if (plan.pricedRevenue !== 3900 || plan.rows.find(row => row.targetMonth === '2026-10-01')?.pricedRevenue !== 3900)
   throw new Error('A later whole price can only add the value of the remaining 100 bu.')
+// The sales plan attributes proceeds to the sale month even when the statements span two months.
+const first = deliveryLedger.grain_settlements![0]
+const statements = settlementSummary({ ...deliveryLedger, grain_settlements: [
+  { ...first, settled_on:'2026-10-15' },
+  { ...first, id:'last', settled_on:'2026-11-15', wet_bushels:100, dry_bushels:100, paid_bushels:100,
+    price_dollars_per_bu:5, gross_cents:50000, net_cents:50000, checkoff_cents:0, discounts_cents:0 },
+] },scope,'2026-11-15')
+const split = marketingPlanRows(2026,1200,[],deliveryLedger.grain_contracts,[],statements.settledContracts)
+if (split.rows.find(row => row.targetMonth === '2026-10-01')?.pricedRevenue !== 3900 ||
+    split.rows.filter(row => row.pricedRevenue !== 0).length !== 1)
+  throw new Error('A sale settled across multiple months must contribute value only once.')
 console.log('Settlement summary regression passed.')

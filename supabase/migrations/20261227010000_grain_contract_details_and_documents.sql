@@ -248,9 +248,9 @@ $$;
 revoke all on function public.request_has_farm_access_epoch(uuid) from public, anon;
 grant execute on function public.request_has_farm_access_epoch(uuid) to authenticated;
 
+-- Fail on a name collision. Never adopt an existing bucket with unknown visibility.
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('farm-rx-grain-contracts', 'farm-rx-grain-contracts', false, 15728640, array['application/pdf', 'image/jpeg', 'image/png'])
-on conflict (id) do nothing;
+values ('farm-rx-grain-contracts', 'farm-rx-grain-contracts', false, 15728640, array['application/pdf', 'image/jpeg', 'image/png']);
 
 create policy farm_rx_grain_contract_docs_select
   on storage.objects for select to authenticated
