@@ -65,7 +65,10 @@ await fresh()
 {
   const contractId = seed(601)
   const assignment = fields.crop_assignments.find((row) => row.commodity_id === 'corn_yellow' && row.crop_year === year) ?? fields.crop_assignments[0]!
-  await repo.saveLoad(uid(2), draft({ origin_kind: 'field', origin_crop_assignment_id: assignment.id, destination_kind: 'contract', destination_grain_contract_id: contractId, destination_buyer: '' }))
+  const ticket = draft({ origin_kind: 'field', origin_crop_assignment_id: assignment.id, destination_kind: 'contract', destination_grain_contract_id: contractId, destination_buyer: '' })
+  await repo.saveLoad(uid(2), ticket)
+  await repo.saveLoad(uid(2), ticket)
+  await refused(() => repo.saveLoad(uid(2), { ...ticket, notes:'changed ticket' }), 'FARM_RX_LOAD_ID_REUSED', 'replay with changed notes')
   const voided = await repo.voidLoad(uid(2), 'wrong truck')
   assert(voided.status === 'voided', 'A load with no effects voids.')
   const workspace = await data()
@@ -194,7 +197,8 @@ await fresh()
 await fresh()
 {
   const north = (await data()).grain_bins[0]!
-  const saved = await repo.saveLoad(uid(24), draft({ origin_grain_bin_id: north.id, net_bushels: '1000', effect_bin_out: true }))
+  await refused(() => repo.saveLoad(uid(24), draft({ origin_grain_bin_id: north.id, sale_kind: '' })), 'Choose sold, delivered for later pricing or warehouse storage.', 'unclassified buyer load')
+  const saved = await repo.saveLoad(uid(24), draft({ origin_grain_bin_id: north.id, sale_kind: 'storage', net_bushels: '1000', effect_bin_out: true }))
   // Fill the bin to capacity after the load took 1,000 bushels out, so putting them back overfills it.
   const workspace = await data()
   const onHand = 27800 - 1000
@@ -215,7 +219,7 @@ await fresh()
 await fresh()
 {
   const assignment = fields.crop_assignments.find((row) => row.commodity_id === 'corn_yellow' && row.crop_year === year) ?? fields.crop_assignments[0]!
-  await repo.saveLoad(uid(90), draft({ origin_kind: 'field', origin_crop_assignment_id: assignment.id }))
+  await repo.saveLoad(uid(90), draft({ origin_kind: 'field', origin_crop_assignment_id: assignment.id, sale_kind: 'sale' }))
   repo = new MockGrainRepository(fieldsRepository)
   const reloaded = await data()
   assert(Array.isArray(reloaded.grain_loads) && reloaded.grain_loads.some((row) => row.id === uid(90)), 'A saved load must survive a reload of the demo.')

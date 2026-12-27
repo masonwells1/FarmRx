@@ -6,6 +6,7 @@ import { binLotsOnHand, deriveBinLots, type BinLotOnHand } from './committedFree
 
 export type ProductionMathBasis = 'projected' | 'actual'
 export type GrainContractType = 'cash_spot' | 'forward_cash' | 'basis' | 'hta'
+export type GrainContractMarketingType = 'delayed_price' | 'minimum_price' | 'deferred_payment' | null
 export type GrainStorageLocationType = 'on_farm' | 'commercial'
 export type MarketingAlertRuleType = 'price_target' | 'pct_marketed_goal' | 'deadline'
 export type MarketingAlertDirection = 'at_or_above' | 'at_or_below'
@@ -52,6 +53,7 @@ export interface ProductionEstimate extends PositionScope {
 }
 
 export interface GrainContract extends PositionScope {
+  marketing_history?: import('./grainAmendments').HistoryEntry[]
   id: string
   contract_type: GrainContractType
   buyer: string
@@ -63,11 +65,25 @@ export interface GrainContract extends PositionScope {
   delivery_end: string | null
   contract_number: string | null
   premium_cents_per_bu: number
+  sale_date?: string | null
+  futures_month?: string | null
+  pricing_deadline?: string | null
+  delivery_location?: string | null
+  fee_cents?: number
+  marketing_type?: GrainContractMarketingType
+  minimum_price?: number | null
+  deferred_payment_date?: string | null
+  landlord_name?: string | null
+  landlord_share_pct?: number | null
   notes: string | null
   created_at: string
   updated_at: string
 }
+export interface GrainSettlement { id: string; farm_id: string; grain_load_id: string | null; grain_contract_delivery_id: string | null; settled_on: string; wet_bushels: number; dry_bushels: number; paid_bushels: number; shrink_bushels: number; price_dollars_per_bu: number; gross_cents: number; checkoff_cents: number; discounts_cents: number; net_cents: number; payment_due_on: string | null; note: string | null; created_at: string }
+export interface GrainSettlementPayment { id: string; farm_id: string; grain_settlement_id: string; paid_on: string; amount_cents: number; payment_kind: 'advance' | 'payment'; note: string | null; created_at: string }
 export interface GrainContractDelivery { id: string; farm_id: string; grain_contract_id: string; bushels: number; delivered_on: string; note: string | null; created_at: string; allow_overdelivery?: boolean; /** LD-2: set when a saved load recorded this delivery as a confirmed effect. */ grain_load_id?: string | null }
+export type GrainContractAttachmentState = 'uploading' | 'ready' | 'removing'
+export interface GrainContractAttachment { id: string; farm_id: string; grain_contract_id: string; object_path: string; file_name: string; content_type: 'application/pdf' | 'image/jpeg' | 'image/png'; size_bytes: number; upload_state: GrainContractAttachmentState; created_at: string }
 export interface GrainCapabilities { bin_movements: boolean; contract_price_finalization: boolean; contract_deliveries: boolean; /** False until the slice-3 tables exist on the live database; the screens then keep their session-only behavior. */ persisted_settings?: boolean;
   /** GL-2: false until the live database carries the crop-year eligibility rule. A merge deploys this
    * client to production on its own, while applying the migration is a separate owner action, so the
@@ -80,10 +96,14 @@ export interface GrainCapabilities { bin_movements: boolean; contract_price_fina
    * The same merge-before-migration window as above: while this is false the Contracts tab offers no
    * Correct or Delete control at all, rather than offering one that fails on the farmer's first try. */
   contract_edit_delete?: boolean;
+  /** 20261227010000: the contract-details columns, metadata table and private bucket are installed. */
+  contract_details?: boolean;
+  contract_documents?: boolean;
   /** LD-1: false until the live database carries grain_loads and its two RPCs. Same merge-before-
    * migration window: while this is false the Loads tab says the feature is arriving rather than
    * offering a form whose save cannot land. */
   grain_loads?: boolean;
+  grain_settlements?: boolean;
   /** LD-2: false until the live database carries the effect columns and the lot-aware guards. The
    * merge-before-migration window again, and a worse one than LD-1's: the table exists, so the
    * Loads tab opens, and a farmer would tick effects the save cannot honour and be shown a
@@ -132,9 +152,10 @@ export function validateTarget(value: MarketingPlanTarget) { if (!Number.isInteg
  * it `on delete restrict`, and a voided ticket keeps its row, so the reference outlives the load's
  * effects. contractIsCorrectable answers whether it may be corrected; this answers whether it may
  * also be removed, so the screen never offers a Delete the database will refuse. */
-export function contractIsDeletable(workspace: Pick<GrainWorkspace, 'grain_contract_deliveries' | 'grain_loads'>, contractId: string): boolean {
+export function contractIsDeletable(workspace: Pick<GrainWorkspace, 'grain_contract_deliveries' | 'grain_loads' | 'grain_contract_attachments'>, contractId: string): boolean {
   return contractIsCorrectable(workspace, contractId)
     && !workspace.grain_loads.some((load) => load.destination_grain_contract_id === contractId)
+    && !(workspace.grain_contract_attachments ?? []).some((attachment) => attachment.grain_contract_id === contractId)
 }
 
 export function contractIsCorrectable(workspace: Pick<GrainWorkspace, 'grain_contract_deliveries'>, contractId: string): boolean {
@@ -224,6 +245,7 @@ export interface MarketDataService { getQuotes(): Promise<FuturesQuote[]> }
 export type LoadOriginKind = 'bin' | 'field'
 /** LD-1: where it went. `buyer` is a free-text elevator with no contract behind it. */
 export type LoadDestinationKind = 'buyer' | 'contract' | 'bin'
+export type LoadSaleKind = 'sale' | 'contract' | 'storage' | 'delayed_pricing'
 
 /** LD-1: the farm's trucks, from the Equipment module, so a ticket can name a real asset instead of
  * a retyped string. Only the two fields the picker needs; Equipment owns everything else about them. */
@@ -244,6 +266,7 @@ export interface GrainLoad {
   destination_buyer: string | null
   destination_grain_contract_id: string | null
   destination_grain_bin_id: string | null
+  sale_kind?: LoadSaleKind | null
   commodity_id: string
   crop_year: number
   gross_lbs: number | null
@@ -285,6 +308,7 @@ export interface GrainLoadDraft {
   destination_buyer: string
   destination_grain_contract_id: string
   destination_grain_bin_id: string
+  sale_kind?: LoadSaleKind | ''
   gross_lbs: string
   tare_lbs: string
   net_bushels: string
@@ -777,7 +801,7 @@ export function loadHarvestComparison(
   }
 }
 
-export interface GrainData { production_estimates: ProductionEstimate[]; grain_contracts: GrainContract[]; grain_contract_deliveries: GrainContractDelivery[]; grain_loads: GrainLoad[]; marketing_plan_targets: MarketingPlanTarget[]; insurance_units: InsuranceUnit[]; grain_bins: GrainBin[]; bin_inventory: BinInventory[]; bin_transactions: BinTransaction[]; cash_bids: CashBid[]; usda_report_dates: UsdaReportDate[]; usda_market_reports: UsdaMarketReport[]; marketing_alert_rules: MarketingAlertRule[]; firm_offers: FirmOffer[]; grain_alert_settings: GrainAlertSettings | null; grain_sale_limits: GrainSaleLimit[]; grain_carry_settings: GrainCarrySettings | null; grain_carry_grids: GrainCarryGrid[]; capabilities?: GrainCapabilities }
+export interface GrainData { production_estimates: ProductionEstimate[]; grain_contracts: GrainContract[]; grain_contract_attachments?: GrainContractAttachment[]; grain_contract_deliveries: GrainContractDelivery[]; grain_loads: GrainLoad[]; grain_settlements?: GrainSettlement[]; grain_settlement_payments?: GrainSettlementPayment[]; marketing_plan_targets: MarketingPlanTarget[]; insurance_units: InsuranceUnit[]; grain_bins: GrainBin[]; bin_inventory: BinInventory[]; bin_transactions: BinTransaction[]; cash_bids: CashBid[]; usda_report_dates: UsdaReportDate[]; usda_market_reports: UsdaMarketReport[]; marketing_alert_rules: MarketingAlertRule[]; firm_offers: FirmOffer[]; grain_alert_settings: GrainAlertSettings | null; grain_sale_limits: GrainSaleLimit[]; grain_carry_settings: GrainCarrySettings | null; grain_carry_grids: GrainCarryGrid[]; capabilities?: GrainCapabilities }
 export interface GrainWorkspace extends GrainData { fields: FieldsData }
 export interface GrainRepository {
   getData(): Promise<GrainWorkspace>
@@ -787,7 +811,12 @@ export interface GrainRepository {
   getNeedsAttentionQueueKey?(): Promise<string>
   saveProductionEstimate(estimate: ProductionEstimate): Promise<void>
   reconcileHarvestActual(estimate: ProductionEstimate, harvestActual: number): Promise<void>
+  amendContract?(contract: GrainContract, request: import('./grainAmendments').Amendment): Promise<void>
   saveContract(contract: GrainContract): Promise<void>
+  attachContractDocument?(contractId: string, file: File): Promise<void>
+  getContractDocumentUrl?(contractId: string): Promise<string>
+  deleteContractDocument?(contractId: string): Promise<void>
+  cancelContractDocumentUpload?(contractId: string): Promise<void>
   finalizeContractPriceLeg(contractId: string, leg: 'futures_price' | 'basis', value: number): Promise<void>
   editContract(contractId: string, reason: string, changes: GrainContractCorrection, expectedUpdatedAt: string, operationId: string): Promise<GrainContract>
   deleteContract(contractId: string, reason: string, expectedUpdatedAt: string, operationId: string): Promise<ContractDeleteResult>
@@ -816,6 +845,8 @@ export interface GrainRepository {
   assignBinMovementCropYear(transactionId: string, cropYear: number): Promise<BinTransaction>
   saveLoad(id: string, draft: GrainLoadDraft): Promise<GrainLoad>
   voidLoad(loadId: string, reason: string): Promise<LoadVoidResult>
+  saveSettlement?(value: GrainSettlement): Promise<GrainSettlement>
+  saveSettlementPayment?(value: GrainSettlementPayment): Promise<GrainSettlementPayment>
   recordContractDelivery(delivery: GrainContractDelivery): Promise<void>
   saveMarketingPlanTarget(target: MarketingPlanTarget): Promise<void>
   replaceMarketingPlanTargets(scope: PositionScope, targets: MarketingPlanTarget[]): Promise<void>
@@ -847,8 +878,27 @@ export function validateGrainContract(contract: GrainContract, commodityIds: Set
   if (!Number.isFinite(contract.bushels) || contract.bushels <= 0) errors.push('Bushels must be greater than zero.')
   if (!finite(contract.cash_price) || !finite(contract.futures_price) || !finite(contract.basis) || (contract.cash_price !== null && contract.cash_price < 0) || (contract.futures_price !== null && contract.futures_price < 0)) errors.push('Prices and basis must be finite; cash and futures prices cannot be negative.')
   if (!Number.isFinite(contract.premium_cents_per_bu) || contract.premium_cents_per_bu < 0) errors.push('Premium must be a finite value of zero or more cents per bushel.')
+  if (!Number.isSafeInteger(contract.fee_cents ?? 0) || (contract.fee_cents ?? 0) < 0) errors.push('Fees must be a whole number of cents, zero or more.')
+  if (contract.delivery_location != null && (!contract.delivery_location.trim() || contract.delivery_location.length > 200)) errors.push('Delivery location must be 1 to 200 characters when present.')
+  if (contract.sale_date != null && !isCalendarDate(contract.sale_date)) errors.push('Sale date must be a real date (YYYY-MM-DD) or left blank.')
+  if (contract.pricing_deadline != null && !isCalendarDate(contract.pricing_deadline)) errors.push('Pricing deadline must be a real date (YYYY-MM-DD) or left blank.')
+  if (contract.deferred_payment_date != null && !isCalendarDate(contract.deferred_payment_date)) errors.push('Payment date must be a real date (YYYY-MM-DD) or left blank.')
+  if (contract.futures_month != null && !/^\d{4}-(0[1-9]|1[0-2])-01$/.test(contract.futures_month)) errors.push('Futures month must be a real month (YYYY-MM) or left blank.')
+  const marketingType = contract.marketing_type ?? null
+  if (marketingType !== null && !['delayed_price', 'minimum_price', 'deferred_payment'].includes(marketingType)) errors.push('Choose a valid sales arrangement.')
+  if (contract.minimum_price != null && (!Number.isFinite(contract.minimum_price) || contract.minimum_price < 0)) errors.push('Minimum price must be a valid cash price of zero or more.')
+  if (marketingType === 'delayed_price' && contract.contract_type !== 'forward_cash') errors.push('Record a delayed-price contract as a purchase contract.')
+  if (contract.minimum_price != null && contract.cash_price !== null &&
+      Math.round(contract.cash_price * 1e6) + Math.round(contract.premium_cents_per_bu * 10000) < Math.round(contract.minimum_price * 1e6)) {
+    errors.push('The cash price including premium must meet the contract minimum.')
+  }
+  if (marketingType === 'minimum_price' && (contract.contract_type !== 'forward_cash' || contract.minimum_price === null || contract.minimum_price === undefined)) errors.push('Record a minimum-price contract as a purchase contract with its minimum cash price.')
+  if (marketingType === 'deferred_payment' && (!contract.deferred_payment_date || contract.cash_price === null)) errors.push('A deferred-payment contract needs its payment date and a confirmed cash price.')
+  if (contract.landlord_name != null && (!contract.landlord_name.trim() || contract.landlord_name.length > 200)) errors.push('Landlord name must be 1 to 200 characters when present.')
+  if (contract.landlord_share_pct != null && (!Number.isFinite(contract.landlord_share_pct) || contract.landlord_share_pct <= 0 || contract.landlord_share_pct >= 100)) errors.push('Landlord share must be more than 0% and less than 100%.')
+  if ((contract.landlord_name == null) !== (contract.landlord_share_pct == null)) errors.push('Add both the landlord name and their share, or leave both blank.')
   if (contract.delivery_start && contract.delivery_end && contract.delivery_end < contract.delivery_start) errors.push('Delivery end must be on or after delivery start.')
-  if ((contract.contract_type === 'cash_spot' || contract.contract_type === 'forward_cash') && contract.cash_price === null) errors.push('Cash and forward cash contracts require a cash price.')
+  if ((contract.contract_type === 'cash_spot' || contract.contract_type === 'forward_cash') && contract.cash_price === null && marketingType !== 'delayed_price' && marketingType !== 'minimum_price') errors.push('Cash and forward cash contracts require a cash price unless they are delayed-price or minimum-price contracts.')
   if (contract.contract_type === 'basis' && contract.basis === null) errors.push('Basis contracts require a basis.')
   if (contract.contract_type === 'hta' && contract.futures_price === null) errors.push('HTA contracts require a futures price.')
   return errors

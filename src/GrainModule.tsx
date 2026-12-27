@@ -1,3 +1,4 @@
+import { AmendContract, ContractHistory, OpeningCrop } from "./GrainMarketing";
 import { Fragment, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Link, NavLink, useLocation } from "react-router";
 import { parseTodayRecordIntent, parseTodayGrainLineIntent } from "./data/todayIntents";
@@ -17,6 +18,9 @@ import { getModuleSyncStatus, subscribeSyncStatus, type SyncState } from "./data
 import { useOptionalFarmAccess } from "./auth/FarmAccessContext";
 import { canEditFarmModule } from "./auth/farmContext";
 import { normalizeGrainSaleLimit, stableGrainSaleLimitId } from "./data/grainSettings";
+import { GrainSettlements } from "./GrainSettlements";
+import { directSaleBushels, settlementSummary } from "./data/settlementSummary";
+import { averagePriceNeeded, lenderReportCsv, marketingCalendar, marketingPlanRows, replaceCalendarYearTargets, targetForMarketingMonth } from "./data/grainMarketingPlan";
 // `base` is the row the editing session started from (the version the commit sends, so a row changed elsewhere conflicts);
 // `sent` is the last value this browser saved for the scope, kept so a replayed row of this browser's own is recognised.
 type SaleLimitDraft = { key: string; value: number | null; base: { id: string; updated_at: string } | null; sent?: number | null };
@@ -72,6 +76,7 @@ import {
 import { hasCompleteRevenueProtection } from "./data/insuranceMath";
 import {
   calculateGrainPosition,
+  contractPricing,
   finalCashPrice,
   hasUnsupportedSavedCoverage,
   remainingMarketingCapacity,
@@ -157,7 +162,7 @@ const months = [
 ];
 const contractLabels: Record<GrainContractType, string> = {
   cash_spot: "Cash / spot",
-  forward_cash: "Forward cash",
+  forward_cash: "Purchase contract",
   basis: "Basis",
   hta: "HTA",
 };
@@ -268,6 +273,7 @@ const emptyLoadDraft = (farmToday: string): GrainLoadDraft => ({
   origin_crop_year: "",
   origin_commodity_id: "",
   destination_kind: "buyer",
+  sale_kind: "",
   destination_buyer: "",
   destination_grain_contract_id: "",
   destination_grain_bin_id: "",
@@ -456,8 +462,10 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
   const [lastReceiptId, setLastReceiptId] = useState<string | null>(null);
   const receipt = useSaveReceipt(lastReceiptId);
   const [selectedEstimateId, setSelectedEstimateId] = useState("");
+  const [filterYear, setFilterYear] = useState<number | null>(null);
   const [editingTarget, setEditingTarget] = useState<{
     month: number;
+    year: number;
     target?: MarketingPlanTarget;
   } | null>(null);
   const [planError, setPlanError] = useState("");
@@ -809,11 +817,29 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
     workspace.production_estimates.find(
       (estimate) => estimate.id === selectedEstimateId,
     ) ?? (lineEstimateId ? workspace.production_estimates.find((estimate) => estimate.id === lineEstimateId) : undefined) ?? deliveryDefaultEstimate(workspace.production_estimates);
+  // Filter presentation only. Reconciliation, duplicate checks and saves need the complete farm.
+  const viewYear = filterYear !== null && selectedEstimate?.crop_year === filterYear ? filterYear : null;
+  const inYear = (item: { crop_year: number }) => viewYear === null || item.crop_year === viewYear;
+  const cropWorkspace = viewYear === null ? workspace : {
+    ...workspace,
+    production_estimates: workspace.production_estimates.filter(inYear),
+    marketing_alert_rules: workspace.marketing_alert_rules.filter(inYear),
+    firm_offers: workspace.firm_offers.filter(inYear),
+  };
+  const yearOptions = [...new Set(workspace.production_estimates.map(row => row.crop_year))].sort((a, b) => b - a);
+  const shownAlerts = viewYear === null ? alerts : alerts.filter(alert =>
+    alert.targetId ? workspace.marketing_plan_targets.some(row => row.id === alert.targetId && inYear(row)) :
+    alert.ruleId ? workspace.marketing_alert_rules.some(row => row.id === alert.ruleId && inYear(row)) : true);
+  const opening = canWriteSettings && <OpeningCrop workspace={workspace} services={services} onSaved={async () => {
+    setFilterYear(null);
+    await refresh(true);
+  }} />;
   // Bins, crop-year naming and basis need no production estimate, so this one block serves the page
   // both before and after the first estimate exists.
   const storageTab = (
     <section className="grain-section storage-layout">
       <Bins
+        year={viewYear}
         workspace={workspace}
         services={services}
         receipt={receipt}
@@ -867,12 +893,13 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
               onSaved={refresh}
               canWrite={canWriteSettings}
             />
+            {opening}
             <UntrackedStoredGrain workspace={workspace} />
             <UsdaCalendar reports={workspace.usda_report_dates} timeZone={workspace.fields.farm.time_zone} />
           </>
         )}
         {tabPath === "loads" && (
-          <LoadsTab workspace={workspace} services={services} onSaved={refresh} canManageFarm={canManageFarm} />
+          <LoadsTab viewYear={viewYear} workspace={workspace} services={services} onSaved={refresh} canManageFarm={canManageFarm} />
         )}
         {tabPath === "storage" && storageTab}
         {tabPath !== "" && tabPath !== "loads" && tabPath !== "storage" && (
@@ -888,7 +915,8 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
   const selectedScopeLabel = scopeLabel(workspace, selectedScope);
   const contractRows = scopeRows(workspace.grain_contracts, selectedScope);
   // Display only: the same finalRevenue / finalBushels the Overview averages, nothing new persisted.
-  const contractPosition = calculateGrainPosition(0, contractRows, 0, null);
+  const { settledContracts } = settlementSummary(workspace, selectedScope, planDateFor(new Date(), workspace.fields.farm.time_zone));
+  const contractPosition = calculateGrainPosition(0, contractRows, 0, null, [], settledContracts);
   const missingCropYear = upcomingCropMissing(workspace.production_estimates, planDateFor(new Date(), workspace.fields.farm.time_zone));
   const planSavedNotice = () => planSavedNoticeFor(getModuleSyncStatus("grain").kind);
   const saveTarget = async (values: {
@@ -912,7 +940,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
       : {
           id: services.createGrainId(),
           ...selectedScope,
-          target_month: `${selectedScope.crop_year}-${String(editingTarget.month).padStart(2, "0")}-01`,
+          target_month: `${editingTarget.year}-${String(editingTarget.month).padStart(2, "0")}-01`,
           target_pct_of_production: values.pct,
           target_price: values.price,
           breakeven_relative_pct: values.relativePct,
@@ -961,15 +989,16 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
   const applyTemplate = async (template: Template) => {
     if (!planLock.current.acquire()) return;
     const existing = scopeRows(workspace.marketing_plan_targets, selectedScope);
+    const selectedYearTargets = existing.filter((row) => Number(row.target_month.slice(0, 4)) === selectedScope.crop_year);
     // Template months carry no cash target, breakeven % or deadline, so any the farmer set go with the months they replace.
-    const losesDetails = existing.some((row) => row.target_price !== null || row.breakeven_relative_pct !== null || row.deadline !== null);
-    if (existing.length && !(await confirmDialog({ title: `Replace the plan for ${selectedScopeLabel}?`, body: `This replaces the ${existing.length === 1 ? "1 month" : `${existing.length} months`} you have set with the ${templates[template].name} template (${templates[template].total}% of the crop).${losesDetails ? " Cash targets and deadlines on those months are removed too." : ""} Contracts are not changed.`, confirmLabel: "Replace plan", destructive: true }))) {
+    const losesDetails = selectedYearTargets.some((row) => row.target_price !== null || row.breakeven_relative_pct !== null || row.deadline !== null);
+    if (selectedYearTargets.length && !(await confirmDialog({ title: `Replace the ${selectedScope.crop_year} calendar-year targets?`, body: `This replaces the ${selectedYearTargets.length === 1 ? "1 month" : `${selectedYearTargets.length} months`} you have set for ${selectedScope.crop_year} with the ${templates[template].name} template (${templates[template].total}% of the crop).${existing.length > selectedYearTargets.length ? " Targets in other calendar years stay in place." : ""}${losesDetails ? " Cash targets and deadlines on those months are removed too." : ""} Contracts are not changed.`, confirmLabel: "Replace plan", destructive: true }))) {
       planLock.current.release();
       return;
     }
     setPlanNotice("");
     const timestamp = new Date().toISOString();
-    const targets = templates[template].schedule.map(([month, pct]) => ({
+    const templateTargets = templates[template].schedule.map(([month, pct]) => ({
       id: services.createGrainId(),
       ...selectedScope,
       target_month: `${selectedScope.crop_year}-${String(month).padStart(2, "0")}-01`,
@@ -984,10 +1013,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
       updated_at: timestamp,
     }));
     try {
-      await services.grainRepository.replaceMarketingPlanTargets(
-        selectedScope,
-        targets,
-      );
+      await services.grainRepository.replaceMarketingPlanTargets(selectedScope, replaceCalendarYearTargets(existing, selectedScope.crop_year, templateTargets));
       setPlanError("");
       setPlanNotice(planSavedNotice());
       await refresh();
@@ -1007,9 +1033,30 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
       <NeedsAttentionList module="grain" queueKey={attentionQueueKey} onChanged={refresh} />
       <SaveReceipt state={receipt} />
       <SectionTabs base="/grain" tabs={GRAIN_TABS} />
+      <div className="grain-year">
+        <label>Harvest year
+          <select value={viewYear ?? ""} onChange={(event) => {
+            const year = Number(event.target.value);
+            const matches = workspace.production_estimates.filter(row => row.crop_year === year);
+            const next = matches.find(row => row.commodity_id === selectedEstimate.commodity_id && row.operating_entity_id === selectedEstimate.operating_entity_id && row.enterprise_label === selectedEstimate.enterprise_label) ?? matches[0];
+            if (next) setSelectedEstimateId(next.id);
+            setFilterYear(year || null);
+            setEditingTarget(null);
+            setPlanError("");
+            setPlanNotice("");
+            setRepairNotice("");
+          }}>
+            <option value="">All crop years</option>
+            {yearOptions.map(year => <option key={year} value={year}>{year} crop</option>)}
+          </select>
+        </label>
+        {viewYear !== null && <span>{tabPath === "storage" ? "Committed and free by harvest year. Physical bins and bid history cover all years." :
+          tabPath === "loads" ? "Recent loads by harvest year. Choose the actual source when recording a load." :
+          "Harvest year stays with the grain, even when sold later."}</span>}
+      </div>
       {tabPath === "" && (
         <>
-          {alerts.length > 0 && (
+          {shownAlerts.length > 0 && (
             <section className="grain-section" aria-label="Grain alerts">
               <div className="section-heading">
                 <div>
@@ -1019,7 +1066,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
 
                 </div>
               </div>
-              {alerts.map((alert) => (
+              {shownAlerts.map((alert) => (
                 <p key={alert.key} role="status">
                   {alert.message}
                 </p>
@@ -1032,7 +1079,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
             </p>
           )}
           <section aria-label="Commodity positions" className="position-grid">
-            {workspace.production_estimates.map((estimate) => (
+            {cropWorkspace.production_estimates.map((estimate) => (
               <PositionCard
                 key={estimate.id}
                 estimate={estimate}
@@ -1071,6 +1118,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
           <UntrackedStoredGrain workspace={workspace} />
           {/* GL-3: the way to add a second crop. Renders nothing when every crop assignment already has
               an estimate. */}
+          {opening}
           <FirstEstimate
             compact
             workspace={workspace}
@@ -1102,7 +1150,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
                     setPlanNotice("");
                   }}
                 >
-                  {workspace.production_estimates.map((estimate) => (
+                  {cropWorkspace.production_estimates.map((estimate) => (
                     <option key={estimate.id} value={estimate.id}>
                       {scopeLabel(workspace, estimate)}
                     </option>
@@ -1128,28 +1176,23 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
             {planNotice && (
               <p role="status" className={`save-receipt ${planNotice === "Plan saved." ? "save-receipt-saved" : "save-receipt-queued-offline"} plan-notice`}>{planNotice}</p>
             )}
+            <p className="plan-window-note">Plan window · January {selectedScope.crop_year - 1} through December {selectedScope.crop_year + 1}</p>
             <div className="month-grid">
-              {months.map((month, index) => {
-                const number = index + 1;
-                const target = scopeRows(
-                  workspace.marketing_plan_targets,
-                  selectedScope,
-                ).find(
-                  (item) => Number(item.target_month.slice(5, 7)) === number,
-                );
+              {marketingCalendar(selectedScope.crop_year).map((targetMonth) => {
+                const target = targetForMarketingMonth(scopeRows(workspace.marketing_plan_targets, selectedScope), targetMonth);
                 return (
                   <button
                     className={`month-cell${target ? " planned" : ""}`}
                     type="button"
-                    key={month}
+                    key={targetMonth}
                     disabled={!canWriteSettings}
                     onClick={() => {
                       setPlanNotice("");
                       setPlanError("");
-                      setEditingTarget({ month: number, target });
+                      setEditingTarget({ month: Number(targetMonth.slice(5, 7)), year: Number(targetMonth.slice(0, 4)), target });
                     }}
                   >
-                    <span>{month}</span>
+                    <span>{monthLabel(targetMonth)}</span>
                     <strong>
                       {target ? `${target.target_pct_of_production}%` : "—"}
                     </strong>
@@ -1173,7 +1216,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
             )}
             <PlanStatus estimate={selectedEstimate} workspace={workspace} />
           </section>
-          <ActualVsPlan estimate={selectedEstimate} workspace={workspace} />
+          <ActualVsPlan key={selectedEstimate.id} estimate={selectedEstimate} workspace={workspace} services={services} />
         </>
       )}
       {/* A sale-limit error already shows under the box on its card, so it is not repeated down here. */}
@@ -1184,7 +1227,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
       )}
       {tabPath === "carry" && (
         <GrainCostOfCarry
-          workspace={workspace}
+          workspace={cropWorkspace}
           selectedEstimate={selectedEstimate}
           selectedEstimateId={selectedEstimateId}
           onSelectEstimate={setSelectedEstimateId}
@@ -1193,7 +1236,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
       )}
       {tabPath === "alerts" && (
         <MarketingAlerts
-          workspace={workspace}
+          workspace={cropWorkspace}
           services={services}
           selectedEstimateId={selectedEstimateId}
           onSelectEstimate={setSelectedEstimateId}
@@ -1205,7 +1248,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
       )}
       {tabPath === "offers" && (
         <FirmOffers
-          workspace={workspace}
+          workspace={cropWorkspace}
           services={services}
           selectedEstimateId={selectedEstimateId}
           onSelectEstimate={setSelectedEstimateId}
@@ -1232,7 +1275,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
             <label className="commodity-picker contracts-picker">
               <span>Crop and year</span>
               <select value={selectedEstimate.id} onChange={(event) => { setRepairNotice(""); setSelectedEstimateId(event.target.value); }}>
-                {workspace.production_estimates.map((estimate) => (
+                {cropWorkspace.production_estimates.map((estimate) => (
                   <option key={estimate.id} value={estimate.id}>{scopeLabel(workspace, estimate)}</option>
                 ))}
               </select>
@@ -1298,14 +1341,18 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
                     // must read "0 bu left" with no "Over-delivered by 0 bu" under it.
                     const remaining = Math.round((contract.bushels - delivered) * 100) / 100;
                     const finalPrice = finalCashPrice(contract);
+                    const exposure = contractPricing(contract, settledContracts);
                     return (
                     <Fragment key={contract.id}>
                     <tr className="contract-row">
                       <td className="phone-full" data-label="Buyer">
                         <strong>{contract.buyer}</strong>
+                        <ContractHistory contract={contract} />
                         <small>
                           {contract.contract_number ?? "No contract #"}
                         </small>
+                        {(contract.sale_date || contract.futures_month || contract.delivery_location) && <small>{[contract.sale_date ? `Sold ${formatFarmDate(contract.sale_date)}` : null, contract.futures_month ? `Futures ${contract.futures_month.slice(0, 7)}` : null, contract.delivery_location].filter(Boolean).join(" · ")}</small>}
+                        {(contract.marketing_type || (contract.fee_cents ?? 0) > 0 || contract.landlord_name) && <small>{[contract.marketing_type === "delayed_price" ? "Delayed price" : contract.marketing_type === "minimum_price" ? `Minimum ${money.format(contract.minimum_price ?? 0)}/bu` : contract.marketing_type === "deferred_payment" ? `Pay ${contract.deferred_payment_date ? formatFarmDate(contract.deferred_payment_date) : "date pending"}` : null, (contract.fee_cents ?? 0) > 0 ? `Fees ${money.format((contract.fee_cents ?? 0) / 100)}` : null, contract.landlord_name && contract.landlord_share_pct != null ? `${contract.landlord_name}: ${contract.landlord_share_pct}%` : null].filter(Boolean).join(" · ")}</small>}
                       </td>
                       <td data-label="Type">{contractLabels[contract.contract_type]}</td>
                       <td className="align-right numeric" data-label="Bushels">
@@ -1314,10 +1361,13 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
                       {/* A half-priced contract shows the leg that is known, not only the one that is missing. */}
                       <td className="align-right numeric" data-label="Price">
                         {finalPrice === null
-                          ? contract.contract_type === "hta"
+                          ? contract.contract_type === "forward_cash" ? "Cash price open" : contract.contract_type === "hta"
                             ? <>Futures {pricePerBu.format(contract.futures_price!)}<small>Basis not set</small></>
                             : <>Basis {pricePerBu.format(contract.basis!)}<small>Futures not set</small></>
                           : pricePerBu.format(finalPrice)}
+                        {contract.contract_type === "forward_cash" && contract.futures_price !== null && contract.basis !== null && <small>Futures {pricePerBu.format(contract.futures_price)} · Basis {pricePerBu.format(contract.basis)}</small>}
+                        {settledContracts.has(contract.id) && <small>{displayBushels(settledContracts.get(contract.id)!.wetBushels)} wet bu settled · {displayBushels(exposure.unpriced)} bu open</small>}
+                        {contract.pricing_deadline && exposure.unpriced > 0 && <small>Price by {formatFarmDate(contract.pricing_deadline)}</small>}
                       </td>
                       {/* The whole window with its year: crop years and futures-month offers put deliveries in other years. */}
                       <td data-label="Delivery">
@@ -1328,7 +1378,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
                       <td className="align-right numeric phone-full" data-label="Delivered">{workspace.capabilities?.contract_deliveries ? <><strong>{displayBushels(delivered)} bu delivered</strong><small>{displayBushels(Math.max(0, remaining))} bu left</small>{remaining < 0 && <small className="negative-text">Over-delivered by {displayBushels(-remaining)} bu</small>}</> : <strong>Tracking arrives with the next database update</strong>}</td>
                     </tr>
                     {canWriteSettings && <tr className="contract-actions-row">
-                      <td className="phone-full" colSpan={6}><ContractActions contract={contract} workspace={workspace} services={services} autoFocusDelivery={deliveryIntent && contractIndex === 0} showDeliveryHint={contractIndex === 0} onSaved={async () => { whisper(); await refresh(); }} onDeliverySaved={async () => { await refresh(true); whisper(); }} onDeleted={setRepairNotice} onReceipt={setLastReceiptId} /></td>
+                      <td className="phone-full" colSpan={6}><ContractActions contract={contract} unpricedBushels={exposure.unpriced} workspace={workspace} services={services} autoFocusDelivery={deliveryIntent && contractIndex === 0} showDeliveryHint={contractIndex === 0} onSaved={async () => { whisper(); await refresh(); }} onDeliverySaved={async () => { await refresh(true); whisper(); }} onDeleted={setRepairNotice} onReceipt={setLastReceiptId} /></td>
                     </tr>}
                     </Fragment>
                     );
@@ -1348,7 +1398,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
                   <td className="align-right numeric" data-label="Bushels"><strong>{displayBushels(contractRows.reduce((sum, contract) => sum + contract.bushels, 0))}</strong></td>
                   <td className="align-right numeric" data-label="Average price">{contractPosition.finalBushels ? <><strong>{pricePerBu.format(contractPosition.finalRevenue / contractPosition.finalBushels)}</strong><small>avg on {displayBushels(contractPosition.finalBushels)} priced bu</small></> : "—"}</td>
                   {/* Under the Delivery heading on a laptop, so the value names itself rather than reading as a delivery figure. */}
-                  <td className="align-right numeric" data-label="Value">{contractPosition.finalBushels ? <><strong>Value {money.format(contractPosition.finalRevenue)}</strong><small>priced contracts</small></> : "—"}</td>
+                  <td className="align-right numeric" data-label="Value">{contractPosition.finalBushels ? <><strong>Value {money.format(contractPosition.finalRevenue)}</strong><small>priced bushels</small></> : "—"}</td>
                   <td className="align-right numeric" data-label="Delivered">
                     {workspace.capabilities?.contract_deliveries ? (() => {
                       const deliveredTotal = contractRows.reduce((sum, contract) => sum + workspace.grain_contract_deliveries.filter((item) => item.grain_contract_id === contract.id).reduce((inner, item) => inner + item.bushels, 0), 0);
@@ -1363,8 +1413,12 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
           )}
         </section>
       )}
+      {tabPath === "contracts" && workspace.capabilities?.grain_settlements && (
+        <GrainSettlements key={selectedEstimate.id} estimate={selectedEstimate} workspace={workspace} services={services}
+          canWrite={canWriteSettings} onSaved={async () => { await refresh(true); whisper(); }} />
+      )}
       {tabPath === "loads" && (
-        <LoadsTab workspace={workspace} services={services} onSaved={refresh} canManageFarm={canManageFarm} />
+        <LoadsTab viewYear={viewYear} workspace={workspace} services={services} onSaved={refresh} canManageFarm={canManageFarm} />
       )}
       {tabPath === "storage" && storageTab}
       {tabPath === "" && <UsdaCalendar reports={workspace.usda_report_dates} timeZone={workspace.fields.farm.time_zone} />}
@@ -1375,6 +1429,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
       {editingTarget && (
         <TargetEditor
           month={editingTarget.month}
+          year={editingTarget.year}
           commodity={selectedScopeLabel}
           target={editingTarget.target}
           scope={selectedScope}
@@ -2305,7 +2360,7 @@ function FirmOfferForm({
       : type === "hta"
         ? "Futures $/bu"
         : "Cash $/bu";
-  const contracted = scopeRows(workspace.grain_contracts, scope).reduce((sum, item) => sum + item.bushels, 0);
+  const contracted = directSaleBushels(workspace, scope) + scopeRows(workspace.grain_contracts, scope).reduce((sum, item) => sum + item.bushels, 0);
   // Take this offer out only when it already counts as pending: an open offer past its date is counted nowhere.
   const otherPending = pendingFirmOfferBushels(workspace, scope) - (offer && displayFirmOfferStatus(offer, new Date(), workspace.fields.farm.time_zone) === "open" ? offer.bushels : 0);
   const saleLimitMessage = saleLimitWarning(saleLimit, contracted, otherPending, typedAmount(amount) ?? (amount.trim() ? Number.NaN : 0), "save");
@@ -2611,7 +2666,7 @@ function AlertRuleForm({
             />
           </label>
           <p className="alert-fact">
-            Currently {marketedPercentLabel(currentPct)}% marketed
+            Currently {marketedPercentLabel(currentPct)}% marketed through signed contracts
           </p>
           {/* A paused rule never sends, and one that has already sent waits until the goal is reached first. */}
           {threshold !== "" && Number(threshold) > currentPct && (!rule || (rule.active && !rule.last_triggered_at)) && (
@@ -3036,7 +3091,8 @@ export function PositionCard({
   const basis = latestBasis(workspace, scope);
   const plannedPrice = manualPlannedPrice(workspace, scope);
   // Cash targets are all-in; no inferred premium is added to target revenue.
-  const position = calculateGrainPosition(production, contracts, basis, plannedPrice);
+  const ledger = settlementSummary(workspace, scope, planDateFor(new Date(), workspace.fields.farm.time_zone));
+  const position = calculateGrainPosition(production, contracts, basis, plannedPrice, ledger.direct, ledger.settledContracts);
   const { basisOpen, futuresOpen, finalBushels, partiallyPricedBushels, outrightOpen, finalRevenue, plannedRevenue } = position;
   const average = finalBushels ? finalRevenue / finalBushels : null;
   const pricedPct = production ? (finalBushels / production) * 100 : 0;
@@ -3068,7 +3124,7 @@ export function PositionCard({
         0,
       ) / insuredAcres
     : null;
-  const contractedBushels = contracts.reduce(
+  const contractedBushels = position.directBushels + contracts.reduce(
     (sum, contract) => sum + contract.bushels,
     0,
   );
@@ -3256,6 +3312,8 @@ export function PositionCard({
             {estimate.crop_year} crop{scopeName ? ` · ${scopeName}` : ""}
           </span>
           <h2>{commodity.name}</h2>
+          <span>{estimate.actual_bushels !== null ? "Harvested" : harvestActual > 0 ? "Harvest underway" : "Projected"}</span>
+          {estimate.notes?.startsWith("Opening position as of ") && <small>{estimate.notes}</small>}
         </div>
         <div className="position-top-actions">
         <div
@@ -3303,8 +3361,9 @@ export function PositionCard({
       <p className="position-hero">
         <strong>{Math.round(pricedPct)}% priced</strong>
         {average === null ? "" : ` at ${pricePerBu.format(average)} average`} ·{" "}
-        <strong>{bushels.format(outrightOpen)} bu</strong> not under contract
+        <strong>{bushels.format(outrightOpen)} bu</strong> {position.directBushels ? "uncommitted" : "not under contract"}
       </p>
+      {position.directBushels > 0 && <p className="panel-note">Direct buyer sales include {displayBushels(position.directBushels)} bu, with {displayBushels(position.awaitingSettlement)} bu awaiting settlement. Settled gross uses the paid quantity.</p>}
       {/* LD-3: what is actually in the bins for THIS crop year, against what is still owed on this
           crop year's contracts. A line rather than a fourth tile, because GL-3 settled this card at
           one hero line and three tiles and that shape is worth keeping. Carry-over grain of the same
@@ -3327,9 +3386,9 @@ export function PositionCard({
           note={`${Math.round(pricedPct)}%`}
         />
         <Metric
-          label="Partly priced"
+          label={position.cashOpen.length || position.awaitingSettlement ? "Committed, pricing open" : "Partly priced"}
           value={`${bushels.format(partiallyPricedBushels)} bu`}
-          note="basis or futures still open"
+          note={position.awaitingSettlement ? "includes loads awaiting settlement" : position.cashOpen.length ? "basis, futures or cash still open" : "basis or futures still open"}
         />
         <Metric
           label="Planned revenue"
@@ -3365,7 +3424,7 @@ export function PositionCard({
           {bushels.format(
             futuresOpen.reduce((sum, contract) => sum + contract.bushels, 0),
           )}{" "}
-          bu futures open. {bushels.format(outrightOpen)} bu not under contract
+          bu futures open. {position.cashOpen.length > 0 && <>{displayBushels(position.cashOpen.reduce((sum, row) => sum + row.bushels, 0))} bu waiting for cash pricing. </>}{bushels.format(outrightOpen)} bu not under contract
           {plannedPrice === null
             ? ". Add a cash price target to estimate it."
             : ` using your cash price target of ${pricePerBu.format(plannedPrice)}.`}
@@ -3414,7 +3473,7 @@ export function PositionCard({
           {saleLimitError && <p className="form-error" role="alert" id={saleLimitErrorId}>{saleLimitError}</p>}
           </div>
           <Metric label="Insurance estimate guarantee" value={coverageValue(insuranceEstimate)} note={estimateNote} />
-          <Metric label="Already contracted" value={`${bushels.format(contractedBushels)} bu`} note="Signed contracts" />
+          <Metric label="Already contracted" value={`${bushels.format(contractedBushels)} bu`} note={position.directBushels ? "Signed contracts and direct sales" : "Signed contracts"} />
           <Metric label="Pending offers" value={`${bushels.format(pendingOffers)} bu`} note="Open firm offers; not sold yet" />
           <Metric label="Insurance estimate remaining" value={coverageValue(remainingEstimate)} note={savedCoverageBlocked ? unsupportedCoverageMessage : !coverageChecked ? checkingCoverageNote : coverageUnknown ? unknownCoverageNote : noCoverage ? noCoverageNote : "Guarantee − contracted − pending; never below zero"} />
           <Metric label="Your sale limit remaining" value={remainingSaleLimit === null ? "Set your own sale limit" : `${bushels.format(remainingSaleLimit)} bu`} note={saleLimit === null ? "Set your own sale limit to plan sales." : `${bushels.format(saleLimit)} limit − contracted − pending`} />
@@ -3547,14 +3606,15 @@ export function PlanStatus({
   const today = planDateFor(new Date(), workspace.fields.farm.time_zone);
   const targets = scopeRows(workspace.marketing_plan_targets, scope);
   const targetPct = plannedPercentThroughDate(targets, today);
-  const contracted = scopeRows(workspace.grain_contracts, scope).reduce(
-    (total, contract) => total + contract.bushels,
-    0,
-  );
-  const actualPct = production ? (contracted / production) * 100 : 0;
+  const contracts = scopeRows(workspace.grain_contracts, scope);
+  const datedSold = directSaleBushels(workspace, scope, today) + contracts.filter((contract) => contract.sale_date && contract.sale_date <= today).reduce((total, contract) => total + contract.bushels, 0);
+  const missingDates = contracts.filter((contract) => !contract.sale_date).reduce((total, contract) => total + contract.bushels, 0);
+  const actualPct = production ? (datedSold / production) * 100 : 0;
   const status =
     targets.length === 0
       ? "Not started"
+      : missingDates > 0
+        ? "Add dates"
       : actualPct >= targetPct
         ? "On Track"
         : "Behind";
@@ -3572,7 +3632,7 @@ export function PlanStatus({
     <div className="plan-status">
       <div>
         <span>Plan progress</span>
-        <strong>{Math.round(actualPct)}% of the crop contracted</strong>
+        <strong>{Math.round(actualPct)}% sold by date so far</strong>
         {targets.length === 0 ? (
           <span>No plan yet. Pick a template or tap a month.</span>
         ) : (
@@ -3581,6 +3641,7 @@ export function PlanStatus({
             {unplanned > 0 && <span>{unplanned}% of the crop isn&rsquo;t in any month of the plan yet</span>}
           </>
         )}
+        {missingDates > 0 && <span>{displayBushels(missingDates)} contracted bushels need a sale date before Farm Rx can compare them by month.</span>}
         <small className="numeric">
           {displayBushels(inBins)} bu of the {scope.crop_year} crop in bins
           {wholeFarmBins ? " (whole farm)" : ""}
@@ -3598,32 +3659,66 @@ export function PlanStatus({
 export function ActualVsPlan({
   estimate,
   workspace,
+  services,
 }: {
   estimate: ProductionEstimate;
   workspace: GrainWorkspace;
+  services?: GrainServices;
 }) {
   const scope = scopeOf(estimate);
   const production = activeProduction(estimate);
   const targets = scopeRows(workspace.marketing_plan_targets, scope).sort(
     (left, right) => left.target_month.localeCompare(right.target_month),
   );
-  const sold = scopeRows(workspace.grain_contracts, scope).reduce(
-    (sum, contract) => sum + contract.bushels,
-    0,
-  );
-  let cumulative = 0;
+  const contracts = scopeRows(workspace.grain_contracts, scope);
+  const asOf = planDateFor(new Date(), workspace.fields.farm.time_zone);
+  const ledger = settlementSummary(workspace, scope, asOf);
+  const canSettle = workspace.capabilities?.grain_settlements === true;
+  const plan = marketingPlanRows(scope.crop_year, production, targets, contracts, ledger.direct, ledger.settledContracts);
+  const position = calculateGrainPosition(production, contracts, 0, null, ledger.direct, ledger.settledContracts);
+  const sold = position.directBushels + contracts.reduce((sum, contract) => sum + contract.bushels, 0);
+  const fees = contracts.reduce((sum, row) => sum + (row.fee_cents ?? 0), 0);
+  const shares = contracts.filter(row => row.landlord_share_pct).reduce((sum, row) => sum + row.bushels * row.landlord_share_pct! / 100, 0);
+  const inventoryPosition = deriveCommittedFreeLot(workspace, scope.commodity_id, scope.crop_year);
+  const contractUndelivered = contracts.reduce((sum, contract) => sum + contractUndeliveredBushels(contract, workspace.grain_contract_deliveries), 0);
+  const binsAreWholeFarm = scope.operating_entity_id !== null || scope.enterprise_label !== null;
+  const deliveredUnpriced = ledger.deliveredUnpricedBushels;
+  const [breakeven, setBreakeven] = useState<number | null>(null);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [shortfall, setShortfall] = useState("10");
+  useEffect(() => {
+    let active = true;
+    if (services) void services.profitabilityRepository.getBreakeven(scope, workspace.fields).then((value) => { if (active) setBreakeven(value) }).catch(() => { if (active) setBreakeven(null) });
+    return () => { active = false };
+  }, [services, scope.farm_id, scope.crop_year, scope.commodity_id, scope.operating_entity_id, scope.enterprise_label, workspace.fields]);
+  const downloadCsv = () => {
+    const blob = new Blob([lenderReportCsv(scopeLabel(workspace, scope), scope.crop_year, production, plan, { committedBushels: contractUndelivered, inBinBushels: inventoryPosition.onHand, deliveredUnpricedBushels: deliveredUnpriced,
+      asOf, basis: estimate.drives_math, fees, shares, wholeFarmBins: binsAreWholeFarm, directBushels: position.directBushels,
+      ...(canSettle ? { grossCents:ledger.grossCents, deductionsCents:ledger.discountsCents + ledger.checkoffCents,
+        netCents:ledger.netCents, paidCents:ledger.paidCents, receivableCents:ledger.receivableCents, overdueCents:ledger.overdueCents } : {})
+    })], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a"); link.href = url; link.download = `farm-rx-grain-position-${scope.crop_year}.csv`; link.click(); URL.revokeObjectURL(url);
+  };
+  const reduction = shortfall.trim() === "" ? NaN : Number(shortfall);
+  const stressed = Number.isFinite(reduction) && reduction >= 0 && reduction <= 100 ? production * (1 - reduction / 100) : null;
+  const neededPrice = (profitPerAcre: number, scenarioProduction = production) =>
+    averagePriceNeeded(scenarioProduction, estimate.planted_acres,
+      breakeven === null || scenarioProduction <= 0 ? null : breakeven * production / scenarioProduction,
+      position.finalRevenue, position.finalBushels, profitPerAcre);
+  const priceText = (value: number | null) => value === null ? "Not available" : value <= 0 ? "$0 or less per bu" : `${pricePerBu.format(value)} per bu`;
   return (
     <section className="grain-section actual-plan-card">
       <div className="section-heading">
         <div>
           <span className="eyebrow">Follow-through</span>
           <h2>Actual vs. plan</h2>
-          <p>Your plan by month, with what you have contracted so far.</p>
+          <p>Compare planned sales with contracts by sale date and direct buyer sales by ticket date.</p>
         </div>
       </div>
       <div
         className="progress-track"
-        aria-label={`${Math.round(production ? (sold / production) * 100 : 0)} percent contracted`}
+        aria-label={`${Math.round(production ? (sold / production) * 100 : 0)} percent under contract`}
       >
         <span
           style={{
@@ -3639,52 +3734,88 @@ export function ActualVsPlan({
               <th className="align-right">Plan %</th>
               <th className="align-right">Plan bu</th>
               <th className="align-right">Cumulative plan</th>
+              <th className="align-right">Sold bu</th>
+              <th className="align-right">Cumulative sold</th>
+              <th className="align-right">Shortfall</th>
             </tr>
           </thead>
           <tbody>
-            {targets.length ? (
-              targets.map((target) => {
-                cumulative += target.target_pct_of_production;
+            {plan.rows.length ? (
+              plan.rows.map((row) => {
                 return (
-                  <tr key={target.id}>
-                    <td>{monthLabel(target.target_month)}</td>
+                  <tr key={row.targetMonth}>
+                    <td>{monthLabel(row.targetMonth)}</td>
                     <td className="align-right numeric">
-                      {target.target_pct_of_production}%
+                      {row.targetPct}%
                     </td>
                     <td className="align-right numeric">
-                      {bushels.format(
-                        (production * target.target_pct_of_production) / 100,
-                      )}
+                      {row.targetPct ? bushels.format(row.plannedBushels) : "—"}
                     </td>
-                    {/* Rounded to the plan's own two decimals, so 10.1% + 20.2% reads 30.3%, not float noise. */}
-                    <td className="align-right numeric">{Number(cumulative.toFixed(2))}%</td>
+                    <td className="align-right numeric">{row.cumulativePlanPct ? `${row.cumulativePlanPct}%` : "—"}</td>
+                    <td className="align-right numeric">{row.actualBushels ? displayBushels(row.actualBushels) : "—"}</td>
+                    <td className="align-right numeric">{row.cumulativeActualBushels ? displayBushels(row.cumulativeActualBushels) : "—"}</td>
+                    <td className="align-right numeric">{row.planShortfallBushels ? displayBushels(row.planShortfallBushels) : "—"}</td>
                   </tr>
                 );
               })
             ) : (
               <tr>
-                <td colSpan={4}>
+                <td colSpan={7}>
                   No plan yet. Choose a template or tap a month to start.
                 </td>
               </tr>
             )}
           </tbody>
-          {/* Contracts carry no sale date (created_at is when the record was typed), so sales cannot be
-              split by month honestly. The contracted total is shown once, against the whole plan. */}
           {targets.length > 0 && (
             <tfoot>
               <tr>
-                <th scope="row" colSpan={3}>Contracted so far</th>
+                <th scope="row" colSpan={3}>Contracted total</th>
                 <td className="align-right numeric">
                   <strong>
                     {displayBushels(sold)} bu ({Math.round(production ? (sold / production) * 100 : 0)}%)
                   </strong>
                 </td>
+                <td className="align-right numeric" colSpan={2}><strong>{displayBushels(plan.datedBushels)} bu with sale dates</strong></td>
               </tr>
             </tfoot>
           )}
         </table>
       </div>
+      {plan.unknownDateBushels > 0 && <p className="panel-note">{displayBushels(plan.unknownDateBushels)} contracted bushels have no sale date and are left out of monthly actuals. Use Correct on a saved contract to record the sale date.</p>}
+      {plan.outsideWindowBushels > 0 && <p className="panel-note">{displayBushels(plan.outsideWindowBushels)} contracted bushels are dated outside this plan window and stay in the total only.</p>}
+      <section className="grain-plan-goals" aria-label="Average price still needed">
+        <h3>Average price still needed across unpriced bushels</h3>
+        <p>Uses priced contract value, current breakeven, and current production. Only the portions with a final price count toward priced revenue. Fees and deductions are excluded.</p>
+        {[0, 25, 50].map((profit) => <p key={profit}>{profit === 0 ? "To break even" : `For $${profit} profit per acre`}: <strong>{priceText(neededPrice(profit))}</strong></p>)}
+        <label>What if production drops by (%)?
+          <input type="number" min="0" max="100" step="any" value={shortfall} onChange={event => setShortfall(event.target.value)} />
+        </label>
+        <p aria-live="polite">{stressed === null ? "Enter a loss from 0 to 100 percent." : <>
+          {displayBushels(stressed)} bu available at the same total cost. {sold > stressed + 0.00001
+            ? <strong>{displayBushels(sold - stressed)} bu short of commitments.</strong>
+            : <>Break even at <strong>{priceText(neededPrice(0, stressed))}</strong> on unpriced bushels.</>}
+        </>}</p>
+      </section>
+      <div className="screen-only grain-report-actions"><button type="button" className="secondary-action" onClick={() => setReportOpen((open) => !open)}>{reportOpen ? "Close lender report" : "Lender position report"}</button></div>
+      {reportOpen && <section className="grain-lender-report">
+        <div className="grain-lender-report-toolbar screen-only"><button type="button" className="secondary-action" onClick={() => setReportOpen(false)}>Close</button><button type="button" className="secondary-action" onClick={downloadCsv}>Download CSV</button><button type="button" className="primary-action" onClick={() => window.print()}>Save as PDF</button></div>
+        <p className="eyebrow">Farm Rx · Grain position</p><h2>{scopeLabel(workspace, scope)}</h2>
+        <p>Crop year {scope.crop_year} · Prepared {formatFarmDate(asOf)}</p>
+        <dl><div><dt>Production estimate</dt><dd>{displayBushels(production)} bu ({estimate.drives_math === "actual" && estimate.actual_bushels !== null ? "actual harvest" : "projected"})</dd></div><div><dt>Committed, including direct sales</dt><dd>{displayBushels(sold)} bu</dd></div><div><dt>Still owed to buyers</dt><dd>{displayBushels(contractUndelivered)} bu</dd></div><div><dt>In bins{binsAreWholeFarm ? " · whole farm" : ""}</dt><dd>{displayBushels(inventoryPosition.onHand)} bu</dd></div><div><dt>Delivered without a final price</dt><dd>{displayBushels(deliveredUnpriced)} bu</dd></div><div><dt>Open or partial pricing</dt><dd>{displayBushels(position.partiallyPricedBushels)} bu</dd></div><div><dt>Gross priced value</dt><dd>{money.format(position.finalRevenue)}</dd></div><div><dt>Average price to break even on remaining bushels</dt><dd>{priceText(neededPrice(0))}</dd></div><div><dt>Average price for $25/acre profit on remaining bushels</dt><dd>{priceText(neededPrice(25))}</dd></div>
+          <div><dt>Direct buyer sales</dt><dd>{displayBushels(position.directBushels)} bu</dd></div>
+          <div><dt>Landlord share of commitments</dt><dd>{displayBushels(shares)} bu</dd></div>
+          <div><dt>Recorded contract fees</dt><dd>{money.format(fees / 100)}</dd></div>
+          {canSettle && <>
+            <div><dt>Settlement deductions</dt><dd>{money.format((ledger.discountsCents + ledger.checkoffCents) / 100)}</dd></div>
+            <div><dt>Net settled</dt><dd>{money.format(ledger.netCents / 100)}</dd></div>
+            <div><dt>Payments and advances</dt><dd>{money.format(ledger.paidCents / 100)}</dd></div>
+            <div><dt>Still owed to farm</dt><dd>{money.format(ledger.receivableCents / 100)}</dd></div>
+            <div><dt>Past due</dt><dd>{money.format(ledger.overdueCents / 100)}</dd></div>
+          </>}
+        </dl>
+        <p>Monthly actuals use contract sale dates or direct buyer ticket dates. {displayBushels(plan.unknownDateBushels)} bushels have no sale date and {displayBushels(plan.outsideWindowBushels)} dated bushels fall outside the plan window. Settlement gross replaces the value of covered bushels, earliest price first. Unsettled priced portions retain their contract value. Shrink stays out of available bushels. Totals include landlord shares. {canSettle ? "Receivables cover recorded settlements only. Compare fees with deductions before subtracting them." : "Payment and settlement records are unavailable."}</p>
+        <div className="table-scroll"><table><thead><tr><th>Sale month</th><th>Plan %</th><th>Plan bu</th><th>Sold bu</th><th>Bushels short</th><th>Priced value</th></tr></thead><tbody>{plan.rows.map((row) => <tr key={row.targetMonth}><td>{monthLabel(row.targetMonth)}</td><td>{row.targetPct || "—"}</td><td>{row.plannedBushels ? displayBushels(row.plannedBushels) : "—"}</td><td>{row.actualBushels ? displayBushels(row.actualBushels) : "—"}</td><td>{row.planShortfallBushels ? displayBushels(row.planShortfallBushels) : "—"}</td><td>{row.pricedRevenue ? money.format(row.pricedRevenue) : "—"}</td></tr>)}</tbody></table></div>
+      </section>}
     </section>
   );
 }
@@ -3738,13 +3869,25 @@ export function ContractEntry({
   const [end, setEnd] = useState(preset?.delivery_end ?? "");
   const [number, setNumber] = useState("");
   const [premium, setPremium] = useState("");
+  const detailsAvailable = workspace.capabilities?.contract_details === true;
+  const [splitPrice, setSplitPrice] = useState(false);
+  const [saleDate, setSaleDate] = useState(preset?.sale_date ?? "");
+  const [futuresMonth, setFuturesMonth] = useState(preset?.futures_month?.slice(0, 7) ?? "");
+  const [pricingDeadline, setPricingDeadline] = useState(preset?.pricing_deadline ?? "");
+  const [location, setLocation] = useState(preset?.delivery_location ?? initialOffer?.delivery_location ?? "");
+  const [fee, setFee] = useState("");
+  const [marketingType, setMarketingType] = useState<"" | "delayed_price" | "minimum_price" | "deferred_payment">(preset?.marketing_type ?? "");
+  const [minimumPrice, setMinimumPrice] = useState("");
+  const [deferredPaymentDate, setDeferredPaymentDate] = useState("");
+  const [landlordName, setLandlordName] = useState("");
+  const [landlordShare, setLandlordShare] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   // Controlled, so a problem with a field inside it (a delivery date, the premium) can open it to show
   // that field rather than reporting a box the farmer cannot see.
   const [detailsOpen, setDetailsOpen] = useState(!!initialOffer);
   const submitLock = useRef(createSubmitLock());
-  const contracted = scopeRows(workspace.grain_contracts, scope).reduce((sum, item) => sum + item.bushels, 0);
+  const contracted = directSaleBushels(workspace, scope) + scopeRows(workspace.grain_contracts, scope).reduce((sum, item) => sum + item.bushels, 0);
   const pending = pendingFirmOfferBushels(workspace, scope);
   const proposedBushels = Number(bushelCount);
   const pendingBeforeProposal = pending - (initialOffer ? initialOffer.bushels : 0);
@@ -3756,6 +3899,9 @@ export function ContractEntry({
     : 0;
   // Worked out and rounded the same way, and the note shows only when the ROUNDED figure is above zero, so
   // 1000.004 typed against a 1,000 bu offer never reads "This is 0 bu more than the offer".
+  const openCash = marketingType === "delayed_price" || marketingType === "minimum_price";
+  const split = type === "forward_cash" && splitPrice && !openCash;
+  const purchaseCash = split && price && basis ? (Math.round(Number(price) * 1e6) + Math.round(Number(basis) * 1e6)) / 1e6 : null;
   const offerOverage = initialOffer && Number.isFinite(proposedBushels) && proposedBushels > initialOffer.bushels
     ? Math.round((proposedBushels - initialOffer.bushels) * 100) / 100
     : 0;
@@ -3769,14 +3915,24 @@ export function ContractEntry({
       contract_type: type,
       buyer,
       bushels: Number(bushelCount),
-      cash_price:
-        type === "cash_spot" || type === "forward_cash" ? Number(price) : null,
-      futures_price: type === "hta" ? Number(price) : null,
-      basis: type === "basis" ? Number(basis) : null,
+      cash_price: openCash ? null : split ? purchaseCash :
+        type === "cash_spot" || type === "forward_cash" ? (price === "" ? null : Number(price)) : null,
+      futures_price: type === "hta" || split ? Number(price) : null,
+      basis: type === "basis" || split ? Number(basis) : null,
       delivery_start: start || null,
       delivery_end: end || null,
       contract_number: number || null,
       premium_cents_per_bu: premium === "" ? 0 : Number(premium),
+      sale_date: detailsAvailable ? saleDate || null : null,
+      futures_month: detailsAvailable && futuresMonth ? `${futuresMonth}-01` : null,
+      pricing_deadline: detailsAvailable ? pricingDeadline || null : null,
+      delivery_location: detailsAvailable ? location.trim() || null : null,
+      fee_cents: detailsAvailable && fee !== "" ? Math.round(Number(fee) * 100) : 0,
+      marketing_type: detailsAvailable ? (marketingType || null) : null,
+      minimum_price: detailsAvailable && marketingType === "minimum_price" && minimumPrice !== "" ? Number(minimumPrice) : null,
+      deferred_payment_date: detailsAvailable && marketingType === "deferred_payment" ? deferredPaymentDate || null : null,
+      landlord_name: detailsAvailable ? landlordName.trim() || null : null,
+      landlord_share_pct: detailsAvailable && landlordShare !== "" ? Number(landlordShare) : null,
       notes: null,
       created_at: timestamp,
       updated_at: timestamp,
@@ -3794,6 +3950,11 @@ export function ContractEntry({
       }
       // The form is valid now, so an earlier problem goes before any question is asked.
       setError("");
+      if (preset && (buyer.trim() !== preset.buyer.trim() || type !== preset.contract_type ||
+          draft.cash_price !== preset.cash_price || draft.futures_price !== preset.futures_price || draft.basis !== preset.basis)) {
+        setError("The buyer, type and base price must match the firm offer. Edit the offer first if the agreed terms changed.")
+        return;
+      }
       if (draft.basis !== null && basisLooksLikeCents(draft.basis) && !(await confirmDialog(basisCentsPrompt(draft.basis)))) return;
       // The premium box is in cents among $/bu boxes, so 0.10 typed for ten cents saves a tenth of a cent.
       if (draft.premium_cents_per_bu > 0 && draft.premium_cents_per_bu < 1) {
@@ -3824,6 +3985,17 @@ export function ContractEntry({
         setEnd("");
         setNumber("");
         setPremium("");
+        setSaleDate("");
+        setMarketingType("");
+        setSplitPrice(false);
+        setFee("");
+        setFuturesMonth("");
+        setPricingDeadline("");
+        setLocation("");
+        setMinimumPrice("");
+        setDeferredPaymentDate("");
+        setLandlordName("");
+        setLandlordShare("");
       }
       setError("");
     } catch (exception) {
@@ -3833,8 +4005,8 @@ export function ContractEntry({
       setSubmitting(false);
     }
   };
-  const needsPrice = type !== "basis";
-  const priceLabel = type === "hta" ? "Futures $/bu" : "Cash $/bu";
+  const needsPrice = type !== "basis" && !openCash;
+  const priceLabel = type === "hta" || split ? "Futures $/bu" : "Cash $/bu";
   return (
     <form className="contract-entry" onSubmit={(event) => void submit(event)}>
       {/* The crop and year picker sits above this form, so the form names where the sale goes. */}
@@ -3864,7 +4036,12 @@ export function ContractEntry({
             const next = event.target.value as GrainContractType;
             // One box holds the cash price or, on an HTA, the futures price. Keeping a typed cash price
             // as the futures price (or back) would save a number under a meaning nobody gave it.
-            if ((next === "hta") !== (type === "hta")) setPrice("");
+            if (split || (next === "hta") !== (type === "hta")) setPrice("");
+            setSplitPrice(false);
+            setBasis("");
+            setMarketingType("");
+            setMinimumPrice("");
+            setDeferredPaymentDate("");
             setType(next);
           }}
         >
@@ -3902,7 +4079,13 @@ export function ContractEntry({
       )}
       {/* step="any": grain is priced to the quarter cent, and a 0.01 step makes the browser refuse
           $4.1275 without saying why. */}
-      {needsPrice ? (
+      {detailsAvailable && <label>Sale date<input type="date" value={saleDate} onChange={(event) => setSaleDate(event.target.value)} />
+        <small>Leave blank if unknown. Monthly actuals use this date.</small>
+      </label>}
+      {type === "forward_cash" && !openCash && !initialOffer && <button type="button" className="secondary-action" aria-pressed={split} onClick={() => {
+        setSplitPrice(!split); setPrice(""); setBasis("");
+      }}>{split ? "Enter cash price" : "Enter futures and basis"}</button>}
+      {needsPrice && (
         <label>
           <span>{priceLabel}</span>
           <input
@@ -3915,7 +4098,8 @@ export function ContractEntry({
             onChange={(event) => setPrice(event.target.value)}
           />
         </label>
-      ) : (
+      )}
+      {(split || type === "basis") && (
         <label>
           <span>Basis $/bu</span>
           {/* No inputMode: the iPhone decimal pad has no minus key, and basis is usually negative. */}
@@ -3929,9 +4113,23 @@ export function ContractEntry({
           />
         </label>
       )}
+      {split && purchaseCash !== null && <output>Cash {pricePerBu.format(purchaseCash)}/bu before premium</output>}
+      {openCash && <p>Cash price open. Price bushels on the saved contract.</p>}
       <details open={detailsOpen} onToggle={(event) => setDetailsOpen(event.currentTarget.open)}>
-        <summary>Delivery dates, contract #, premium (optional)</summary>
+        <summary>Delivery dates, contract #, premium (optional){detailsAvailable ? " · Sale terms, fees and shares" : ""}</summary>
         <div>
+          {detailsAvailable && <>
+
+            <label>Futures month<input type="month" value={futuresMonth} onChange={(event) => setFuturesMonth(event.target.value)} /></label>
+            <label>Delivery location<input list="contract-location-suggestions" maxLength={200} value={location} onChange={(event) => setLocation(event.target.value)} /><datalist id="contract-location-suggestions">{[...new Set([...workspace.grain_contracts.map((row) => row.delivery_location), ...workspace.firm_offers.map((row) => row.delivery_location)].filter((item): item is string => !!item?.trim()))].sort().map((item) => <option key={item} value={item} />)}</datalist></label>
+            <label>Pricing deadline<input type="date" value={pricingDeadline} onChange={(event) => setPricingDeadline(event.target.value)} /></label>
+            <label>Fees, total dollars<input type="number" min="0" step="0.01" inputMode="decimal" value={fee} onChange={(event) => setFee(event.target.value)} /></label>
+            <label>Sales arrangement<select value={marketingType} onChange={(event) => { const next = event.target.value as typeof marketingType; setMarketingType(next); setMinimumPrice(""); setDeferredPaymentDate(""); if (next && (next !== "deferred_payment" || type === "hta" || type === "basis")) { setType("forward_cash"); setSplitPrice(false); setPrice(""); setBasis(""); } }}><option value="">Standard pricing</option><option value="delayed_price">Delayed price</option><option value="minimum_price">Minimum price</option><option value="deferred_payment">Deferred payment</option></select></label>
+            {marketingType === "minimum_price" && <label>Minimum cash price, $/bu<input type="number" min="0" step="any" value={minimumPrice} onChange={(event) => setMinimumPrice(event.target.value)} /></label>}
+            {marketingType === "deferred_payment" && <label>Payment date<input required type="date" value={deferredPaymentDate} onChange={(event) => setDeferredPaymentDate(event.target.value)} /></label>}
+            <label>Landlord name<input maxLength={200} value={landlordName} onChange={(event) => setLandlordName(event.target.value)} /></label>
+            <label>Landlord share of gross bushels, %<input type="number" min="0.01" max="99.99" step="any" value={landlordShare} onChange={(event) => setLandlordShare(event.target.value)} /></label>
+          </>}
           {initialOffer && initialOffer.offer_type !== "cash" && preset?.delivery_start && (
             <small className="contract-entry-hint">These dates came from the offer's futures month, which is not always when you deliver. Check them against the contract.</small>
           )}
@@ -3972,6 +4170,7 @@ export function ContractEntry({
           </label>
         </div>
       </details>
+      {!detailsAvailable && <p className="contract-entry-hint">Sale date and contract terms are available after the grain contract database update.</p>}
       {error && (
         <p className="form-error grain-inline-error" role="alert">
           {error}
@@ -4073,7 +4272,7 @@ export function ContractRepair({ contract, workspace, services, onSaved, onDelet
   // control simply vanishing. Both kinds of delivery can sit on one contract, so each undo that applies is named.
   if (!contractIsCorrectable(workspace, contract.id)) {
     const deliveries = workspace.grain_contract_deliveries.filter((delivery) => delivery.grain_contract_id === contract.id);
-    return <small className="contract-locked-note">Deliveries are recorded on this contract, so it can no longer be corrected or deleted.{deliveries.some((delivery) => delivery.grain_load_id) ? (deliveries.every((delivery) => delivery.grain_load_id) ? " To undo a delivery, void its load ticket under Loads." : " Deliveries from load tickets can be undone by voiding the ticket under Loads.") : ""}{deliveries.some((delivery) => !delivery.grain_load_id) ? " A delivery typed in by hand cannot be undone in Farm Rx yet." : ""}</small>;
+    return <small className="contract-locked-note">{contract.marketing_history !== undefined ? "Recorded deliveries lock deletion and changes to quantity. Use the amendment above for price or harvest year." : "Deliveries are recorded on this contract, so it can no longer be corrected or deleted."}{deliveries.some((delivery) => delivery.grain_load_id) ? (deliveries.every((delivery) => delivery.grain_load_id) ? " To undo a delivery, void its load ticket under Loads." : " Deliveries from load tickets can be undone by voiding the ticket under Loads.") : ""}{deliveries.some((delivery) => !delivery.grain_load_id) ? " A delivery typed in by hand cannot be undone in Farm Rx yet." : ""}</small>;
   }
   // Refusal audit (LD-010): grain_loads references a contract `on delete restrict`, and a voided
   // ticket keeps its row, so the database refuses this delete for good. Offering the button would
@@ -4152,7 +4351,7 @@ export function ContractRepair({ contract, workspace, services, onSaved, onDelet
       <label>Contract note<textarea value={notes} rows={2} onChange={(event) => { redraft(); setNotes(event.target.value) }} /></label>
       <label>Why are you changing this?<textarea value={reason} rows={2} onChange={(event) => { redraft(); setReason(event.target.value) }} /></label>
       {deletable
-        ? <small>Crop year, commodity, type and price cannot be corrected here. Delete the contract and enter it again if one of those is wrong.</small>
+        ? <small>{contract.marketing_history !== undefined ? "Use the amendment above for price or harvest year. Commodity and contract type are fixed." : "Crop year, commodity, type and price cannot be corrected here. Delete the contract and enter it again if one of those is wrong."}</small>
         : <small>A load ticket names this contract, so it can be corrected but not deleted. Crop year, commodity, type and price cannot be corrected here.</small>}
       <div className="contract-repair-buttons">
         <button className="text-action" type="button" disabled={saving} onClick={() => void correct()}>Save correction</button>
@@ -4163,7 +4362,40 @@ export function ContractRepair({ contract, workspace, services, onSaved, onDelet
   </div>;
 }
 
-export function ContractActions({ contract, workspace, services, autoFocusDelivery = false, showDeliveryHint = true, onSaved, onDeliverySaved, onDeleted, onReceipt }: { contract: GrainContract; workspace: GrainWorkspace; services: GrainServices; autoFocusDelivery?: boolean; /** The Loads hint is said once per table, on the first contract, not repeated under every row. */ showDeliveryHint?: boolean; onSaved: () => Promise<void>; onDeliverySaved: () => Promise<void>; onDeleted?: (notice: string) => void; onReceipt: (id: string) => void }) {
+function ContractDocument({ contract, workspace, services, onSaved }: { contract: GrainContract; workspace: GrainWorkspace; services: GrainServices; onSaved: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false); const [message, setMessage] = useState("");
+  const attachment = workspace.grain_contract_attachments?.find((row) => row.grain_contract_id === contract.id);
+  const upload = async (file?: File) => { if (!file || busy) return; setBusy(true); try { if (!services.grainRepository.attachContractDocument) throw new Error("Contract document uploads are not available here."); await services.grainRepository.attachContractDocument(contract.id, file); await onSaved(); setMessage("Document saved privately."); } catch (error) { try { await onSaved(); } catch { /* keep the upload failure as the farmer-facing result */ } setMessage(farmerError(error, "save this contract document")); } finally { setBusy(false); } };
+  const open = async () => {
+    // Open on the tap. A slow signing request can outlast the browser's permission to open a tab.
+    const tab = window.open("about:blank", "_blank");
+    if (!tab) { setMessage("Allow pop-ups for Farm Rx and try opening the document again."); return; }
+    tab.opener = null;
+    setBusy(true);
+    setMessage("");
+    try {
+      if (!services.grainRepository.getContractDocumentUrl) throw new Error("Contract documents are not available here.");
+      const url = await services.grainRepository.getContractDocumentUrl(contract.id);
+      if (!tab.closed) tab.location.replace(url);
+    } catch (error) {
+      tab.close();
+      setMessage(farmerError(error, "open this contract document"));
+    } finally { setBusy(false); }
+  };
+  const remove = async () => {
+    if (busy || !attachment || attachment.upload_state === "uploading" || !(await confirmDialog({ title: attachment.upload_state === "removing" ? "Finish removing this document?" : "Remove this contract document?", body: attachment.file_name + " will be removed from this contract. Keep a separate copy if you need it.", confirmLabel: attachment.upload_state === "removing" ? "Finish removal" : "Remove document", destructive: true }))) return;
+    setBusy(true); try { if (!services.grainRepository.deleteContractDocument) throw new Error("Contract document removal is not available here."); await services.grainRepository.deleteContractDocument(contract.id); await onSaved(); setMessage("Document removed."); } catch (error) { try { await onSaved(); } catch { /* keep the removal failure as the farmer-facing result */ } setMessage(farmerError(error, "remove this contract document")); } finally { setBusy(false); } };
+  const cancelUpload = async () => { if (busy || !attachment || attachment.upload_state !== "uploading") return; setBusy(true); try { if (!services.grainRepository.cancelContractDocumentUpload) throw new Error("Upload cancellation is not available here."); await services.grainRepository.cancelContractDocumentUpload(contract.id); await onSaved(); setMessage("Unfinished upload canceled."); } catch (error) { try { await onSaved(); } catch { /* preserve the operation result */ } setMessage(farmerError(error, "cancel this upload")); } finally { setBusy(false); } };
+  return <div className="contract-document">{workspace.capabilities?.contract_documents ? <>
+    {(!attachment || attachment.upload_state === "uploading") && <label>{attachment ? "Retry unfinished upload with the same file" : "Contract document"}<input type="file" accept="application/pdf,image/jpeg,image/png" disabled={busy} onChange={(event) => { void upload(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} /></label>}
+    {attachment?.upload_state === "uploading" && <><small role="status">Upload is unfinished. Choose the same file to retry it, or cancel it.</small><button type="button" className="text-action destructive" disabled={busy} onClick={() => void cancelUpload()}>Cancel unfinished upload</button></>}
+    {attachment?.upload_state === "removing" && <><small role="status">Removal is unfinished. Finish removal to clear this document.</small><button type="button" className="text-action destructive" disabled={busy} onClick={() => void remove()}>Finish document removal</button></>}
+    {attachment?.upload_state === "ready" && <><button type="button" className="text-action" disabled={busy} onClick={() => void open()}>Open {attachment.file_name}</button><button type="button" className="text-action destructive" disabled={busy} onClick={() => void remove()}>Remove</button></>}
+    {message && <small role="status">{message}</small>}
+  </> : <small>Private contract documents arrive with the next database update.</small>}</div>;
+}
+
+export function ContractActions({ contract, unpricedBushels, workspace, services, autoFocusDelivery = false, showDeliveryHint = true, onSaved, onDeliverySaved, onDeleted, onReceipt }: { contract: GrainContract; workspace: GrainWorkspace; services: GrainServices; unpricedBushels?: number; autoFocusDelivery?: boolean; /** The Loads hint is said once per table, on the first contract, not repeated under every row. */ showDeliveryHint?: boolean; onSaved: () => Promise<void>; onDeliverySaved: () => Promise<void>; onDeleted?: (notice: string) => void; onReceipt: (id: string) => void }) {
   // Two messages, so each problem shows under the form it came from: the price box, or the delivery boxes.
   const [price, setPrice] = useState(""); const [delivery, setDelivery] = useState(""); const [priceMessage, setPriceMessage] = useState(""); const [message, setMessage] = useState(""); const [saving, setSaving] = useState(false); const [deliveryUnconfirmed, setDeliveryUnconfirmed] = useState(false); const lock = useRef(createSubmitLock()); const deliveryDraft = useRef<GrainContractDelivery | null>(null);
   // The farm's own calendar day, as the rest of the Grain tab counts it, not the phone's.
@@ -4238,7 +4470,8 @@ export function ContractActions({ contract, workspace, services, autoFocusDelive
   // noValidate: Farm Rx checks every box itself and says why next to the button; the browser's own bubble (a date past the
   // picker's max, for one) would otherwise stop the submit before that check is reached.
   return <div className="contract-actions">
-    {missingLeg && contract[missingLeg] === null && <form className="contract-action-form" noValidate onSubmit={(event) => { event.preventDefault(); void finalize() }}>
+    <ContractDocument contract={contract} workspace={workspace} services={services} onSaved={onSaved} />
+    {contract.marketing_history === undefined && missingLeg && contract[missingLeg] === null && <form className="contract-action-form" noValidate onSubmit={(event) => { event.preventDefault(); void finalize() }}>
       {/* step="any" takes quarter cents; a basis box gets no inputMode, so the iPhone keyboard has a minus key. */}
       <label>{missingLeg === "basis" ? "Set basis $/bu" : "Set futures price $/bu"}<input type="number" step="any" inputMode={missingLeg === "basis" ? undefined : "decimal"} placeholder={missingLeg === "basis" ? "-0.35" : undefined} value={price} onChange={(event) => setPrice(event.target.value)} /></label>
       <button className="text-action" type="submit" disabled={saving || !workspace.capabilities?.contract_price_finalization}>{missingLeg === "basis" ? "Set basis" : "Set futures price"}</button>
@@ -4256,7 +4489,8 @@ export function ContractActions({ contract, workspace, services, autoFocusDelive
       {fromLoads > 0 && <small className="contract-action-hint">{displayBushels(fromLoads)} bu came from load tickets.</small>}
       {!workspace.capabilities?.contract_deliveries && <small>Tracking arrives with the next database update. Reload the app after the update.</small>}
     </form>
-    <ContractRepair contract={contract} workspace={workspace} services={services} onSaved={onSaved} onDeleted={onDeleted} />
+    {contract.marketing_history !== undefined && <AmendContract key={contract.updated_at} contract={contract} unpricedBushels={unpricedBushels} workspace={workspace} services={services} onSaved={onDeliverySaved} />}
+    {!contract.marketing_history?.length && <ContractRepair contract={contract} workspace={workspace} services={services} onSaved={onSaved} onDeleted={onDeleted} />}
   </div>
 }
 
@@ -4283,7 +4517,8 @@ export function lotGapText(workspace: GrainWorkspace, commodityId: string, cropY
   // adding them would count the same bushels twice. Only when there is no whole-farm estimate are the parts summed.
   const wholeFarm = estimates.filter((estimate) => estimate.operating_entity_id === null && estimate.enterprise_label === null);
   const production = (wholeFarm.length ? wholeFarm : estimates).reduce((sum, estimate) => sum + activeProduction(estimate), 0);
-  const contracted = workspace.grain_contracts.filter((contract) => contract.commodity_id === commodityId && contract.crop_year === cropYear).reduce((sum, contract) => sum + contract.bushels, 0);
+  const soldByLoad = directSaleBushels(workspace, { commodity_id: commodityId, crop_year: cropYear, farm_id: workspace.fields.farm.id, operating_entity_id: null, enterprise_label: null });
+  const contracted = soldByLoad + workspace.grain_contracts.filter((contract) => contract.commodity_id === commodityId && contract.crop_year === cropYear).reduce((sum, contract) => sum + contract.bushels, 0);
   // Whether more is sold than the estimate is decided on the cent figures themselves: 29,740.10 sold against a 29,740.40 bu
   // estimate is not oversold, even though the estimate shows as 29,740. Only the amount shown is then taken against the
   // estimate in whole bushels, as the card's footer and headline show it, so 30,000 sold against a 29,740.65 bu projection
@@ -4335,8 +4570,8 @@ export function UntrackedStoredGrain({ workspace }: { workspace: GrainWorkspace 
   );
 }
 
-function CommittedFreeLine({ workspace }: { workspace: GrainWorkspace }) {
-  const lots = deriveCommittedFree(workspace);
+function CommittedFreeLine({ workspace, year }: { workspace: GrainWorkspace; year?: number | null }) {
+  const lots = deriveCommittedFree(workspace).filter(row => year == null || row.crop_year === year);
   // Kept by MOVEMENT COUNT, not by net bushels. An unresolved 1,000 in and 1,000 out net to zero
   // today, but they are still two movements with no crop year: naming their years can put the
   // thousand bushels in one year and take it out of another, moving both figures above. Filtering
@@ -4391,6 +4626,7 @@ function CommittedFreeLine({ workspace }: { workspace: GrainWorkspace }) {
 }
 
 export function Bins({
+  year,
   workspace,
   services,
   onSaved,
@@ -4399,6 +4635,7 @@ export function Bins({
   receipt,
   canManageFarm,
 }: {
+  year?: number | null;
   workspace: GrainWorkspace;
   services: GrainServices;
   onSaved: () => Promise<void>;
@@ -4454,7 +4691,7 @@ export function Bins({
         </button>
       </div>
       <SaveReceipt state={receipt} />
-      <CommittedFreeLine workspace={workspace} />
+      <CommittedFreeLine workspace={workspace} year={year} />
       {/* Add only. Editing opens inside the bin being edited, so the farmer can see which bin it is
           and a phone does not open the form off-screen. Each form is keyed to its bin, so its fields
           are always seeded from the bin that was tapped, never left over from another. */}
@@ -5423,6 +5660,7 @@ function UsdaCalendar({
 
 export function TargetEditor({
   month,
+  year,
   commodity,
   target,
   scope,
@@ -5434,6 +5672,7 @@ export function TargetEditor({
   onRemove,
 }: {
   month: number;
+  year?: number;
   commodity: string;
   target?: MarketingPlanTarget;
   scope: PositionScope;
@@ -5452,6 +5691,7 @@ export function TargetEditor({
   onRemove?: () => void;
 }) {
   const [formError, setFormError] = useState("");
+  const targetYear = year ?? (target ? Number(target.target_month.slice(0, 4)) : scope.crop_year);
   const [pct, setPct] = useState(
     String(target?.target_pct_of_production ?? ""),
   );
@@ -5567,7 +5807,7 @@ export function TargetEditor({
         <div className="modal-heading">
           <div>
             {/* The heading below is the crop scope label, which already names the crop year. */}
-            <span className="eyebrow" id={`${headingId}-month`}>{months[month - 1]} plan</span>
+            <span className="eyebrow" id={`${headingId}-month`}>{monthLabel(`${targetYear}-${String(month).padStart(2, "0")}-01`)} plan</span>
             <h2 id={headingId}>{commodity}</h2>
           </div>
           <button className="text-action" type="button" onClick={onClose}>
@@ -5651,7 +5891,7 @@ export function TargetEditor({
 /** LD-1: the load record. A scale ticket is the farm's primary field record of grain leaving a bin or
  * a field, and every figure LD-2 and LD-3 derive is built on it, so the ticket is captured exactly
  * once and never edited afterwards -- a wrong one is voided with a reason and re-entered. */
-export function LoadsTab({ workspace, services, onSaved, canManageFarm = false }: { workspace: GrainWorkspace; services: GrainServices; onSaved: () => Promise<void>; /** Whether this viewer can name an older movement's crop year themselves. */ canManageFarm?: boolean }) {
+export function LoadsTab({ workspace, services, onSaved, canManageFarm = false, viewYear }: { viewYear?: number | null; workspace: GrainWorkspace; services: GrainServices; onSaved: () => Promise<void>; /** Whether this viewer can name an older movement's crop year themselves. */ canManageFarm?: boolean }) {
   const available = workspace.capabilities?.grain_loads !== false;
   // A farm with no bins starts on "Off a field" rather than on an empty bin list.
   const [draft, setDraft] = useState<GrainLoadDraft>(() => ({ ...emptyLoadDraft(planDateFor(new Date(), workspace.fields.farm.time_zone)), origin_kind: workspace.grain_bins.length ? "bin" : "field" }));
@@ -5784,7 +6024,7 @@ export function LoadsTab({ workspace, services, onSaved, canManageFarm = false }
   // The farm's calendar day, not this device's, as deliveries and the alert sweep use.
   const farmToday = planDateFor(new Date(), workspace.fields.farm.time_zone);
   const futureDate = loadDateInFutureProblem(draft.load_date, farmToday);
-  const problems = [...validateGrainLoad(draft, workspace, binLotReady ? lotsForResolution : undefined), ...(futureDate ? [futureDate] : [])];
+  const problems = [...validateGrainLoad(draft, workspace, binLotReady ? lotsForResolution : undefined), ...(workspace.capabilities?.grain_settlements && draft.destination_kind === "buyer" && !draft.sale_kind ? ["Choose sold, delivered for later pricing or warehouse storage."] : []), ...(futureDate ? [futureDate] : [])];
   const cropAssignments = workspace.fields.crop_assignments;
   // Pounds per bushel for the crop this load is, once the origin has said which crop that is.
   const lbsPerBushel = lot ? STANDARD_BUSHEL_LBS[workspace.fields.commodities.find((item) => item.id === lot.commodity_id)?.crop_family ?? "corn"] : null;
@@ -6160,7 +6400,8 @@ export function LoadsTab({ workspace, services, onSaved, canManageFarm = false }
     ? workspace.grain_loads.find((row) => !row.voided_at && (row.ticket_number ?? "").trim().toLowerCase() === typedTicket)
     : undefined;
   // What the recent tickets add up to, per crop and crop year. Voided tickets count toward nothing.
-  const loadTotals = [...activeLoads(workspace.grain_loads).reduce((groups, row) => {
+  const shownLoads = workspace.grain_loads.filter(row => viewYear == null || viewYear === row.crop_year).slice(0, 500);
+  const loadTotals = [...activeLoads(shownLoads).reduce((groups, row) => {
     const key = `${row.commodity_id}:${row.crop_year}`;
     const group = groups.get(key) ?? { commodityId: row.commodity_id, cropYear: row.crop_year, count: 0, bushels: 0 };
     groups.set(key, { ...group, count: group.count + 1, bushels: group.bushels + row.net_bushels });
@@ -6333,11 +6574,12 @@ export function LoadsTab({ workspace, services, onSaved, canManageFarm = false }
 
         <fieldset className="load-destination">
           <legend>Where it went</legend>
-          <label><input type="radio" name="load-destination" checked={draft.destination_kind === "buyer"} onChange={() => update({ destination_kind: "buyer", destination_grain_contract_id: "", destination_grain_bin_id: "" })} /> A buyer or elevator</label>
-          <label><input type="radio" name="load-destination" checked={draft.destination_kind === "contract"} onChange={() => update({ destination_kind: "contract", destination_buyer: "", destination_grain_bin_id: "" })} /> Against a contract</label>
-          <label><input type="radio" name="load-destination" checked={draft.destination_kind === "bin"} onChange={() => update({ destination_kind: "bin", destination_buyer: "", destination_grain_contract_id: "" })} /> Into a bin</label>
+          <label><input type="radio" name="load-destination" checked={draft.destination_kind === "buyer"} onChange={() => update({ destination_kind: "buyer", sale_kind: "", destination_grain_contract_id: "", destination_grain_bin_id: "" })} /> A buyer or elevator</label>
+          <label><input type="radio" name="load-destination" checked={draft.destination_kind === "contract"} onChange={() => update({ destination_kind: "contract", sale_kind: "contract", destination_buyer: "", destination_grain_bin_id: "" })} /> Against a contract</label>
+          <label><input type="radio" name="load-destination" checked={draft.destination_kind === "bin"} onChange={() => update({ destination_kind: "bin", sale_kind: "storage", destination_buyer: "", destination_grain_contract_id: "" })} /> Into a bin</label>
           {draft.destination_kind === "buyer" && (
             <>
+              {workspace.capabilities?.grain_settlements && <label>Classification<select value={draft.sale_kind || ""} aria-invalid={problemAbout(/later pricing|sold or/i)} onChange={(event) => update({ sale_kind: event.target.value as "sale" | "delayed_pricing" | "storage" | "" })}><option value="">Choose classification</option><option value="sale">Sold</option><option value="delayed_pricing">Delivered, pricing later</option><option value="storage">Warehouse storage</option></select></label>}
               <label>Buyer or elevator<input type="text" list="load-buyer-suggestions" autoComplete="off" aria-invalid={problemAbout(/buyer/i)} value={draft.destination_buyer} onChange={(event) => update({ destination_buyer: event.target.value })} /></label>
               <datalist id="load-buyer-suggestions">
                 {knownCounterparties(workspace).map((item) => <option key={item} value={item} />)}
@@ -6370,6 +6612,7 @@ export function LoadsTab({ workspace, services, onSaved, canManageFarm = false }
           )}
           {draft.destination_kind === "bin" && (
             <>
+              {workspace.capabilities?.grain_settlements && <small className="load-hint">Classified as storage. It will not count as a sale.</small>}
               <label>Bin<select value={draft.destination_grain_bin_id} aria-invalid={problemAbout(/bin this load went into|same bin/)} onChange={(event) => update({ destination_grain_bin_id: event.target.value })}>
                 <option value="">Pick a bin</option>
                 {destinationBins.map((bin) => <option key={bin.id} value={bin.id}>{bin.name}</option>)}
@@ -6456,7 +6699,7 @@ export function LoadsTab({ workspace, services, onSaved, canManageFarm = false }
 
       <h3>Recent loads</h3>
       {voidMessage && <p className="load-message" role="status">{voidMessage}</p>}
-      {workspace.grain_loads.length === 0 ? (
+      {shownLoads.length === 0 ? (
         <p>No loads recorded yet. Fill in the ticket above and tap Save load.</p>
       ) : (
         <>
@@ -6470,12 +6713,12 @@ export function LoadsTab({ workspace, services, onSaved, canManageFarm = false }
           <table className="load-table phone-stack">
             <thead><tr><th>Date</th><th>Crop</th><th>From</th><th>To</th><th>Net bu</th><th>Ticket</th><th aria-label="Actions" /></tr></thead>
             <tbody>
-              {workspace.grain_loads.map((load) => (
+              {shownLoads.map((load) => (
                 <tr key={load.id} className={load.voided_at ? "load-voided" : undefined}>
                   <td data-label="Date">{formatFarmDate(load.load_date)}</td>
                   <td data-label="Crop">{commodityLabel(load.commodity_id)} {load.crop_year}</td>
                   <td data-label="From">{load.origin_kind === "bin" ? binName(load.origin_grain_bin_id) : fieldName(load.origin_crop_assignment_id)}</td>
-                  <td data-label="To">{load.destination_kind === "buyer" ? load.destination_buyer : load.destination_kind === "bin" ? binName(load.destination_grain_bin_id) : workspace.grain_contracts.find((contract) => contract.id === load.destination_grain_contract_id)?.buyer ?? "a contract"}</td>
+                  <td data-label="To">{load.destination_kind === "buyer" ? <>{load.destination_buyer}<small>{load.sale_kind === "sale" ? "Sold" : load.sale_kind === "delayed_pricing" ? "Delivered, pricing later" : load.sale_kind === "storage" ? "Warehouse storage" : "Classification unknown"}</small></> : load.destination_kind === "bin" ? binName(load.destination_grain_bin_id) : workspace.grain_contracts.find((contract) => contract.id === load.destination_grain_contract_id)?.buyer ?? "a contract"}</td>
                   <td data-label="Net bu">{displayBushels(load.net_bushels)}</td>
                   <td data-label="Ticket">{load.ticket_number ?? ""}</td>
                   <td className="phone-full">{load.voided_at

@@ -91,6 +91,10 @@ export class QueuedGrainRepository implements GrainRepository {
   async saveProductionEstimate(value: ProductionEstimate) { const { context, memoryGuard } = await this.contextAndQueue(); await this.save(this.queued('saveProductionEstimate', value, context), memoryGuard.fence) }
   async reconcileHarvestActual(value: ProductionEstimate, harvestActual: number) { const id = value.id; if (this.dependencies.isOffline()) { setSaveReceipt(id, 'saving'); setSaveReceipt(id, 'needs attention'); throw new Error('Connect to the internet before using the harvest total.') }; const { context, memoryGuard } = await this.contextAndQueue(); await this.verifyDirect(context, memoryGuard.fence, memoryGuard); setSaveReceipt(id, 'saving'); try { await this.writer.reconcileHarvestActualOperation(value, harvestActual, memoryGuard.fence); await this.verifyDirect(context, memoryGuard.fence, memoryGuard); setSaveReceipt(id, 'saved') } catch (error) { if (isFarmReplayContextChangedError(error)) throw error; setSaveReceipt(id, 'needs attention'); throw error } }
   async saveContract(value: GrainContract) { const { context, memoryGuard } = await this.contextAndQueue(); await this.save(this.queued('saveContract', value, context), memoryGuard.fence) }
+  async attachContractDocument(contractId: string, file: File) { if (this.dependencies.isOffline()) throw new Error('Connect to the internet before attaching a contract document.'); const { context, memoryGuard } = await this.contextAndQueue(); await this.verifyDirect(context, memoryGuard.fence, memoryGuard); if (!this.writer.attachContractDocument) throw new Error('Contract documents arrive with the next database update.'); await this.writer.attachContractDocument(contractId, file); await this.verifyDirect(context, memoryGuard.fence, memoryGuard) }
+  async getContractDocumentUrl(contractId: string) { if (this.dependencies.isOffline()) throw new Error('Connect to the internet before opening a contract document.'); const { context, memoryGuard } = await this.contextAndQueue(); await this.verifyDirect(context, memoryGuard.fence, memoryGuard); if (!this.writer.getContractDocumentUrl) throw new Error('Contract documents arrive with the next database update.'); const url = await this.writer.getContractDocumentUrl(contractId); await this.verifyDirect(context, memoryGuard.fence, memoryGuard); return url }
+  async deleteContractDocument(contractId: string) { if (this.dependencies.isOffline()) throw new Error('Connect to the internet before removing a contract document.'); const { context, memoryGuard } = await this.contextAndQueue(); await this.verifyDirect(context, memoryGuard.fence, memoryGuard); if (!this.writer.deleteContractDocument) throw new Error('Contract documents arrive with the next database update.'); await this.writer.deleteContractDocument(contractId); await this.verifyDirect(context, memoryGuard.fence, memoryGuard) }
+  async cancelContractDocumentUpload(contractId: string) { if (this.dependencies.isOffline()) throw new Error('Connect to the internet before canceling this upload.'); const { context, memoryGuard } = await this.contextAndQueue(); await this.verifyDirect(context, memoryGuard.fence, memoryGuard); if (!this.writer.cancelContractDocumentUpload) throw new Error('Contract documents arrive with the next database update.'); await this.writer.cancelContractDocumentUpload(contractId); await this.verifyDirect(context, memoryGuard.fence, memoryGuard) }
   async finalizeContractPriceLeg(contractId: string, leg: 'futures_price' | 'basis', value: number) { if (this.dependencies.isOffline()) throw new Error('Price finalization needs a connection.'); const { context, memoryGuard } = await this.contextAndQueue(); await this.verifyDirect(context, memoryGuard.fence, memoryGuard); await this.writer.finalizeContractPriceLegOperation(contractId, leg, value, memoryGuard.fence); await this.verifyDirect(context, memoryGuard.fence, memoryGuard) }
   // GL-3b: neither correction is ever queued. A queued edit would replay against a contract that may
   // since have taken a delivery, and a queued delete would replay against one that no longer exists --
@@ -110,8 +114,30 @@ export class QueuedGrainRepository implements GrainRepository {
   // Offline there is no answer at all, and an empty list that claimed to be complete would read as
   // "no loads contribute" rather than "not known right now".
   async listHarvestLoads() { if (this.dependencies.isOffline()) return { loads: [], complete: false }; return this.writer.listHarvestLoads() }
-  // Naming the crop year of a past movement restates history and is owner-confirmed, so it is never
-  // queued: it happens online against the current ledger or it does not happen.
+  // Payment and price changes need the current, confirmed ledger. Carry the same access context through the write.
+  async saveSettlement(value: import('./grain').GrainSettlement) {
+    if (this.dependencies.isOffline() || !this.writer.saveSettlementOperation) throw new Error('Connect to save a settlement.')
+    const { context, memoryGuard } = await this.contextAndQueue()
+    await this.verifyDirect(context, memoryGuard.fence, memoryGuard)
+    const saved = await this.writer.saveSettlementOperation(value, memoryGuard.fence)
+    await this.verifyDirect(context, memoryGuard.fence, memoryGuard)
+    return saved
+  }
+  async saveSettlementPayment(value: import('./grain').GrainSettlementPayment) {
+    if (this.dependencies.isOffline() || !this.writer.saveSettlementPaymentOperation) throw new Error('Connect to record a payment.')
+    const { context, memoryGuard } = await this.contextAndQueue()
+    await this.verifyDirect(context, memoryGuard.fence, memoryGuard)
+    const saved = await this.writer.saveSettlementPaymentOperation(value, memoryGuard.fence)
+    await this.verifyDirect(context, memoryGuard.fence, memoryGuard)
+    return saved
+  }
+  async amendContract(contract: GrainContract, request: import('./grainAmendments').Amendment) {
+    if (this.dependencies.isOffline() || !this.writer.amendContractOperation) throw new Error('Connect to the internet before changing a contract.')
+    const { context, memoryGuard } = await this.contextAndQueue()
+    await this.verifyDirect(context, memoryGuard.fence, memoryGuard)
+    await this.writer.amendContractOperation(contract, request, memoryGuard.fence)
+    await this.verifyDirect(context, memoryGuard.fence, memoryGuard)
+  }
   async assignBinMovementCropYear(transactionId: string, cropYear: number) { if (this.dependencies.isOffline()) throw new Error('Naming the crop year of an older movement needs a connection.'); return this.writer.assignBinMovementCropYear(transactionId, cropYear) }
   async saveLoad(id: string, draft: GrainLoadDraft) { if (this.dependencies.isOffline()) throw new Error('Connect to the internet before recording a load.'); const { context, memoryGuard } = await this.contextAndQueue(); await this.verifyDirect(context, memoryGuard.fence, memoryGuard); const saved = await this.writer.saveLoadOperation(id, draft, memoryGuard.fence); await this.verifyDirect(context, memoryGuard.fence, memoryGuard); return saved }
   async voidLoad(loadId: string, reason: string) { if (this.dependencies.isOffline()) throw new Error('Connect to the internet before voiding a load.'); const { context, memoryGuard } = await this.contextAndQueue(); await this.verifyDirect(context, memoryGuard.fence, memoryGuard); const result = await this.writer.voidLoadOperation(loadId, reason, memoryGuard.fence); await this.verifyDirect(context, memoryGuard.fence, memoryGuard); return result }
