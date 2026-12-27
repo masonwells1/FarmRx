@@ -2793,12 +2793,8 @@ test('purchase contract entry persists sale terms and private contract documents
   let uploadAttempts = 0
   let deleteAttempts = 0
   let objectExists = false
-  await page.addInitScript(() => {
-    window.open = ((url?: string | URL) => {
-      document.documentElement.dataset.openedContractDocument = String(url ?? '')
-      return null
-    }) as typeof window.open
-  })
+  await context.route('**/object/sign/farm-rx-grain-contracts/test.pdf?token=synthetic', route =>
+    route.fulfill({ status: 200, contentType: 'text/plain', body: 'Synthetic contract' }))
   await page.route('https://*.supabase.co/rest/v1/grain_contracts*', async (route) => {
     const request = route.request()
     const url = new URL(request.url())
@@ -2934,8 +2930,12 @@ test('purchase contract entry persists sale terms and private contract documents
   expect(storageCalls.filter((call) => call.method === 'POST' && call.path.includes('/farm-rx-grain-contracts/'))).toHaveLength(2)
   expect(storageCalls.some((call) => call.method === 'DELETE' && call.path.endsWith('/storage/v1/object/farm-rx-grain-contracts'))).toBe(true)
 
+  const opened = page.waitForEvent('popup')
   await document.getByRole('button', { name: 'Open signed.pdf' }).click()
-  await expect.poll(() => page.evaluate(() => document.documentElement.dataset.openedContractDocument ?? '')).toContain('/storage/v1/object/sign/farm-rx-grain-contracts/test.pdf?token=synthetic')
+  const tab = await opened
+  await expect(tab.locator('body')).toContainText('Synthetic contract')
+  expect(await tab.evaluate(() => window.opener === null)).toBe(true)
+  await tab.close()
   const signCall = storageCalls.find((call) => call.method === 'POST' && call.path.includes('/object/sign/'))
   expect(signCall?.headers['x-farm-rx-expected-user-id']).toBe(userId)
   expect(signCall?.headers['x-farm-rx-access-epochs']).toContain(farm.id)

@@ -52,7 +52,7 @@ function reconcileProduction(fields: GrainWorkspace['fields'], data: GrainData):
 async function load(fieldsRepository: FieldsRepository): Promise<GrainWorkspace> {
   const fields = await fieldsRepository.getData()
   try { const saved = localStorage.getItem(STORAGE_KEY); if (saved) { const envelope = JSON.parse(saved) as Envelope; const grain = envelope.version === STORAGE_VERSION ? readGrain(envelope.grain) : null; if (grain) { const updated = grain.usda_report_dates.length ? grain : { ...grain, usda_report_dates: seedGrain(fields.farm.id).usda_report_dates }; return { ...reconcileProduction(fields, updated), fields } } } } catch { /* seed without compromising the authoritative Fields slice */ }
-  const grain = reconcileProduction(fields, { ...seedGrain(fields.farm.id), bin_transactions: [], grain_contract_deliveries: [], capabilities: { bin_movements: true, contract_price_finalization: true, contract_deliveries: true, persisted_settings: true } }); persist(grain); return { ...grain, fields }
+  const grain = reconcileProduction(fields, { ...seedGrain(fields.farm.id), bin_transactions: [], grain_contract_deliveries: [], capabilities: { bin_movements: true, contract_price_finalization: true, contract_deliveries: true, persisted_settings: true, grain_settlements: true, contract_details: true, contract_documents: false } }); persist(grain); return { ...grain, fields }
 }
 
 export function writeGrainEnvelope(existing: string | null, grain: GrainData & { fields?: unknown }): string {
@@ -378,6 +378,9 @@ export class MockGrainRepository implements GrainRepository {
         && existing.effect_harvest === saved.effect_harvest
       if (same) return existing
       throw new Error('FARM_RX_LOAD_ID_REUSED')
+    }
+    if (saved.destination_kind === 'buyer' && !['sale', 'delayed_pricing', 'storage'].includes(saved.sale_kind ?? '')) {
+      throw new Error('Choose sold, delivered for later pricing or warehouse storage.')
     }
     // LD-2: every effect the farmer confirmed, applied here the way the server applies it. The
     // harvest effect writes nothing -- it is the flag above, and the figure is derived from it.

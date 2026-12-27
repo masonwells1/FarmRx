@@ -4366,7 +4366,22 @@ function ContractDocument({ contract, workspace, services, onSaved }: { contract
   const [busy, setBusy] = useState(false); const [message, setMessage] = useState("");
   const attachment = workspace.grain_contract_attachments?.find((row) => row.grain_contract_id === contract.id);
   const upload = async (file?: File) => { if (!file || busy) return; setBusy(true); try { if (!services.grainRepository.attachContractDocument) throw new Error("Contract document uploads are not available here."); await services.grainRepository.attachContractDocument(contract.id, file); await onSaved(); setMessage("Document saved privately."); } catch (error) { try { await onSaved(); } catch { /* keep the upload failure as the farmer-facing result */ } setMessage(farmerError(error, "save this contract document")); } finally { setBusy(false); } };
-  const open = async () => { setBusy(true); try { if (!services.grainRepository.getContractDocumentUrl) throw new Error("Contract documents are not available here."); const url = await services.grainRepository.getContractDocumentUrl(contract.id); window.open(url, "_blank", "noopener,noreferrer"); } catch (error) { setMessage(farmerError(error, "open this contract document")); } finally { setBusy(false); } };
+  const open = async () => {
+    // Open on the tap. A slow signing request can outlast the browser's permission to open a tab.
+    const tab = window.open("about:blank", "_blank");
+    if (!tab) { setMessage("Allow pop-ups for Farm Rx and try opening the document again."); return; }
+    tab.opener = null;
+    setBusy(true);
+    setMessage("");
+    try {
+      if (!services.grainRepository.getContractDocumentUrl) throw new Error("Contract documents are not available here.");
+      const url = await services.grainRepository.getContractDocumentUrl(contract.id);
+      if (!tab.closed) tab.location.replace(url);
+    } catch (error) {
+      tab.close();
+      setMessage(farmerError(error, "open this contract document"));
+    } finally { setBusy(false); }
+  };
   const remove = async () => {
     if (busy || !attachment || attachment.upload_state === "uploading" || !(await confirmDialog({ title: attachment.upload_state === "removing" ? "Finish removing this document?" : "Remove this contract document?", body: attachment.file_name + " will be removed from this contract. Keep a separate copy if you need it.", confirmLabel: attachment.upload_state === "removing" ? "Finish removal" : "Remove document", destructive: true }))) return;
     setBusy(true); try { if (!services.grainRepository.deleteContractDocument) throw new Error("Contract document removal is not available here."); await services.grainRepository.deleteContractDocument(contract.id); await onSaved(); setMessage("Document removed."); } catch (error) { try { await onSaved(); } catch { /* keep the removal failure as the farmer-facing result */ } setMessage(farmerError(error, "remove this contract document")); } finally { setBusy(false); } };
