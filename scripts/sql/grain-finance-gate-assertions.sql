@@ -166,6 +166,10 @@ begin
   if reply->>'sale_date' is distinct from '2026-03-11' or (reply->>'crop_year')::integer <> 2025 or (reply->>'cash_price')::numeric <> 4.55
     or (select sum(bushels) from public.grain_contract_deliveries where grain_contract_id=sold) is distinct from 1000
     then raise exception 'corrected year must retain delivered contract and price'; end if;
+  reply := public.amend_grain_contract(farm,sold,(reply->>'updated_at')::timestamptz,jsonb_build_object(
+    'id',gen_random_uuid(),'kind','correct','crop_year',2025,'sale_date',null,'value',null,'reason','sale date is unknown'));
+  if reply->>'sale_date' is not null or reply->'marketing_history'->-1->'before'->>'sale_date' is distinct from '2026-03-11'
+    then raise exception 'clearing a date lost its history'; end if;
   -- Legacy rows and pre-migration clients may omit the extended terms, but never the cash price on a plain sale.
   begin
     insert into public.grain_contracts(farm_id,crop_year,commodity_id,contract_type,buyer,bushels)

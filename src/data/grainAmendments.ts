@@ -3,7 +3,7 @@ import type { GrainContract } from './grain'
 export type Amendment = { id: string; reason: string } & (
   | { kind: 'price'; bushels: number; value: number }
   | { kind: 'roll'; month: string; spread: number; fee_cents: number }
-  | { kind: 'correct'; crop_year: number; value: number | null; sale_date?: string; futures_month?: string }
+  | { kind: 'correct'; crop_year: number; value: number | null; sale_date?: string | null; futures_month?: string }
 )
 export type HistoryEntry = {
   request: Amendment
@@ -90,7 +90,8 @@ export function amendPreview(contract: GrainContract, request: Amendment, by: st
     if (!Number.isInteger(request.crop_year) || request.crop_year < 1900 || request.crop_year > 2200)
       throw new Error('Enter a valid harvest year.')
     next.crop_year = request.crop_year
-    if (request.sale_date !== undefined) {
+    if (request.sale_date === null) next.sale_date = null
+    else if (request.sale_date !== undefined) {
       if (!/^\d{4}-\d\d-\d\d$/.test(request.sale_date) || !Number.isFinite(Date.parse(request.sale_date)) || new Date(request.sale_date).toISOString().slice(0,10) !== request.sale_date) throw new Error('Enter a valid sale date.')
       next.sale_date = request.sale_date
     }
@@ -107,7 +108,7 @@ export function amendPreview(contract: GrainContract, request: Amendment, by: st
       if (!hta && !basisContract && futures_price !== null && basis !== null) next.basis = (net - micros(futures_price)) / 1e6
       if (next.futures_price !== null && next.futures_price < 0) throw new Error('Check the corrected futures price.')
       next.cash_price = (net + (hta || basisContract ? premium : 0)) / 1e6
-    } else if (request.crop_year === crop_year && next.sale_date === contract.sale_date && next.futures_month === futures_month) throw new Error('Make a change before saving.')
+    } else if (request.crop_year === crop_year && (next.sale_date ?? null) === (contract.sale_date ?? null) && next.futures_month === futures_month) throw new Error('Make a change before saving.')
   }
   next.marketing_history = [...history, { by, at, request, before, price }]
   if (request.kind === 'price' && units(request.bushels) === units(lots.remaining)) {

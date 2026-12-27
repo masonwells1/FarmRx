@@ -1036,7 +1036,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
           <select value={viewYear ?? ""} onChange={(event) => {
             const year = Number(event.target.value);
             const matches = workspace.production_estimates.filter(row => row.crop_year === year);
-            const next = matches.find(row => row.commodity_id === selectedEstimate.commodity_id && row.operating_entity_id === selectedEstimate.operating_entity_id) ?? matches[0];
+            const next = matches.find(row => row.commodity_id === selectedEstimate.commodity_id && row.operating_entity_id === selectedEstimate.operating_entity_id && row.enterprise_label === selectedEstimate.enterprise_label) ?? matches[0];
             if (next) setSelectedEstimateId(next.id);
             setFilterYear(year || null);
             setEditingTarget(null);
@@ -3867,7 +3867,7 @@ export function ContractEntry({
   const [premium, setPremium] = useState("");
   const detailsAvailable = workspace.capabilities?.contract_details === true;
   const [splitPrice, setSplitPrice] = useState(false);
-  const [saleDate, setSaleDate] = useState(preset?.sale_date ?? planDateFor(new Date(), workspace.fields.farm.time_zone));
+  const [saleDate, setSaleDate] = useState(preset?.sale_date ?? "");
   const [futuresMonth, setFuturesMonth] = useState(preset?.futures_month?.slice(0, 7) ?? "");
   const [pricingDeadline, setPricingDeadline] = useState(preset?.pricing_deadline ?? "");
   const [location, setLocation] = useState(preset?.delivery_location ?? initialOffer?.delivery_location ?? "");
@@ -3976,7 +3976,7 @@ export function ContractEntry({
         setEnd("");
         setNumber("");
         setPremium("");
-        setSaleDate(planDateFor(new Date(), workspace.fields.farm.time_zone));
+        setSaleDate("");
         setMarketingType("");
         setSplitPrice(false);
         setFee("");
@@ -4070,6 +4070,9 @@ export function ContractEntry({
       )}
       {/* step="any": grain is priced to the quarter cent, and a 0.01 step makes the browser refuse
           $4.1275 without saying why. */}
+      {detailsAvailable && <label>Sale date<input type="date" value={saleDate} onChange={(event) => setSaleDate(event.target.value)} />
+        <small>Leave blank if unknown. Monthly actuals use this date.</small>
+      </label>}
       {type === "forward_cash" && !openCash && !initialOffer && <button type="button" className="secondary-action" aria-pressed={split} onClick={() => {
         setSplitPrice(!split); setPrice(""); setBasis("");
       }}>{split ? "Enter cash price" : "Enter futures and basis"}</button>}
@@ -4107,7 +4110,7 @@ export function ContractEntry({
         <summary>Delivery dates, contract #, premium (optional){detailsAvailable ? " · Sale terms, fees and shares" : ""}</summary>
         <div>
           {detailsAvailable && <>
-            <label>Sale date<input type="date" value={saleDate} onChange={(event) => setSaleDate(event.target.value)} /></label>
+
             <label>Futures month<input type="month" value={futuresMonth} onChange={(event) => setFuturesMonth(event.target.value)} /></label>
             <label>Delivery location<input list="contract-location-suggestions" maxLength={200} value={location} onChange={(event) => setLocation(event.target.value)} /><datalist id="contract-location-suggestions">{[...new Set([...workspace.grain_contracts.map((row) => row.delivery_location), ...workspace.firm_offers.map((row) => row.delivery_location)].filter((item): item is string => !!item?.trim()))].sort().map((item) => <option key={item} value={item} />)}</datalist></label>
             <label>Pricing deadline<input type="date" value={pricingDeadline} onChange={(event) => setPricingDeadline(event.target.value)} /></label>

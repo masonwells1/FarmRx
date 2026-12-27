@@ -115,7 +115,8 @@ begin
     if (p_request->>'crop_year')::numeric <> trunc((p_request->>'crop_year')::numeric)
       or (p_request->>'crop_year')::numeric not between 1900 and 2200 then raise exception 'invalid harvest year'; end if;
     yr := (p_request->>'crop_year')::numeric::integer;
-    if p_request ? 'sale_date' then
+    if p_request->'sale_date' = 'null'::jsonb then c.sale_date := null;
+    elsif p_request ? 'sale_date' then
       if coalesce(p_request->>'sale_date','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then raise exception 'invalid sale date'; end if;
       c.sale_date := (p_request->>'sale_date')::date;
     end if;

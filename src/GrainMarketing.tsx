@@ -81,7 +81,7 @@ export function ContractHistory({ contract }: { contract: GrainContract }) {
       <strong>{at.slice(0,10)} · </strong>
       {r.kind === 'price' && <>{r.bushels.toLocaleString('en-US')} bu at {dollars.format(price!)}/bu</>}
       {r.kind === 'roll' && <>Rolled {before.futures_month?.slice(0,7)} to {r.month.slice(0,7)} · spread {dollars.format(r.spread)}/bu · fee {dollars.format(r.fee_cents/100)}</>}
-      {r.kind === 'correct' && <>Correction · {before.crop_year} → {r.crop_year}{r.sale_date && <> · sold {before.sale_date ?? 'undated'} → {r.sale_date}</>}{r.futures_month && <> · original futures {r.futures_month.slice(0,7)}</>}{r.value !== null && <> · previous cash {before.cash_price === null ? 'open' : dollars.format(before.cash_price)} · new base {dollars.format(r.value)}/bu</>}</>}
+      {r.kind === 'correct' && <>Correction · {before.crop_year} → {r.crop_year}{r.sale_date !== undefined && <> · sold {before.sale_date ?? 'undated'} → {r.sale_date ?? 'undated'}</>}{r.futures_month && <> · original futures {r.futures_month.slice(0,7)}</>}{r.value !== null && <> · previous cash {before.cash_price === null ? 'open' : dollars.format(before.cash_price)} · new base {dollars.format(r.value)}/bu</>}</>}
       <small>{r.reason}</small>
     </li>)}</ol>
   </details>
@@ -113,7 +113,7 @@ export function AmendContract({ contract, services, workspace, onSaved }: Props 
       ? { id, reason, kind, value: amount(form, 'value'), bushels: amount(form, 'bushels') }
       : kind === 'roll' ? { id, reason, kind, month: String(form.get('month')) + '-01', spread: amount(form,'spread'), fee_cents: Math.round(fee * 100) }
         : { id, reason, kind, crop_year: amount(form,'year'),
-            ...(form.get('sale') ? {sale_date:String(form.get('sale'))} : {}),
+            sale_date: String(form.get('sale') ?? '') || null,
             ...(form.get('original') ? {futures_month:String(form.get('original'))+'-01'} : {}), value: form.get('value') ? amount(form,'value') : null }
     try {
       let preview: GrainContract
@@ -124,7 +124,7 @@ export function AmendContract({ contract, services, workspace, onSaved }: Props 
         ? `Price ${request.bushels.toLocaleString('en-US')} bu at ${dollars.format(preview.marketing_history!.at(-1)!.price!)}/bu including premium. ${hta && basisLooksLikeCents(request.value) ? basisCentsPrompt(request.value).body : ''}`
         : request.kind === 'roll'
           ? `Roll ${remaining.toLocaleString('en-US')} open bu to ${request.month.slice(0,7)} at ${dollars.format(preview.futures_price!)}/bu futures. Add ${dollars.format(request.fee_cents / 100)} in fees.`
-          : `Keep the existing deliveries on the ${preview.crop_year} crop. ${request.sale_date ? 'Sale date ' + request.sale_date + '. ' : ''}${request.futures_month ? 'Original futures ' + request.futures_month.slice(0,7) + '. ' : ''} ${request.value === null ? 'The price stays the same.' : 'Replace the price for all bushels with ' + dollars.format(finalCashPrice(preview)!) + '/bu including premium.'}`
+          : `Keep the existing deliveries on the ${preview.crop_year} crop. ${request.sale_date ? 'Sale date ' + request.sale_date + '. ' : contract.sale_date ? 'Remove the sale date from monthly actuals. ' : ''}${request.futures_month ? 'Original futures ' + request.futures_month.slice(0,7) + '. ' : ''} ${request.value === null ? 'The price stays the same.' : 'Replace the price for all bushels with ' + dollars.format(finalCashPrice(preview)!) + '/bu including premium.'}`
       if (!await confirmDialog({ title: 'Confirm amendment', body: contract.buyer + ' · ' + contract.crop_year + ' crop. ' + change, confirmLabel: 'Record amendment' })) return
       await services.grainRepository.amendContract!(contract, request)
       await onSaved()
@@ -153,7 +153,7 @@ export function AmendContract({ contract, services, workspace, onSaved }: Props 
         <label>Harvest year<select name="year" defaultValue={contract.crop_year}>
           {[...new Set([contract.crop_year, ...workspace.production_estimates.filter(e => allowYear && e.commodity_id === contract.commodity_id && e.operating_entity_id === contract.operating_entity_id && e.enterprise_label === contract.enterprise_label).map(e => e.crop_year)])].map(year => <option key={year}>{year}</option>)}
         </select></label>
-        <label>Sale date (optional)<input name="sale" type="date" /></label>
+        <label>Sale date (optional)<input name="sale" type="date" defaultValue={contract.sale_date ?? ""} /><small>Clear to leave this sale out of monthly actuals.</small></label>
         {open && hta && !contract.futures_month && <label>Original futures month (optional)<input name="original" type="month" /></label>}
         {!open && <label>Replace whole base price $/bu (optional)<input name="value" type="number" min="0.000001" step="0.000001" /></label>}
         <small>{!allowYear ? 'The linked ticket or offer locks this year. ' : 'Add the destination crop first. '}Recorded deliveries stay on this contract. A new price replaces the whole base price before premium.</small>
