@@ -1,4 +1,4 @@
-import type { BinTransaction, CashBid, FirmOffer, GrainAlertSettings, GrainBin, GrainCapabilities, GrainCarryGrid, GrainCarrySettings, GrainContract, GrainContractCorrection, GrainContractDelivery, GrainLoadDraft, GrainSaleLimit, MarketingAlertRule, MarketingPlanTarget, PositionScope, ProductionEstimate } from './grain'
+import type { BinTransaction, CashBid, FirmOffer, GrainAlertSettings, GrainBin, GrainCapabilities, GrainCarryGrid, GrainCarrySettings, GrainContract, GrainContractCorrection, GrainContractDelivery, GrainLoadDraft, GrainSaleLimit, MarketingAlertRule, MarketingPlanTarget, PositionScope, ProductionEstimate, GrainSettlement, GrainSettlementPayment } from './grain'
 import type { FarmOperationContext } from './farmOperationContext'
 
 /** The network boundary deliberately exposes untrusted rows only. */
@@ -7,6 +7,8 @@ export interface GrainRowBundle {
   grain_contracts: unknown[]
   grain_contract_deliveries: unknown[]
   grain_loads: unknown[]
+  grain_settlements?: unknown[]
+  grain_settlement_payments?: unknown[]
   marketing_plan_targets: unknown[]
   insurance_units: unknown[]
   grain_bins: unknown[]
@@ -51,8 +53,11 @@ export interface GrainDataGateway {
   assignBinMovementCropYearRpc?(farmId: string, transactionId: string, cropYear: number, context: FarmOperationContext): Promise<unknown>
   saveGrainLoadRpc?(farmId: string, id: string, draft: GrainLoadDraft, context: FarmOperationContext): Promise<unknown>
   voidGrainLoadRpc?(farmId: string, loadId: string, reason: string, context: FarmOperationContext): Promise<unknown>
+  saveGrainSettlementRpc?(farmId: string, value: GrainSettlement, context: FarmOperationContext): Promise<unknown>
+  saveGrainSettlementPaymentRpc?(farmId: string, value: GrainSettlementPayment, context: FarmOperationContext): Promise<unknown>
   upsertGrainAlertSettings(farmId: string, row: GrainAlertSettings, context: FarmOperationContext): Promise<unknown>
   upsertGrainSaleLimit(farmId: string, row: GrainSaleLimit, context: FarmOperationContext): Promise<unknown>
   upsertGrainCarrySettings(farmId: string, row: GrainCarrySettings, context: FarmOperationContext): Promise<unknown>
   upsertGrainCarryGrid(farmId: string, row: GrainCarryGrid, context: FarmOperationContext): Promise<unknown>
 }
+

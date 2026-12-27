@@ -270,6 +270,7 @@ const emptyLoadDraft = (farmToday: string): GrainLoadDraft => ({
   origin_crop_year: "",
   origin_commodity_id: "",
   destination_kind: "buyer",
+  sale_kind: "sale",
   destination_buyer: "",
   destination_grain_contract_id: "",
   destination_grain_bin_id: "",
@@ -6434,11 +6435,12 @@ export function LoadsTab({ workspace, services, onSaved, canManageFarm = false, 
 
         <fieldset className="load-destination">
           <legend>Where it went</legend>
-          <label><input type="radio" name="load-destination" checked={draft.destination_kind === "buyer"} onChange={() => update({ destination_kind: "buyer", destination_grain_contract_id: "", destination_grain_bin_id: "" })} /> A buyer or elevator</label>
-          <label><input type="radio" name="load-destination" checked={draft.destination_kind === "contract"} onChange={() => update({ destination_kind: "contract", destination_buyer: "", destination_grain_bin_id: "" })} /> Against a contract</label>
-          <label><input type="radio" name="load-destination" checked={draft.destination_kind === "bin"} onChange={() => update({ destination_kind: "bin", destination_buyer: "", destination_grain_contract_id: "" })} /> Into a bin</label>
+          <label><input type="radio" name="load-destination" checked={draft.destination_kind === "buyer"} onChange={() => update({ destination_kind: "buyer", sale_kind: "sale", destination_grain_contract_id: "", destination_grain_bin_id: "" })} /> A buyer or elevator</label>
+          <label><input type="radio" name="load-destination" checked={draft.destination_kind === "contract"} onChange={() => update({ destination_kind: "contract", sale_kind: "contract", destination_buyer: "", destination_grain_bin_id: "" })} /> Against a contract</label>
+          <label><input type="radio" name="load-destination" checked={draft.destination_kind === "bin"} onChange={() => update({ destination_kind: "bin", sale_kind: "storage", destination_buyer: "", destination_grain_contract_id: "" })} /> Into a bin</label>
           {draft.destination_kind === "buyer" && (
             <>
+              {workspace.capabilities?.grain_settlements && <label>Classification<select value={draft.sale_kind || "sale"} onChange={(event) => update({ sale_kind: event.target.value as "sale" | "delayed_pricing" })}><option value="sale">Sold</option><option value="delayed_pricing">Delivered, pricing later</option></select></label>}
               <label>Buyer or elevator<input type="text" list="load-buyer-suggestions" autoComplete="off" aria-invalid={problemAbout(/buyer/i)} value={draft.destination_buyer} onChange={(event) => update({ destination_buyer: event.target.value })} /></label>
               <datalist id="load-buyer-suggestions">
                 {knownCounterparties(workspace).map((item) => <option key={item} value={item} />)}
@@ -6471,6 +6473,7 @@ export function LoadsTab({ workspace, services, onSaved, canManageFarm = false, 
           )}
           {draft.destination_kind === "bin" && (
             <>
+              {workspace.capabilities?.grain_settlements && <small className="load-hint">Classified as storage. It will not count as a sale.</small>}
               <label>Bin<select value={draft.destination_grain_bin_id} aria-invalid={problemAbout(/bin this load went into|same bin/)} onChange={(event) => update({ destination_grain_bin_id: event.target.value })}>
                 <option value="">Pick a bin</option>
                 {destinationBins.map((bin) => <option key={bin.id} value={bin.id}>{bin.name}</option>)}

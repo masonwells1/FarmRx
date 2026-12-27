@@ -24,7 +24,7 @@ const requiredGrainArrays: Array<'production_estimates' | 'grain_contracts' | 'm
 export function readGrain(value: unknown): GrainData | null {
   if (!isRecord(value) || !requiredGrainArrays.every((key) => Array.isArray(value[key]))) return null
   // Explicit projection discards the old bad nested `fields` copy on read.
-  return { ...Object.fromEntries(requiredGrainArrays.map((key) => [key, value[key]])), grain_contract_deliveries: Array.isArray(value.grain_contract_deliveries) ? value.grain_contract_deliveries as GrainContractDelivery[] : [], grain_loads: Array.isArray(value.grain_loads) ? value.grain_loads as GrainLoad[] : [], bin_transactions: Array.isArray(value.bin_transactions) ? value.bin_transactions as BinTransaction[] : [], usda_market_reports: Array.isArray(value.usda_market_reports) ? value.usda_market_reports as UsdaMarketReport[] : [], firm_offers: Array.isArray(value.firm_offers) ? value.firm_offers as FirmOffer[] : [], usda_report_dates: Array.isArray(value.usda_report_dates) ? value.usda_report_dates : [], grain_alert_settings: value.grain_alert_settings && isRecord(value.grain_alert_settings) ? value.grain_alert_settings as unknown as GrainAlertSettings : null, grain_sale_limits: Array.isArray(value.grain_sale_limits) ? value.grain_sale_limits as GrainSaleLimit[] : [], grain_carry_settings: value.grain_carry_settings && isRecord(value.grain_carry_settings) ? value.grain_carry_settings as unknown as GrainCarrySettings : null, grain_carry_grids: Array.isArray(value.grain_carry_grids) ? value.grain_carry_grids as GrainCarryGrid[] : [], capabilities: { bin_movements: true, contract_price_finalization: true, contract_deliveries: true, persisted_settings: true } } as GrainData
+  return { ...Object.fromEntries(requiredGrainArrays.map((key) => [key, value[key]])), grain_contract_deliveries: Array.isArray(value.grain_contract_deliveries) ? value.grain_contract_deliveries as GrainContractDelivery[] : [], grain_loads: Array.isArray(value.grain_loads) ? value.grain_loads as GrainLoad[] : [], grain_settlements: Array.isArray(value.grain_settlements) ? value.grain_settlements as NonNullable<GrainData['grain_settlements']> : [], grain_settlement_payments: Array.isArray(value.grain_settlement_payments) ? value.grain_settlement_payments as NonNullable<GrainData['grain_settlement_payments']> : [], bin_transactions: Array.isArray(value.bin_transactions) ? value.bin_transactions as BinTransaction[] : [], usda_market_reports: Array.isArray(value.usda_market_reports) ? value.usda_market_reports as UsdaMarketReport[] : [], firm_offers: Array.isArray(value.firm_offers) ? value.firm_offers as FirmOffer[] : [], usda_report_dates: Array.isArray(value.usda_report_dates) ? value.usda_report_dates : [], grain_alert_settings: value.grain_alert_settings && isRecord(value.grain_alert_settings) ? value.grain_alert_settings as unknown as GrainAlertSettings : null, grain_sale_limits: Array.isArray(value.grain_sale_limits) ? value.grain_sale_limits as GrainSaleLimit[] : [], grain_carry_settings: value.grain_carry_settings && isRecord(value.grain_carry_settings) ? value.grain_carry_settings as unknown as GrainCarrySettings : null, grain_carry_grids: Array.isArray(value.grain_carry_grids) ? value.grain_carry_grids as GrainCarryGrid[] : [], capabilities: { bin_movements: true, contract_price_finalization: true, contract_deliveries: true, persisted_settings: true } } as GrainData
 }
 
 function seedGrain(farmId: string): Omit<GrainData, 'bin_transactions' | 'grain_contract_deliveries'> {
@@ -328,6 +328,7 @@ export class MockGrainRepository implements GrainRepository {
       origin_grain_bin_id: resolvedDraft.origin_kind === 'bin' ? resolvedDraft.origin_grain_bin_id : null,
       origin_crop_assignment_id: resolvedDraft.origin_kind === 'field' ? resolvedDraft.origin_crop_assignment_id : null,
       destination_kind: resolvedDraft.destination_kind,
+      sale_kind: resolvedDraft.sale_kind || (resolvedDraft.destination_kind === 'contract' ? 'contract' : resolvedDraft.destination_kind === 'bin' ? 'storage' : null),
       destination_buyer: resolvedDraft.destination_kind === 'buyer' ? resolvedDraft.destination_buyer.trim() : null,
       destination_grain_contract_id: resolvedDraft.destination_kind === 'contract' ? resolvedDraft.destination_grain_contract_id : null,
       destination_grain_bin_id: resolvedDraft.destination_kind === 'bin' ? resolvedDraft.destination_grain_bin_id : null,
@@ -404,6 +405,27 @@ export class MockGrainRepository implements GrainRepository {
       grain_contract_deliveries: [...deliveries, ...workspace.grain_contract_deliveries],
     })
     return saved
+  }
+  async saveSettlement(value: import('./grain').GrainSettlement) {
+    const workspace = await load(this.fieldsRepository); const rows = workspace.grain_settlements ?? []
+    const existing = rows.find((row) => row.id === value.id); if (existing) { if (JSON.stringify(existing) === JSON.stringify(value)) return existing; throw new Error('FARM_RX_SETTLEMENT_ID_REUSED') }
+    if ((value.grain_load_id === null) === (value.grain_contract_delivery_id === null)) throw new Error('Choose one sale or contract delivery.')
+    const sourceLoad = value.grain_load_id ? workspace.grain_loads.find((row) => row.id === value.grain_load_id && row.voided_at === null && (row.sale_kind === 'sale' || row.sale_kind === 'delayed_pricing')) : null
+    const sourceDelivery = value.grain_contract_delivery_id ? workspace.grain_contract_deliveries.find((row) => row.id === value.grain_contract_delivery_id) : null
+    const sourceId = value.grain_load_id ?? value.grain_contract_delivery_id!
+    const used = rows.filter((row) => row.grain_load_id === value.grain_load_id && value.grain_load_id !== null || row.grain_contract_delivery_id === value.grain_contract_delivery_id && value.grain_contract_delivery_id !== null).reduce((sum,row)=>sum+row.wet_bushels,0)
+    const limit = sourceLoad?.net_bushels ?? sourceDelivery?.bushels
+    if ((!sourceLoad && !sourceDelivery) || limit === undefined || used + value.wet_bushels > limit + 0.000001 || value.dry_bushels > value.wet_bushels || value.paid_bushels > value.dry_bushels) throw new Error('Settlement is over the remaining delivered bushels.')
+    const saved = { ...value, shrink_bushels: value.wet_bushels - value.dry_bushels, gross_cents: Math.round(value.paid_bushels * value.price_dollars_per_bu * 100), net_cents: Math.round(value.paid_bushels * value.price_dollars_per_bu * 100) - value.checkoff_cents - value.discounts_cents, created_at: new Date().toISOString() }
+    if (saved.net_cents < 0) throw new Error('Deductions cannot exceed the settlement.')
+    persist({ ...grainSlice(workspace), grain_settlements: [saved, ...rows] }); void sourceId; return saved
+  }
+  async saveSettlementPayment(value: import('./grain').GrainSettlementPayment) {
+    const workspace = await load(this.fieldsRepository); const rows = workspace.grain_settlement_payments ?? []; const settlements = workspace.grain_settlements ?? []
+    const existing = rows.find((row) => row.id === value.id); if (existing) { if (JSON.stringify(existing) === JSON.stringify(value)) return existing; throw new Error('FARM_RX_PAYMENT_ID_REUSED') }
+    const settlement = settlements.find((row) => row.id === value.grain_settlement_id); const paid = rows.filter((row)=>row.grain_settlement_id===value.grain_settlement_id).reduce((sum,row)=>sum+row.amount_cents,0)
+    if (!settlement || paid + value.amount_cents > settlement.net_cents) throw new Error('Payment exceeds the settlement balance.')
+    const saved = { ...value, created_at: new Date().toISOString() }; persist({ ...grainSlice(workspace), grain_settlement_payments: [saved, ...rows] }); return saved
   }
   async voidLoad(loadId: string, reason: string): Promise<LoadVoidResult> {
     const problem = validateLoadVoidReason(reason)

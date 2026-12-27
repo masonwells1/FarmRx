@@ -72,6 +72,8 @@ export interface GrainContract extends PositionScope {
   created_at: string
   updated_at: string
 }
+export interface GrainSettlement { id: string; farm_id: string; grain_load_id: string | null; grain_contract_delivery_id: string | null; settled_on: string; wet_bushels: number; dry_bushels: number; paid_bushels: number; shrink_bushels: number; price_dollars_per_bu: number; gross_cents: number; checkoff_cents: number; discounts_cents: number; net_cents: number; payment_due_on: string | null; note: string | null; created_at: string }
+export interface GrainSettlementPayment { id: string; farm_id: string; grain_settlement_id: string; paid_on: string; amount_cents: number; payment_kind: 'advance' | 'payment'; note: string | null; created_at: string }
 export interface GrainContractDelivery { id: string; farm_id: string; grain_contract_id: string; bushels: number; delivered_on: string; note: string | null; created_at: string; allow_overdelivery?: boolean; /** LD-2: set when a saved load recorded this delivery as a confirmed effect. */ grain_load_id?: string | null }
 export interface GrainCapabilities { bin_movements: boolean; contract_price_finalization: boolean; contract_deliveries: boolean; /** False until the slice-3 tables exist on the live database; the screens then keep their session-only behavior. */ persisted_settings?: boolean;
   /** GL-2: false until the live database carries the crop-year eligibility rule. A merge deploys this
@@ -89,6 +91,7 @@ export interface GrainCapabilities { bin_movements: boolean; contract_price_fina
    * migration window: while this is false the Loads tab says the feature is arriving rather than
    * offering a form whose save cannot land. */
   grain_loads?: boolean;
+  grain_settlements?: boolean;
   /** LD-2: false until the live database carries the effect columns and the lot-aware guards. The
    * merge-before-migration window again, and a worse one than LD-1's: the table exists, so the
    * Loads tab opens, and a farmer would tick effects the save cannot honour and be shown a
@@ -229,6 +232,7 @@ export interface MarketDataService { getQuotes(): Promise<FuturesQuote[]> }
 export type LoadOriginKind = 'bin' | 'field'
 /** LD-1: where it went. `buyer` is a free-text elevator with no contract behind it. */
 export type LoadDestinationKind = 'buyer' | 'contract' | 'bin'
+export type LoadSaleKind = 'sale' | 'contract' | 'storage' | 'delayed_pricing'
 
 /** LD-1: the farm's trucks, from the Equipment module, so a ticket can name a real asset instead of
  * a retyped string. Only the two fields the picker needs; Equipment owns everything else about them. */
@@ -249,6 +253,7 @@ export interface GrainLoad {
   destination_buyer: string | null
   destination_grain_contract_id: string | null
   destination_grain_bin_id: string | null
+  sale_kind?: LoadSaleKind | null
   commodity_id: string
   crop_year: number
   gross_lbs: number | null
@@ -290,6 +295,7 @@ export interface GrainLoadDraft {
   destination_buyer: string
   destination_grain_contract_id: string
   destination_grain_bin_id: string
+  sale_kind?: LoadSaleKind | ''
   gross_lbs: string
   tare_lbs: string
   net_bushels: string
@@ -782,7 +788,7 @@ export function loadHarvestComparison(
   }
 }
 
-export interface GrainData { production_estimates: ProductionEstimate[]; grain_contracts: GrainContract[]; grain_contract_deliveries: GrainContractDelivery[]; grain_loads: GrainLoad[]; marketing_plan_targets: MarketingPlanTarget[]; insurance_units: InsuranceUnit[]; grain_bins: GrainBin[]; bin_inventory: BinInventory[]; bin_transactions: BinTransaction[]; cash_bids: CashBid[]; usda_report_dates: UsdaReportDate[]; usda_market_reports: UsdaMarketReport[]; marketing_alert_rules: MarketingAlertRule[]; firm_offers: FirmOffer[]; grain_alert_settings: GrainAlertSettings | null; grain_sale_limits: GrainSaleLimit[]; grain_carry_settings: GrainCarrySettings | null; grain_carry_grids: GrainCarryGrid[]; capabilities?: GrainCapabilities }
+export interface GrainData { production_estimates: ProductionEstimate[]; grain_contracts: GrainContract[]; grain_contract_deliveries: GrainContractDelivery[]; grain_loads: GrainLoad[]; grain_settlements?: GrainSettlement[]; grain_settlement_payments?: GrainSettlementPayment[]; marketing_plan_targets: MarketingPlanTarget[]; insurance_units: InsuranceUnit[]; grain_bins: GrainBin[]; bin_inventory: BinInventory[]; bin_transactions: BinTransaction[]; cash_bids: CashBid[]; usda_report_dates: UsdaReportDate[]; usda_market_reports: UsdaMarketReport[]; marketing_alert_rules: MarketingAlertRule[]; firm_offers: FirmOffer[]; grain_alert_settings: GrainAlertSettings | null; grain_sale_limits: GrainSaleLimit[]; grain_carry_settings: GrainCarrySettings | null; grain_carry_grids: GrainCarryGrid[]; capabilities?: GrainCapabilities }
 export interface GrainWorkspace extends GrainData { fields: FieldsData }
 export interface GrainRepository {
   getData(): Promise<GrainWorkspace>
@@ -822,6 +828,8 @@ export interface GrainRepository {
   assignBinMovementCropYear(transactionId: string, cropYear: number): Promise<BinTransaction>
   saveLoad(id: string, draft: GrainLoadDraft): Promise<GrainLoad>
   voidLoad(loadId: string, reason: string): Promise<LoadVoidResult>
+  saveSettlement?(value: GrainSettlement): Promise<GrainSettlement>
+  saveSettlementPayment?(value: GrainSettlementPayment): Promise<GrainSettlementPayment>
   recordContractDelivery(delivery: GrainContractDelivery): Promise<void>
   saveMarketingPlanTarget(target: MarketingPlanTarget): Promise<void>
   replaceMarketingPlanTargets(scope: PositionScope, targets: MarketingPlanTarget[]): Promise<void>
@@ -919,3 +927,6 @@ export function marketedPercent(workspace: GrainWorkspace, scope: PositionScope)
   if (!production) return 0
   return workspace.grain_contracts.filter((item) => sameScope(item, scope)).reduce((sum, item) => sum + item.bushels, 0) / production * 100
 }
+
+
+
