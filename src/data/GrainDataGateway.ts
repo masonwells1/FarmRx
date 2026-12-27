@@ -64,4 +64,3 @@ export interface GrainDataGateway {
   upsertGrainCarrySettings(farmId: string, row: GrainCarrySettings, context: FarmOperationContext): Promise<unknown>
   upsertGrainCarryGrid(farmId: string, row: GrainCarryGrid, context: FarmOperationContext): Promise<unknown>
 }
-

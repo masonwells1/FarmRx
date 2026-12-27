@@ -519,9 +519,3 @@ end $$;
 
 revoke all on function public.save_grain_load(uuid, jsonb) from public, anon;
 grant execute on function public.save_grain_load(uuid, jsonb) to authenticated;
-
-
-
-
-
-

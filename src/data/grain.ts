@@ -957,6 +957,3 @@ export function marketedPercent(workspace: GrainWorkspace, scope: PositionScope)
   if (!production) return 0
   return workspace.grain_contracts.filter((item) => sameScope(item, scope)).reduce((sum, item) => sum + item.bushels, 0) / production * 100
 }
-
-
-
