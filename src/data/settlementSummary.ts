@@ -1,11 +1,11 @@
-import { priceLots } from './grainAmendments'
-import { finalCashPrice, type DirectSale } from './grainPosition'
+import { contractPricing, type SettledQuantities, type DirectSale } from './grainPosition'
 import { sameScope, type GrainLoad, type GrainWorkspace, type PositionScope } from './grain'
 
 export interface SettlementSummaryTask { kind: 'pricing' | 'delivery' | 'settlement' | 'payment' | 'offer'; date: string | null; label: string; bushels: number | null; cents: number | null }
 export interface GrainSettlementSummary {
   deliveredBushels: number; wetBushels: number; dryBushels: number; paidBushels: number
   grossCents: number; checkoffCents: number; discountsCents: number; netCents: number; paidCents: number; receivableCents: number; overdueCents: number; deliveredUnpricedBushels: number
+  settledContracts: SettledQuantities
   direct: DirectSale[]
   salesByDate: Array<{ date: string; kind: 'sale' | 'contract' | 'delayed_pricing'; bushels: number }>
   contracts: Array<{ contractId: string; buyer: string; cropYear: number; commodityId: string; contractedBushels: number; deliveredBushels: number; remainingBushels: number; wetBushels: number; dryBushels: number; paidBushels: number; receivableCents: number; overdueCents: number; deliveryEnd: string | null }>
@@ -38,8 +38,8 @@ export function buyerSales(workspace: GrainWorkspace, scope: PositionScope) {
     && (load.sale_kind === 'sale' || load.sale_kind === 'delayed_pricing'))
 }
 
-export function directSaleBushels(workspace: GrainWorkspace, scope: PositionScope) {
-  return roundBushels(buyerSales(workspace, scope).reduce((sum, load) => sum + load.net_bushels, 0))
+export function directSaleBushels(workspace: GrainWorkspace, scope: PositionScope, asOf?: string) {
+  return roundBushels(buyerSales(workspace, scope).filter(load => !asOf || load.load_date <= asOf).reduce((sum, load) => sum + load.net_bushels, 0))
 }
 
 export function settlementSummary(workspace: GrainWorkspace, scope: PositionScope, asOf: string): GrainSettlementSummary {
@@ -80,23 +80,25 @@ export function settlementSummary(workspace: GrainWorkspace, scope: PositionScop
       settledBushels: roundBushels(settled.reduce((sum, row) => sum + row.wet_bushels, 0)),
       grossCents: settled.reduce((sum, row) => sum + row.gross_cents, 0) }
   })
-  // Price pieces have no physical ticket allocation. Apply them to delivered bushels first,
-  // treating any settled quantity as part of that same priced amount.
-  const deliveredUnpricedBushels = contracts.reduce((sum, contract) => {
-    if (finalCashPrice(contract) !== null) return sum
-    const tickets = deliveries.filter(delivery => delivery.grain_contract_id === contract.id)
-    const delivered = tickets.reduce((total, row) => total + row.bushels, 0)
-    const settled = tickets.flatMap(row => forSource(null, row.id)).reduce((total, row) => total + row.wet_bushels, 0)
-    return sum + Math.max(0, delivered - Math.max(priceLots(contract).priced, settled))
-  }, direct.reduce((sum, sale, index) => sum + (directSales[index].sale_kind === 'delayed_pricing' ? sale.bushels - sale.settledBushels : 0), 0))
+  const settledContracts = new Map<string, { wetBushels:number; grossCents:number }>()
+  const ticketContracts = new Map(deliveries.map(row => [row.id, row.grain_contract_id]))
+  for (const row of settlements) {
+    const id = row.grain_contract_delivery_id && ticketContracts.get(row.grain_contract_delivery_id)
+    if (!id) continue
+    const current = settledContracts.get(id)
+    settledContracts.set(id, { wetBushels:roundBushels((current?.wetBushels ?? 0) + row.wet_bushels), grossCents:(current?.grossCents ?? 0) + row.gross_cents })
+  }
+  let deliveredUnpricedBushels = direct.reduce((sum, sale, index) =>
+    sum + (directSales[index].sale_kind === 'delayed_pricing' ? sale.bushels - sale.settledBushels : 0), 0)
 
   const tasks: SettlementSummaryTask[] = []
   for (const contract of contracts) {
     const contractDeliveries = deliveries.filter((row) => row.grain_contract_id === contract.id)
     const delivered = contractDeliveries.reduce((sum, row) => sum + row.bushels, 0)
     const remaining = Math.max(0, contract.bushels - delivered)
-    if (contract.pricing_deadline && dueByNextWeek(contract.pricing_deadline, asOf) && finalCashPrice(contract) === null) {
-      const open = priceLots(contract).remaining
+    const { priced, unpriced: open } = contractPricing(contract, settledContracts)
+    deliveredUnpricedBushels += Math.max(0, delivered - priced)
+    if (contract.pricing_deadline && dueByNextWeek(contract.pricing_deadline, asOf) && open > 0) {
       tasks.push({ kind:'pricing', date:contract.pricing_deadline, label:'Price ' + open + ' bu with ' + contract.buyer, bushels:open, cents:null })
     }
     if (remaining > 0 && contract.delivery_end && dueByNextWeek(contract.delivery_end, asOf)) tasks.push({ kind: 'delivery', date: contract.delivery_end, label: 'Deliver ' + roundBushels(remaining) + ' bu to ' + contract.buyer, bushels: remaining, cents: null })
@@ -124,6 +126,6 @@ export function settlementSummary(workspace: GrainWorkspace, scope: PositionScop
       wetBushels: linked.reduce((sum, row) => sum + row.wet_bushels, 0), dryBushels: linked.reduce((sum, row) => sum + row.dry_bushels, 0), paidBushels: linked.reduce((sum, row) => sum + row.paid_bushels, 0),
       receivableCents: Math.max(0, contractNet - contractPaid), overdueCents: linked.reduce((sum, row) => pastDue(row) ? sum + Math.max(0, row.net_cents - (paymentBySettlement.get(row.id) ?? 0)) : sum, 0), deliveryEnd: contract.delivery_end }
   })
-  return { direct, deliveredBushels: roundBushels(deliveredBushels), wetBushels: roundBushels(wetBushels), dryBushels: roundBushels(dryBushels), paidBushels: roundBushels(paidBushels), grossCents, checkoffCents, discountsCents, netCents, paidCents, receivableCents, overdueCents, deliveredUnpricedBushels: roundBushels(deliveredUnpricedBushels),
+  return { direct, settledContracts, deliveredBushels: roundBushels(deliveredBushels), wetBushels: roundBushels(wetBushels), dryBushels: roundBushels(dryBushels), paidBushels: roundBushels(paidBushels), grossCents, checkoffCents, discountsCents, netCents, paidCents, receivableCents, overdueCents, deliveredUnpricedBushels: roundBushels(deliveredUnpricedBushels),
     salesByDate: sourceRecords.map((row) => ({ date: row.date, kind: row.kind, bushels: roundBushels(row.bushels) })).sort((a, b) => a.date.localeCompare(b.date)), contracts: contractSummary, tasks: tasks.sort((a, b) => (a.date ?? '9999-12-31').localeCompare(b.date ?? '9999-12-31')) }
 }

@@ -1,3 +1,5 @@
+import { calculateGrainPosition } from './grainPosition'
+import { marketingPlanRows } from './grainMarketingPlan'
 import { settlementGross, settlementSummary } from './settlementSummary'
 import type { GrainWorkspace, PositionScope } from './grain'
 const scope: PositionScope = { farm_id: 'farm', crop_year: 2026, commodity_id: 'corn', operating_entity_id: null, enterprise_label: null }
@@ -11,4 +13,20 @@ const result = settlementSummary(workspace, scope, '2026-10-05')
 if (result.deliveredBushels !== 100 || result.deliveredUnpricedBushels !== 0 || result.wetBushels !== 100 || result.dryBushels !== 98 || result.paidBushels !== 90 || result.receivableCents !== 30123 || result.overdueCents !== 0 || result.checkoffCents !== 100 || result.discountsCents !== 50) throw new Error(`Settlement summary mismatch: ${JSON.stringify(result)}`)
 if (settlementSummary(workspace, { ...scope, operating_entity_id: 'other' }, '2026-10-05').deliveredBushels !== 0) throw new Error('Settlement summary crossed operating entity scope.')
 if (settlementSummary(workspace, { ...scope, operating_entity_id:'owner' }, '2026-10-05').deliveredBushels !== 100) throw new Error('Settlement missing from its originating entity.')
+// An open delivery settlement replaces price exposure, without creating a second contract.
+const contract = { ...scope, id:'contract', contract_type:'forward_cash', cash_price:null, marketing_type:'delayed_price',
+  premium_cents_per_bu:0, bushels:1000, sale_date:'2026-10-01', pricing_deadline:'2026-10-05' }
+const deliveryLedger = { ...workspace, grain_loads:[], grain_contracts:[contract],
+  grain_contract_deliveries:[{ id:'del', grain_contract_id:'contract', bushels:1000, delivered_on:'2026-10-02' }],
+  grain_settlements:[{...workspace.grain_settlements![0], grain_load_id:null, grain_contract_delivery_id:'del',
+    wet_bushels:900, dry_bushels:875, paid_bushels:850, price_dollars_per_bu:4, gross_cents:340000, net_cents:339850 }] } as unknown as GrainWorkspace
+const ledger = settlementSummary(deliveryLedger,scope,'2026-10-05')
+const position = calculateGrainPosition(1200,deliveryLedger.grain_contracts,0,null,ledger.direct,ledger.settledContracts)
+if (position.finalRevenue !== 3400 || position.finalBushels !== 900 || position.partiallyPricedBushels !== 100 ||
+    position.outrightOpen !== 200 || ledger.deliveredUnpricedBushels !== 100 || ledger.tasks.find(t=>t.kind === 'pricing')?.bushels !== 100)
+  throw new Error('The settled contract portion is already priced and delivered.')
+const closed = deliveryLedger.grain_contracts.map(row => ({ ...row, cash_price: 5 }))
+const plan = marketingPlanRows(2026,1200,[],closed,ledger.direct,ledger.settledContracts)
+if (plan.pricedRevenue !== 3900 || plan.rows.find(row => row.targetMonth === '2026-10-01')?.pricedRevenue !== 3900)
+  throw new Error('A later whole price can only add the value of the remaining 100 bu.')
 console.log('Settlement summary regression passed.')

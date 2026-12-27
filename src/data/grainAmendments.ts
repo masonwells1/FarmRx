@@ -30,23 +30,30 @@ const units = (bu: number) => Math.round(bu * 100)
 const micros = (dollars: number) => Math.round(dollars * 1_000_000)
 const precise = (n: number, scale: number) => Number.isSafeInteger(Math.round(n * scale)) && Math.round(n * scale) / scale === n
 
-export function priceLots(contract: GrainContract) {
+export function priceLots(contract: GrainContract, settledBushels = 0) {
   let priced = 0
   let proceeds = 0n
+  let unsettled = 0n
   for (const { request, price } of contract.marketing_history ?? []) {
     if (request.kind === 'price' && price !== null) {
-      priced += units(request.bushels)
+      const quantity = units(request.bushels)
+      // No ticket points at an individual price piece. Use the earliest priced bushels first.
+      const covered = Math.min(quantity, Math.max(0, units(settledBushels) - priced))
+      unsettled += BigInt(quantity - covered) * BigInt(micros(price))
+      priced += quantity
       proceeds += BigInt(units(request.bushels)) * BigInt(micros(price))
     }
     if (request.kind === 'correct' && request.value !== null) {
       priced = 0
       proceeds = 0n
+      unsettled = 0n
     }
   }
   const total = units(contract.bushels)
   if (priced > total) throw new Error('Priced bushels exceed the contract.')
   return {
     priced: priced / 100, remaining: (total - priced) / 100,
+    unsettledCents: Number((unsettled + 500000n) / 1000000n),
     cents: Number((proceeds + 500000n) / 1000000n),
     average: priced ? Number((proceeds + BigInt(Math.floor(priced / 2))) / BigInt(priced)) / 1e6 : null,
   }

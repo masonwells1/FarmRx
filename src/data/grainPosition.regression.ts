@@ -52,6 +52,9 @@ const rolled = amendPreview(first, { id:'roll', kind:'roll', month:'2027-03-01',
 const priced = amendPreview(rolled,{ ...piece, id:'last', value:-0.25, bushels:8000 }, 'practice', original.updated_at)
 assert.equal(finalCashPrice(priced), 4.96)
 assert.equal(calculateGrainPosition(10000, [priced], -0.5, 4).finalRevenue, 49600)
+const mixed = calculateGrainPosition(10000,[priced],0,null,[],new Map([[priced.id,{ wetBushels:3000, grossCents:1350000 }]]))
+assert.equal(mixed.finalRevenue,48500) // $13,500 settled plus the final 7,000 bushels at $5
+assert.equal(mixed.finalBushels,10000)
 assert.equal(priced.fee_cents, 4500)
 assert.equal(readHistory(priced.marketing_history)?.length, 3)
 assert.throws(() => readHistory([{request:piece,price:'bad'}]))

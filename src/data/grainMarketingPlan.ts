@@ -1,5 +1,5 @@
 import type { GrainContract, MarketingPlanTarget } from './grain'
-import { calculateGrainPosition, type DirectSale } from './grainPosition'
+import { calculateGrainPosition, type DirectSale, type SettledQuantities } from './grainPosition'
 
 export function marketingCalendar(cropYear: number) {
   return Array.from({ length: 36 }, (_, index) => {
@@ -16,7 +16,7 @@ export function replaceCalendarYearTargets<T extends { target_month: string }>(e
   return [...existing.filter((target) => Number(target.target_month.slice(0, 4)) !== cropYear), ...replacement]
 }
 
-export function marketingPlanRows(cropYear: number, production: number, targets: MarketingPlanTarget[], contracts: GrainContract[], sales: DirectSale[] = []) {
+export function marketingPlanRows(cropYear: number, production: number, targets: MarketingPlanTarget[], contracts: GrainContract[], sales: DirectSale[] = [], settlements?: SettledQuantities) {
   const months = marketingCalendar(cropYear)
   const commitments = [...contracts, ...sales]
   let cumulativePlan = 0
@@ -29,14 +29,14 @@ export function marketingPlanRows(cropYear: number, production: number, targets:
     const directSales = sales.filter((sale) => sale.sale_date.slice(0, 7) === targetMonth.slice(0, 7))
     const actualBushels = [...actualContracts, ...directSales].reduce((sum, contract) => sum + contract.bushels, 0)
     cumulativeActual += actualBushels
-    const pricedRevenue = calculateGrainPosition(production, actualContracts, 0, null, directSales).finalRevenue
+    const pricedRevenue = calculateGrainPosition(production, actualContracts, 0, null, directSales, settlements).finalRevenue
     const cumulativePlanBushels = production * cumulativePlan / 100
     return { targetMonth, targetPct, plannedBushels: production * targetPct / 100, cumulativePlanPct: Number(cumulativePlan.toFixed(2)), cumulativePlanBushels, actualBushels, cumulativeActualBushels: cumulativeActual, planShortfallBushels: Math.max(0, cumulativePlanBushels - cumulativeActual), pricedRevenue }
   })
   const datedBushels = commitments.filter((contract) => !!contract.sale_date).reduce((sum, contract) => sum + contract.bushels, 0)
   const unknownDateBushels = contracts.filter((contract) => !contract.sale_date).reduce((sum, contract) => sum + contract.bushels, 0)
   const outsideWindowBushels = commitments.filter((contract) => !!contract.sale_date && !months.some((month) => month.slice(0, 7) === contract.sale_date!.slice(0, 7))).reduce((sum, contract) => sum + contract.bushels, 0)
-  const pricedRevenue = calculateGrainPosition(production, contracts, 0, null, sales).finalRevenue
+  const pricedRevenue = calculateGrainPosition(production, contracts, 0, null, sales, settlements).finalRevenue
   return { rows, datedBushels, unknownDateBushels, outsideWindowBushels, pricedRevenue }
 }
 
@@ -61,7 +61,7 @@ export function lenderReportCsv(label: string, cropYear: number, production: num
     ['Production basis', totals?.basis ?? 'Current projected or actual production estimate'],
     ...(totals?.asOf ? [['As of',totals.asOf],['Direct buyer sales by load date (bu)',totals.directBushels ?? 0],
       ['Contract fees (cents, shown separately)', totals.fees ?? 0], ['Landlord bushels included in commitments',totals.shares ?? 0],
-      ['Pricing assumptions', 'Gross priced lots plus settled direct sales. Delivery estimates apply priced portions first. Receivables cover recorded settlements only.']] : []),
+      ['Pricing assumptions', 'Settlement gross replaces covered prices, earliest priced lots first. Direct sales count once. Receivables cover recorded settlements only.']] : []),
     ['Production bushels', production],
     ['Dated commitments including direct sales', plan.datedBushels],
     ...(totals ? [['Undelivered contractual bushels', totals.committedBushels], [totals.wholeFarmBins ? 'In-bin bushels (whole farm)' : 'In-bin bushels', totals.inBinBushels], ['Delivered without a final price', totals.deliveredUnpricedBushels]] : []),

@@ -2633,7 +2633,7 @@ test('settlement records a contract delivery once, accepts an advance, and guard
   await settleForm.evaluate((form: HTMLFormElement) => { const button = form.querySelector('button[type="submit"]')!; form.requestSubmit(button); form.requestSubmit(button) })
   await expect.poll(() => settlementRecordCalls.filter((call) => call.rpc === 'save_grain_settlement').length).toBe(1)
   await expect(panel.locator('.grain-settlement-summary')).toContainText('$2,752.70')
-  await expect(panel.locator('.grain-settlement-summary')).toContainText('$2,752.70')
+  await expect(page.locator('tfoot td[data-label="Value"]')).toContainText('$4,656.45')
   expect((settlementRecordCalls.find((call) => call.rpc === 'save_grain_settlement')!.body.p_settlement as Record<string, unknown>).grain_contract_delivery_id).toBe(deliveryId)
 
   const paymentForm = page.getByRole('heading', { name: 'Record a buyer payment' }).locator('xpath=..').locator('form')

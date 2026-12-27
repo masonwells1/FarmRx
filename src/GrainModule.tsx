@@ -76,6 +76,7 @@ import {
 import { hasCompleteRevenueProtection } from "./data/insuranceMath";
 import {
   calculateGrainPosition,
+  contractPricing,
   finalCashPrice,
   hasUnsupportedSavedCoverage,
   remainingMarketingCapacity,
@@ -914,7 +915,8 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
   const selectedScopeLabel = scopeLabel(workspace, selectedScope);
   const contractRows = scopeRows(workspace.grain_contracts, selectedScope);
   // Display only: the same finalRevenue / finalBushels the Overview averages, nothing new persisted.
-  const contractPosition = calculateGrainPosition(0, contractRows, 0, null);
+  const { settledContracts } = settlementSummary(workspace, selectedScope, planDateFor(new Date(), workspace.fields.farm.time_zone));
+  const contractPosition = calculateGrainPosition(0, contractRows, 0, null, [], settledContracts);
   const missingCropYear = upcomingCropMissing(workspace.production_estimates, planDateFor(new Date(), workspace.fields.farm.time_zone));
   const planSavedNotice = () => planSavedNoticeFor(getModuleSyncStatus("grain").kind);
   const saveTarget = async (values: {
@@ -1339,6 +1341,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
                     // must read "0 bu left" with no "Over-delivered by 0 bu" under it.
                     const remaining = Math.round((contract.bushels - delivered) * 100) / 100;
                     const finalPrice = finalCashPrice(contract);
+                    const exposure = contractPricing(contract, settledContracts);
                     return (
                     <Fragment key={contract.id}>
                     <tr className="contract-row">
@@ -1363,7 +1366,8 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
                             : <>Basis {pricePerBu.format(contract.basis!)}<small>Futures not set</small></>
                           : pricePerBu.format(finalPrice)}
                         {contract.contract_type === "forward_cash" && contract.futures_price !== null && contract.basis !== null && <small>Futures {pricePerBu.format(contract.futures_price)} · Basis {pricePerBu.format(contract.basis)}</small>}
-                        {contract.pricing_deadline && finalPrice === null && <small>Price by {formatFarmDate(contract.pricing_deadline)}</small>}
+                        {settledContracts.has(contract.id) && <small>{displayBushels(settledContracts.get(contract.id)!.wetBushels)} wet bu settled · {displayBushels(exposure.unpriced)} bu open</small>}
+                        {contract.pricing_deadline && exposure.unpriced > 0 && <small>Price by {formatFarmDate(contract.pricing_deadline)}</small>}
                       </td>
                       {/* The whole window with its year: crop years and futures-month offers put deliveries in other years. */}
                       <td data-label="Delivery">
@@ -3088,7 +3092,7 @@ export function PositionCard({
   const plannedPrice = manualPlannedPrice(workspace, scope);
   // Cash targets are all-in; no inferred premium is added to target revenue.
   const ledger = settlementSummary(workspace, scope, planDateFor(new Date(), workspace.fields.farm.time_zone));
-  const position = calculateGrainPosition(production, contracts, basis, plannedPrice, ledger.direct);
+  const position = calculateGrainPosition(production, contracts, basis, plannedPrice, ledger.direct, ledger.settledContracts);
   const { basisOpen, futuresOpen, finalBushels, partiallyPricedBushels, outrightOpen, finalRevenue, plannedRevenue } = position;
   const average = finalBushels ? finalRevenue / finalBushels : null;
   const pricedPct = production ? (finalBushels / production) * 100 : 0;
@@ -3603,7 +3607,7 @@ export function PlanStatus({
   const targets = scopeRows(workspace.marketing_plan_targets, scope);
   const targetPct = plannedPercentThroughDate(targets, today);
   const contracts = scopeRows(workspace.grain_contracts, scope);
-  const datedSold = directSaleBushels(workspace, scope) + contracts.filter((contract) => contract.sale_date && contract.sale_date <= today).reduce((total, contract) => total + contract.bushels, 0);
+  const datedSold = directSaleBushels(workspace, scope, today) + contracts.filter((contract) => contract.sale_date && contract.sale_date <= today).reduce((total, contract) => total + contract.bushels, 0);
   const missingDates = contracts.filter((contract) => !contract.sale_date).reduce((total, contract) => total + contract.bushels, 0);
   const actualPct = production ? (datedSold / production) * 100 : 0;
   const status =
@@ -3670,8 +3674,8 @@ export function ActualVsPlan({
   const asOf = planDateFor(new Date(), workspace.fields.farm.time_zone);
   const ledger = settlementSummary(workspace, scope, asOf);
   const canSettle = workspace.capabilities?.grain_settlements === true;
-  const plan = marketingPlanRows(scope.crop_year, production, targets, contracts, ledger.direct);
-  const position = calculateGrainPosition(production, contracts, 0, null, ledger.direct);
+  const plan = marketingPlanRows(scope.crop_year, production, targets, contracts, ledger.direct, ledger.settledContracts);
+  const position = calculateGrainPosition(production, contracts, 0, null, ledger.direct, ledger.settledContracts);
   const sold = position.directBushels + contracts.reduce((sum, contract) => sum + contract.bushels, 0);
   const fees = contracts.reduce((sum, row) => sum + (row.fee_cents ?? 0), 0);
   const shares = contracts.filter(row => row.landlord_share_pct).reduce((sum, row) => sum + row.bushels * row.landlord_share_pct! / 100, 0);
@@ -3809,7 +3813,7 @@ export function ActualVsPlan({
             <div><dt>Past due</dt><dd>{money.format(ledger.overdueCents / 100)}</dd></div>
           </>}
         </dl>
-        <p>Monthly actuals use contract sale dates or direct buyer ticket dates. {displayBushels(plan.unknownDateBushels)} bushels have no sale date and {displayBushels(plan.outsideWindowBushels)} dated bushels fall outside the plan window. Gross value includes priced portions and settled direct sales before deductions. Delivery estimates apply priced portions first. Totals include landlord shares. {canSettle ? "Receivables cover recorded settlements only. Compare fees with deductions before subtracting them." : "Payment and settlement records are unavailable."}</p>
+        <p>Monthly actuals use contract sale dates or direct buyer ticket dates. {displayBushels(plan.unknownDateBushels)} bushels have no sale date and {displayBushels(plan.outsideWindowBushels)} dated bushels fall outside the plan window. Settlement gross replaces the value of covered bushels, earliest price first. Unsettled priced portions retain their contract value. Shrink stays out of available bushels. Totals include landlord shares. {canSettle ? "Receivables cover recorded settlements only. Compare fees with deductions before subtracting them." : "Payment and settlement records are unavailable."}</p>
         <div className="table-scroll"><table><thead><tr><th>Sale month</th><th>Plan %</th><th>Plan bu</th><th>Sold bu</th><th>Bushels short</th><th>Priced value</th></tr></thead><tbody>{plan.rows.map((row) => <tr key={row.targetMonth}><td>{monthLabel(row.targetMonth)}</td><td>{row.targetPct || "—"}</td><td>{row.plannedBushels ? displayBushels(row.plannedBushels) : "—"}</td><td>{row.actualBushels ? displayBushels(row.actualBushels) : "—"}</td><td>{row.planShortfallBushels ? displayBushels(row.planShortfallBushels) : "—"}</td><td>{row.pricedRevenue ? money.format(row.pricedRevenue) : "—"}</td></tr>)}</tbody></table></div>
       </section>}
     </section>

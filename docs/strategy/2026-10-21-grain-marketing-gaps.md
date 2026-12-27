@@ -35,7 +35,8 @@ alert checks the bid against the harvest year.
 - A direct buyer sale counts once on its ticket date. Contract deliveries never add a second sale.
   Warehouse storage and unclassified legacy loads stay out of sales. Settled wet bushels leave
   production exposure, with gross receipts based on paid bushels. Check differences against dry
-  bushels. Contract pricing is allocated to deliveries first for the estimated unpriced total.
+  bushels. Settlement gross replaces covered prices, earliest lots first. Contract pricing is
+  allocated to deliveries first for the estimated unpriced total.
 - Contract fees, landlord shares, discounts, and checkoff are shown separately. Receivables cover
   recorded settlements only. Signed-contract alerts continue to use contract quantities.
   The lender report shows whole-farm bins even for an operating entity.
