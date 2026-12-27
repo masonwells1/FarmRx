@@ -3382,9 +3382,9 @@ export function PositionCard({
           note={`${Math.round(pricedPct)}%`}
         />
         <Metric
-          label="Partly priced"
+          label={position.cashOpen.length || position.awaitingSettlement ? "Committed, pricing open" : "Partly priced"}
           value={`${bushels.format(partiallyPricedBushels)} bu`}
-          note={position.awaitingSettlement ? "includes loads awaiting settlement" : "basis, futures or cash still open"}
+          note={position.awaitingSettlement ? "includes loads awaiting settlement" : position.cashOpen.length ? "basis, futures or cash still open" : "basis or futures still open"}
         />
         <Metric
           label="Planned revenue"
