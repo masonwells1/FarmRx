@@ -5,6 +5,7 @@ import { evaluateGrainAlerts, mayRecordAlertTransitions, recordMarketingAlertTra
 import type { GrainWorkspace } from './grain'
 
 const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+await import('./grainAlertRecheck.regression')
 const context: FarmOperationContext = { projectRef: 'grain-alert-regression', userId: uid(1), farmId: uid(2), generation: 1, token: uid(3), serverEpoch: 7 }
 const alerts: GrainAlert[] = [{ key: 'alert:one', kind: 'usda_report', reportId: uid(4), message: 'One' }, { key: 'alert:two', kind: 'usda_report', reportId: uid(5), message: 'Two' }]
 function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message) }

@@ -146,7 +146,17 @@ export const CONTRACT_REPAIR_PENDING = 'Correcting a contract arrives with the n
 /** One statement of a valid marketing plan target, used by the live repository before
  * replace_marketing_plan_targets and by the mock that stands in for it (refusal audit, LD-010). */
 const invalidTarget = (): never => { throw new Error('Farm Rx found an invalid marketing plan target.') }
-export function validateTarget(value: MarketingPlanTarget) { if (!Number.isInteger(value.crop_year) || value.crop_year < 1900 || value.crop_year > 2200 || !Number.isFinite(value.target_pct_of_production) || value.target_pct_of_production <= 0 || value.target_pct_of_production > 100 || (value.target_price !== null && (!Number.isFinite(value.target_price) || value.target_price < 0)) || (value.breakeven_relative_pct !== null && !Number.isFinite(value.breakeven_relative_pct))) invalidTarget(); if (!/^\d{4}-\d{2}-01$/.test(value.target_month) || Number(value.target_month.slice(0, 4)) < value.crop_year - 1 || Number(value.target_month.slice(0, 4)) > value.crop_year + 1 || (value.deadline !== null && Number.isNaN(Date.parse(`${value.deadline}T00:00:00Z`)))) invalidTarget() }
+export function validateTarget(value: MarketingPlanTarget) {
+  if (!Number.isInteger(value.crop_year) || value.crop_year < 1900 || value.crop_year > 2200
+    || !Number.isFinite(value.target_pct_of_production) || value.target_pct_of_production <= 0 || value.target_pct_of_production > 100
+    || (value.target_price !== null && (!Number.isFinite(value.target_price) || value.target_price < 0))
+    || (value.breakeven_relative_pct !== null && !Number.isFinite(value.breakeven_relative_pct))) invalidTarget()
+
+  const targetMonth = /^(\d{4})-(0[1-9]|1[0-2])-01$/.exec(value.target_month)
+  if (!targetMonth || !isCalendarDate(value.target_month)
+    || Number(targetMonth[1]) < value.crop_year - 1 || Number(targetMonth[1]) > value.crop_year + 1
+    || (value.deadline !== null && !isCalendarDate(value.deadline))) invalidTarget()
+}
 
 /** Refusal audit (LD-010): a contract a load ticket names cannot be deleted. grain_loads references
  * it `on delete restrict`, and a voided ticket keeps its row, so the reference outlives the load's
