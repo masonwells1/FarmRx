@@ -2778,3 +2778,117 @@ test('lender report prints only the selected harvest and exports the sale month 
   await expect(report.locator('tbody tr').last()).toBeVisible()
   expect(unexpected).toEqual([])
 })
+
+test('purchase contract entry persists sale terms and private contract documents', async ({ page, context }) => {
+  await seedSession(context)
+  const farm = farms[0]!
+  const contractRows: Record<string, unknown>[] = []
+  const attachmentRows: Record<string, unknown>[] = []
+  const unexpected = await mockSupabase(page, [farm], [], false, 1, ownerProfile, userId, {}, {
+    grain_contracts: contractRows,
+    grain_contract_attachments: attachmentRows,
+  })
+  const contractWrites: Record<string, unknown>[] = []
+  const storageCalls: Array<{ method: string; path: string; headers: Record<string, string>; body: unknown }> = []
+  await page.addInitScript(() => {
+    window.open = ((url?: string | URL) => {
+      document.documentElement.dataset.openedContractDocument = String(url ?? '')
+      return null
+    }) as typeof window.open
+  })
+  await page.route('https://*.supabase.co/rest/v1/grain_contracts*', async (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (request.method() === 'GET') {
+      if (url.searchParams.has('id')) { await fulfillJson(route, []); return }
+      await fulfillJson(route, contractRows)
+      return
+    }
+    if (request.method() !== 'POST') { await route.fallback(); return }
+    const body = request.postDataJSON() as Record<string, unknown>
+    contractWrites.push(body)
+    const saved = { ...body, created_at: now, updated_at: now }
+    contractRows.push(saved)
+    await fulfillJson(route, saved)
+  })
+  await page.route('https://*.supabase.co/rest/v1/grain_contract_attachments*', async (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (request.method() === 'GET') { await fulfillJson(route, attachmentRows); return }
+    if (request.method() === 'POST') {
+      const body = request.postDataJSON() as Record<string, unknown>
+      const saved = { ...body, created_at: now }
+      attachmentRows.splice(0, attachmentRows.length, saved)
+      await fulfillJson(route, saved)
+      return
+    }
+    if (request.method() === 'DELETE') {
+      const removed = attachmentRows.splice(0, attachmentRows.length)
+      await fulfillJson(route, removed.map((row) => ({ id: row.id })))
+      return
+    }
+    await route.fallback()
+  })
+  await page.route('https://*.supabase.co/storage/v1/object/**', async (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    let body: unknown = null
+    try { body = request.postDataJSON() } catch { /* binary file upload */ }
+    storageCalls.push({ method: request.method(), path: url.pathname, headers: request.headers(), body })
+    if (request.method() === 'POST' && /\/storage\/v1\/object\/farm-rx-grain-contracts\//.test(url.pathname)) { await fulfillJson(route, { Key: url.pathname }); return }
+    if (request.method() === 'POST' && /\/storage\/v1\/object\/sign\/farm-rx-grain-contracts\//.test(url.pathname)) { await fulfillJson(route, { signedURL: '/storage/v1/object/sign/farm-rx-grain-contracts/test.pdf?token=synthetic' }); return }
+    if (request.method() === 'DELETE' && url.pathname.endsWith('/storage/v1/object/farm-rx-grain-contracts')) { await fulfillJson(route, {}); return }
+    unexpected.push(`UNEXPECTED storage ${request.method()} ${url.pathname}`)
+    await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ message: 'Unexpected storage request' }) })
+  })
+
+  await page.goto('/grain/contracts')
+  const entry = page.locator('form.contract-entry')
+  await entry.getByLabel('Buyer').fill('Browser Test Elevator')
+  await entry.getByRole('spinbutton', { name: 'Bushels', exact: true }).fill('2400')
+  await entry.getByLabel('Cash $/bu').fill('4.75')
+  await entry.locator('summary').click()
+  await entry.getByLabel('Sale date').fill('2026-07-13')
+  await entry.getByLabel('Futures month').fill('2026-12')
+  await entry.getByLabel('Delivery location').fill('North scale')
+  await entry.getByLabel('Pricing deadline').fill('2026-11-15')
+  await entry.getByLabel('Fees, total dollars').fill('12.34')
+  await entry.getByLabel('Landlord name').fill('Landlord Test')
+  await entry.getByLabel('Landlord share of gross bushels, %').fill('25')
+  await entry.getByRole('button', { name: 'Add contract' }).click()
+  await expect.poll(() => contractWrites.length).toBe(1)
+  expect(contractWrites[0]).toMatchObject({ contract_type: 'forward_cash', buyer: 'Browser Test Elevator', bushels: 2400, cash_price: 4.75, sale_date: '2026-07-13', futures_month: '2026-12-01', delivery_location: 'North scale', pricing_deadline: '2026-11-15', fee_cents: 1234, landlord_name: 'Landlord Test', landlord_share_pct: 25 })
+  const contractId = String(contractWrites[0]!.id)
+  const row = page.locator('tr.contract-row').filter({ hasText: 'Browser Test Elevator' })
+  await expect(row).toContainText('Sold')
+  await expect(row).toContainText('Futures 2026-12')
+  await expect(row).toContainText('North scale')
+  await expect(row).toContainText('Fees $12.34')
+  await expect(row).toContainText('Landlord Test: 25%')
+
+  const document = page.locator('.contract-actions').filter({ has: page.getByText('Record delivery') }).first()
+  await document.getByLabel('Contract document').setInputFiles({ name: 'signed.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-synthetic') })
+  await expect.poll(() => attachmentRows.length).toBe(1)
+  await expect(document.getByRole('status')).toHaveText('Document saved privately.')
+  const attachment = attachmentRows[0]!
+  expect(attachment).toMatchObject({ farm_id: farm.id, grain_contract_id: contractId, file_name: 'signed.pdf', content_type: 'application/pdf', size_bytes: Buffer.byteLength('%PDF-synthetic') })
+  expect(attachment.object_path).toMatch(new RegExp(`^${farm.id}/${contractId}/${attachment.id}\\.pdf$`))
+  const uploadCall = storageCalls.find((call) => call.method === 'POST' && call.path.includes('/farm-rx-grain-contracts/'))
+  expect(uploadCall?.headers['x-farm-rx-expected-user-id']).toBe(userId)
+  expect(uploadCall?.headers['x-farm-rx-access-epochs']).toContain(farm.id)
+
+  await document.getByRole('button', { name: 'Open signed.pdf' }).click()
+  await expect.poll(() => page.evaluate(() => document.documentElement.dataset.openedContractDocument ?? '')).toContain('/storage/v1/object/sign/farm-rx-grain-contracts/test.pdf?token=synthetic')
+  const signCall = storageCalls.find((call) => call.method === 'POST' && call.path.includes('/object/sign/'))
+  expect(signCall?.headers['x-farm-rx-expected-user-id']).toBe(userId)
+  expect(signCall?.headers['x-farm-rx-access-epochs']).toContain(farm.id)
+
+  await document.getByRole('button', { name: 'Remove' }).click()
+  const removeDialog = page.getByRole('dialog')
+  await expect(removeDialog).toBeVisible()
+  await expect(removeDialog).toContainText('signed.pdf')
+  await removeDialog.getByRole('button', { name: 'Remove document' }).click()
+  await expect.poll(() => attachmentRows.length).toBe(0)
+  expect(storageCalls.some((call) => call.method === 'DELETE' && call.path.endsWith('/storage/v1/object/farm-rx-grain-contracts'))).toBe(true)
+  expect(unexpected).toEqual([])
+})
