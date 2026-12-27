@@ -2862,14 +2862,32 @@ test('purchase contract entry persists sale terms and private contract documents
   await expect.poll(() => contractWrites.length).toBe(1)
   expect(contractWrites[0]).toMatchObject({ contract_type: 'forward_cash', buyer: 'Browser Test Elevator', bushels: 2400, cash_price: 4.75, futures_price: 5.125, basis: -0.375, sale_date: '2026-07-13', futures_month: '2026-12-01', delivery_location: 'North scale', pricing_deadline: '2026-11-15', fee_cents: 1234, landlord_name: 'Landlord Test', landlord_share_pct: 25 })
   const contractId = String(contractWrites[0]!.id)
-  const row = page.locator('tr.contract-row').filter({ hasText: 'Browser Test Elevator' })
+  const row = page.locator('tr.contract-row').filter({ hasText: 'North scale' })
   await expect(row).toContainText('Sold')
   await expect(row).toContainText('Futures 2026-12')
   await expect(row).toContainText('North scale')
   await expect(row).toContainText('Fees $12.34')
   await expect(row).toContainText('Landlord Test: 25%')
 
-  const document = page.locator('.contract-actions').filter({ has: page.getByText('Record delivery') }).first()
+  // Delayed-price is a real unpriced purchase contract: there is no price box to accidentally fill
+  // with a made-up value, but its bushels still show in the saved farm position.
+  await entry.getByRole('spinbutton', { name: 'Bushels', exact: true }).fill('3000')
+  await entry.getByLabel('Sales arrangement').selectOption('delayed_price')
+  await expect(entry.getByLabel('Cash $/bu')).toHaveCount(0)
+  await entry.getByRole('button', { name: 'Add contract' }).click()
+  await expect.poll(() => contractWrites.length).toBe(2)
+  expect(contractWrites[1]).toMatchObject({ contract_type: 'forward_cash', buyer: 'Browser Test Elevator', bushels: 3000, cash_price: null, marketing_type: 'delayed_price', minimum_price: null })
+
+  // A floor contract keeps its minimum while the cash price is open; it never enters the priced total.
+  await entry.getByRole('spinbutton', { name: 'Bushels', exact: true }).fill('1800')
+  await entry.getByLabel('Sales arrangement').selectOption('minimum_price')
+  await expect(entry.getByLabel('Cash $/bu')).toHaveCount(0)
+  await entry.getByLabel('Minimum cash price, $/bu').fill('3.80')
+  await entry.getByRole('button', { name: 'Add contract' }).click()
+  await expect.poll(() => contractWrites.length).toBe(3)
+  expect(contractWrites[2]).toMatchObject({ contract_type: 'forward_cash', buyer: 'Browser Test Elevator', bushels: 1800, cash_price: null, marketing_type: 'minimum_price', minimum_price: 3.8 })
+
+  const document = row.locator('xpath=following-sibling::tr[1]').locator('.contract-actions')
   await document.getByLabel('Contract document').setInputFiles({ name: 'signed.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-synthetic') })
   await expect.poll(() => attachmentRows.length).toBe(1)
   await expect(document.getByRole('status')).toHaveText('Document saved privately.')
