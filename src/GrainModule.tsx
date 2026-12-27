@@ -4353,8 +4353,10 @@ function ContractDocument({ contract, workspace, services, onSaved }: { contract
   const attachment = workspace.grain_contract_attachments?.find((row) => row.grain_contract_id === contract.id);
   const upload = async (file?: File) => { if (!file || busy) return; setBusy(true); try { if (!services.grainRepository.attachContractDocument) throw new Error("Contract document uploads are not available here."); await services.grainRepository.attachContractDocument(contract.id, file); await onSaved(); setMessage("Document saved privately."); } catch (error) { setMessage(farmerError(error, "save this contract document")); } finally { setBusy(false); } };
   const open = async () => { setBusy(true); try { if (!services.grainRepository.getContractDocumentUrl) throw new Error("Contract documents are not available here."); const url = await services.grainRepository.getContractDocumentUrl(contract.id); window.open(url, "_blank", "noopener,noreferrer"); } catch (error) { setMessage(farmerError(error, "open this contract document")); } finally { setBusy(false); } };
-  const remove = async () => { if (busy) return; setBusy(true); try { if (!services.grainRepository.deleteContractDocument) throw new Error("Contract document removal is not available here."); await services.grainRepository.deleteContractDocument(contract.id); await onSaved(); setMessage("Document removed."); } catch (error) { setMessage(farmerError(error, "remove this contract document")); } finally { setBusy(false); } };
-  return <div className="contract-document">{workspace.capabilities?.contract_documents ? <><label>Contract document<input type="file" accept="application/pdf,image/jpeg,image/png" disabled={busy} onChange={(event) => { void upload(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} /></label>{attachment && <><button type="button" className="text-action" disabled={busy} onClick={() => void open()}>Open {attachment.file_name}</button><button type="button" className="text-action destructive" disabled={busy} onClick={() => void remove()}>Remove</button></>}{message && <small role="status">{message}</small>}</> : <small>Private contract documents arrive with the next database update.</small>}</div>;
+  const remove = async () => {
+    if (busy || !attachment || !(await confirmDialog({ title: "Remove this contract document?", body: attachment.file_name + " will be removed from this contract. Keep a separate copy if you need it.", confirmLabel: "Remove document", destructive: true }))) return;
+    setBusy(true); try { if (!services.grainRepository.deleteContractDocument) throw new Error("Contract document removal is not available here."); await services.grainRepository.deleteContractDocument(contract.id); await onSaved(); setMessage("Document removed."); } catch (error) { setMessage(farmerError(error, "remove this contract document")); } finally { setBusy(false); } };
+  return <div className="contract-document">{workspace.capabilities?.contract_documents ? <>{!attachment && <label>Contract document<input type="file" accept="application/pdf,image/jpeg,image/png" disabled={busy} onChange={(event) => { void upload(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} /></label>}{attachment && <><button type="button" className="text-action" disabled={busy} onClick={() => void open()}>Open {attachment.file_name}</button><button type="button" className="text-action destructive" disabled={busy} onClick={() => void remove()}>Remove</button></>}{message && <small role="status">{message}</small>}</> : <small>Private contract documents arrive with the next database update.</small>}</div>;
 }
 
 export function ContractActions({ contract, workspace, services, autoFocusDelivery = false, showDeliveryHint = true, onSaved, onDeliverySaved, onDeleted, onReceipt }: { contract: GrainContract; workspace: GrainWorkspace; services: GrainServices; autoFocusDelivery?: boolean; /** The Loads hint is said once per table, on the first contract, not repeated under every row. */ showDeliveryHint?: boolean; onSaved: () => Promise<void>; onDeliverySaved: () => Promise<void>; onDeleted?: (notice: string) => void; onReceipt: (id: string) => void }) {
@@ -5986,7 +5988,7 @@ export function LoadsTab({ workspace, services, onSaved, canManageFarm = false, 
   // The farm's calendar day, not this device's, as deliveries and the alert sweep use.
   const farmToday = planDateFor(new Date(), workspace.fields.farm.time_zone);
   const futureDate = loadDateInFutureProblem(draft.load_date, farmToday);
-  const problems = [...validateGrainLoad(draft, workspace, binLotReady ? lotsForResolution : undefined), ...(workspace.capabilities?.grain_settlements && draft.destination_kind === "buyer" && !draft.sale_kind ? ["Choose whether this buyer load is sold or delivered for later pricing."] : []), ...(futureDate ? [futureDate] : [])];
+  const problems = [...validateGrainLoad(draft, workspace, binLotReady ? lotsForResolution : undefined), ...(workspace.capabilities?.grain_settlements && draft.destination_kind === "buyer" && !draft.sale_kind ? ["Choose sold, delivered for later pricing or warehouse storage."] : []), ...(futureDate ? [futureDate] : [])];
   const cropAssignments = workspace.fields.crop_assignments;
   // Pounds per bushel for the crop this load is, once the origin has said which crop that is.
   const lbsPerBushel = lot ? STANDARD_BUSHEL_LBS[workspace.fields.commodities.find((item) => item.id === lot.commodity_id)?.crop_family ?? "corn"] : null;
@@ -6362,7 +6364,7 @@ export function LoadsTab({ workspace, services, onSaved, canManageFarm = false, 
     ? workspace.grain_loads.find((row) => !row.voided_at && (row.ticket_number ?? "").trim().toLowerCase() === typedTicket)
     : undefined;
   // What the recent tickets add up to, per crop and crop year. Voided tickets count toward nothing.
-  const shownLoads = workspace.grain_loads.filter(row => viewYear == null || viewYear === row.crop_year);
+  const shownLoads = workspace.grain_loads.filter(row => viewYear == null || viewYear === row.crop_year).slice(0, 500);
   const loadTotals = [...activeLoads(shownLoads).reduce((groups, row) => {
     const key = `${row.commodity_id}:${row.crop_year}`;
     const group = groups.get(key) ?? { commodityId: row.commodity_id, cropYear: row.crop_year, count: 0, bushels: 0 };
@@ -6541,7 +6543,7 @@ export function LoadsTab({ workspace, services, onSaved, canManageFarm = false, 
           <label><input type="radio" name="load-destination" checked={draft.destination_kind === "bin"} onChange={() => update({ destination_kind: "bin", sale_kind: "storage", destination_buyer: "", destination_grain_contract_id: "" })} /> Into a bin</label>
           {draft.destination_kind === "buyer" && (
             <>
-              {workspace.capabilities?.grain_settlements && <label>Classification<select value={draft.sale_kind || ""} aria-invalid={problemAbout(/later pricing|sold or/i)} onChange={(event) => update({ sale_kind: event.target.value as "sale" | "delayed_pricing" | "" })}><option value="">Choose classification</option><option value="sale">Sold</option><option value="delayed_pricing">Delivered, pricing later</option></select></label>}
+              {workspace.capabilities?.grain_settlements && <label>Classification<select value={draft.sale_kind || ""} aria-invalid={problemAbout(/later pricing|sold or/i)} onChange={(event) => update({ sale_kind: event.target.value as "sale" | "delayed_pricing" | "storage" | "" })}><option value="">Choose classification</option><option value="sale">Sold</option><option value="delayed_pricing">Delivered, pricing later</option><option value="storage">Warehouse storage</option></select></label>}
               <label>Buyer or elevator<input type="text" list="load-buyer-suggestions" autoComplete="off" aria-invalid={problemAbout(/buyer/i)} value={draft.destination_buyer} onChange={(event) => update({ destination_buyer: event.target.value })} /></label>
               <datalist id="load-buyer-suggestions">
                 {knownCounterparties(workspace).map((item) => <option key={item} value={item} />)}
@@ -6680,7 +6682,7 @@ export function LoadsTab({ workspace, services, onSaved, canManageFarm = false, 
                   <td data-label="Date">{formatFarmDate(load.load_date)}</td>
                   <td data-label="Crop">{commodityLabel(load.commodity_id)} {load.crop_year}</td>
                   <td data-label="From">{load.origin_kind === "bin" ? binName(load.origin_grain_bin_id) : fieldName(load.origin_crop_assignment_id)}</td>
-                  <td data-label="To">{load.destination_kind === "buyer" ? load.destination_buyer : load.destination_kind === "bin" ? binName(load.destination_grain_bin_id) : workspace.grain_contracts.find((contract) => contract.id === load.destination_grain_contract_id)?.buyer ?? "a contract"}</td>
+                  <td data-label="To">{load.destination_kind === "buyer" ? <>{load.destination_buyer}<small>{load.sale_kind === "sale" ? "Sold" : load.sale_kind === "delayed_pricing" ? "Delivered, pricing later" : load.sale_kind === "storage" ? "Warehouse storage" : "Classification unknown"}</small></> : load.destination_kind === "bin" ? binName(load.destination_grain_bin_id) : workspace.grain_contracts.find((contract) => contract.id === load.destination_grain_contract_id)?.buyer ?? "a contract"}</td>
                   <td data-label="Net bu">{displayBushels(load.net_bushels)}</td>
                   <td data-label="Ticket">{load.ticket_number ?? ""}</td>
                   <td className="phone-full">{load.voided_at

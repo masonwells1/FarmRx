@@ -12,6 +12,17 @@ export interface GrainSettlementSummary {
   tasks: SettlementSummaryTask[]
 }
 
+// Match Postgres numeric multiplication and round once, at the buyer's gross cents.
+export function settlementGross(paid: number, price: number) {
+  const qty = Math.round(paid * 100)
+  const rate = Math.round(price * 10000)
+  if (qty / 100 !== paid || rate / 10000 !== price || qty < 0 || rate < 0 ||
+    !Number.isSafeInteger(qty) || !Number.isSafeInteger(rate)) throw new Error('Use two decimals for bushels and up to four for the price.')
+  const cents = Number((BigInt(qty) * BigInt(rate) + 5000n) / 10000n)
+  if (!Number.isSafeInteger(cents)) throw new Error('Settlement amount too large.')
+  return cents
+}
+
 const roundBushels = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100
 const dueByNextWeek = (date: string, today: string) => date <= new Date(Date.parse(today + 'T00:00:00Z') + 7 * 86_400_000).toISOString().slice(0, 10)
 const scopedLoad = (load: GrainLoad, workspace: GrainWorkspace, scope: PositionScope) => {
@@ -22,7 +33,7 @@ const scopedLoad = (load: GrainLoad, workspace: GrainWorkspace, scope: PositionS
   return workspace.fields.fields.some(field => field.id === assignment.field_id && field.operating_entity_id === scope.operating_entity_id)
 }
 
-function buyerSales(workspace: GrainWorkspace, scope: PositionScope) {
+export function buyerSales(workspace: GrainWorkspace, scope: PositionScope) {
   return (workspace.grain_loads ?? []).filter(load => scopedLoad(load, workspace, scope) && load.destination_kind === 'buyer'
     && (load.sale_kind === 'sale' || load.sale_kind === 'delayed_pricing'))
 }

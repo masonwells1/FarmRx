@@ -148,16 +148,12 @@ create index grain_contract_attachments_contract_farm_idx on public.grain_contra
 
 alter table public.grain_contract_attachments enable row level security;
 revoke all on public.grain_contract_attachments from anon;
-grant select, insert, update, delete on public.grain_contract_attachments to authenticated;
+grant select, insert, delete on public.grain_contract_attachments to authenticated;
 create policy grain_contract_attachments_select
   on public.grain_contract_attachments for select to authenticated
   using (public.can_read_private_financials(farm_id));
 create policy grain_contract_attachments_insert
   on public.grain_contract_attachments for insert to authenticated
-  with check (public.can_edit_farm(farm_id) and public.can_read_private_financials(farm_id));
-create policy grain_contract_attachments_update
-  on public.grain_contract_attachments for update to authenticated
-  using (public.can_edit_farm(farm_id) and public.can_read_private_financials(farm_id))
   with check (public.can_edit_farm(farm_id) and public.can_read_private_financials(farm_id));
 create policy grain_contract_attachments_delete
   on public.grain_contract_attachments for delete to authenticated

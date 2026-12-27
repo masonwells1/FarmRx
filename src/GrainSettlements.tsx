@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react'
-import { sameScope, type GrainLoad, type GrainSettlement, type GrainSettlementPayment, type GrainServices, type GrainWorkspace, type PositionScope, type ProductionEstimate } from './data/grain'
+import { sameScope, type GrainSettlement, type GrainSettlementPayment, type GrainServices, type GrainWorkspace, type PositionScope, type ProductionEstimate } from './data/grain'
 import { farmCalendarDate } from './data/farmDates'
-import { settlementSummary, type SettlementSummaryTask } from './data/settlementSummary'
+import { buyerSales, settlementGross, settlementSummary, type SettlementSummaryTask } from './data/settlementSummary'
 
 type Source = { id: string; label: string; date: string; bushels: number; loadId: string | null; deliveryId: string | null }
 type PanelTask = Omit<SettlementSummaryTask, 'kind'> & { kind: string }
@@ -29,7 +29,7 @@ export function GrainSettlements({ workspace, services, onSaved, estimate, canWr
   const scopedContracts = workspace.grain_contracts.filter((contract) => sameScope(contract, scope))
   const contractIds = new Set(scopedContracts.map((contract) => contract.id))
   const contractDeliveries = workspace.grain_contract_deliveries.filter((delivery) => contractIds.has(delivery.grain_contract_id))
-  const directSales = workspace.grain_loads.filter((load) => isDirectSale(load, scope))
+  const directSales = buyerSales(workspace, scope)
   const sources: Source[] = [
     ...directSales.map((load) => ({ id: `load:${load.id}`, label: `${load.destination_buyer || 'Buyer sale'} · ${load.sale_kind === 'delayed_pricing' ? 'Delayed pricing' : 'Sale'} · ${load.load_date}`, date: load.load_date, bushels: load.net_bushels, loadId: load.id, deliveryId: null })),
     ...contractDeliveries.map((delivery) => {
@@ -46,12 +46,12 @@ export function GrainSettlements({ workspace, services, onSaved, estimate, canWr
   const paidFor = (settlementId: string) => paymentsFor(settlementId).reduce((sum, payment) => sum + payment.amount_cents, 0)
   const availableSources = sources.filter((source) => source.bushels - settledWet(source) > 0.004)
   const openSettlements = settlements.filter((row) => row.net_cents > paidFor(row.id))
-  const summaryTasks = summary.tasks as PanelTask[]
+  const summaryTasks: PanelTask[] = summary.tasks
   const scopedContractLoadIds = new Set(contractDeliveries.flatMap((delivery) => delivery.grain_load_id ? [delivery.grain_load_id] : []))
   const tasks = [
     ...summaryTasks,
     ...contractDeliveries.flatMap((delivery) => { const load = delivery.grain_load_id ? workspace.grain_loads.find((row) => row.id === delivery.grain_load_id) : undefined; return load && Math.abs(load.net_bushels - delivery.bushels) > 0.01 ? [{ date: delivery.delivered_on, label: `Check ticket mismatch: ${load.net_bushels.toLocaleString()} load bu vs ${delivery.bushels.toLocaleString()} contract bu`, kind: 'delivery_mismatch', bushels: delivery.bushels, cents: null }] : [] }),
-    ...workspace.grain_loads.filter((load) => !load.voided_at && load.farm_id === estimate.farm_id && load.crop_year === estimate.crop_year && load.commodity_id === estimate.commodity_id && !load.ticket_number?.trim() && (isDirectSale(load, scope) || scopedContractLoadIds.has(load.id))).map((load) => ({ date: load.load_date, label: `${load.destination_buyer || 'Buyer'} load has no scale ticket number`, kind: 'ticket_reminder', bushels: load.net_bushels, cents: null })),
+    ...workspace.grain_loads.filter((load) => !load.voided_at && load.farm_id === estimate.farm_id && load.crop_year === estimate.crop_year && load.commodity_id === estimate.commodity_id && !load.ticket_number?.trim() && (directSales.includes(load) || scopedContractLoadIds.has(load.id))).map((load) => ({ date: load.load_date, label: `${load.destination_buyer || 'Buyer'} load has no scale ticket number`, kind: 'ticket_reminder', bushels: load.net_bushels, cents: null })),
   ].sort((a, b) => (a.date ?? '9999-12-31').localeCompare(b.date ?? '9999-12-31'))
   const settlementById = new Map(settlements.map((row) => [row.id, row]))
   const writable = canWrite && workspace.capabilities?.grain_settlements !== false && !!services.grainRepository.saveSettlement && !!services.grainRepository.saveSettlementPayment
@@ -87,11 +87,17 @@ export function GrainSettlements({ workspace, services, onSaved, estimate, canWr
     if (![wetN, dryN, paidN, priceN].every(Number.isFinite) || wetN <= 0 || dryN <= 0 || dryN > wetN || paidN < 0 || paidN > dryN || priceN < 0 || checkCents === null || discountCents === null || wetN > selectedSource.bushels - settledWet(selectedSource) + 0.005) {
       setError('Check the settlement amounts. Wet bushels must fit the remaining delivered amount, dry bushels cannot exceed wet bushels, and paid bushels cannot exceed dry bushels. Dollar deductions must use cents.'); return
     }
+    let gross: number
+    try { gross = settlementGross(paidN, priceN) }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Check paid bushels and price.'); return }
+    if (Math.round(wetN * 100) / 100 !== wetN || Math.round(dryN * 100) / 100 !== dryN || checkCents + discountCents > gross) {
+      setError('Use up to two decimal places for bushels. Checkoff and discounts cannot exceed the gross amount.'); return
+    }
     const input = { sourceId, settledOn, dueOn, wetN, dryN, paidN, priceN, checkCents, discountCents, note: settlementNote.trim() || null }
     const signature = JSON.stringify(input)
-    const payload = stableRequest(settlementRequest, signature, () => ({ id: services.createGrainId(), farm_id: estimate.farm_id, grain_load_id: selectedSource.loadId, grain_contract_delivery_id: selectedSource.deliveryId, settled_on: settledOn, wet_bushels: wetN, dry_bushels: dryN, paid_bushels: paidN, shrink_bushels: wetN - dryN, price_dollars_per_bu: priceN, gross_cents: 0, checkoff_cents: checkCents, discounts_cents: discountCents, net_cents: 0, payment_due_on: dueOn || null, note: input.note, created_at: new Date().toISOString() }))
+    const payload = stableRequest(settlementRequest, signature, () => ({ id: services.createGrainId(), farm_id: estimate.farm_id, grain_load_id: selectedSource.loadId, grain_contract_delivery_id: selectedSource.deliveryId, settled_on: settledOn, wet_bushels: wetN, dry_bushels: dryN, paid_bushels: paidN, shrink_bushels: Math.round((wetN - dryN) * 100) / 100, price_dollars_per_bu: priceN, gross_cents: gross, checkoff_cents: checkCents, discounts_cents: discountCents, net_cents: gross - checkCents - discountCents, payment_due_on: dueOn || null, note: input.note, created_at: new Date().toISOString() }))
     submitLock.current = true; setBusy(true)
-    try { await services.grainRepository.saveSettlement!(payload); await onSaved(); settlementRequest.current = null; setWet(''); setDry(''); setPaidBushels(''); setSettlementNote('') }
+    try { await services.grainRepository.saveSettlement!(payload); await onSaved(); settlementRequest.current = null; setWet(''); setDry(''); setPaidBushels(''); setPrice(''); setCheckoff('0'); setDiscounts('0'); setDueOn(''); setSourceId(''); setSettlementNote('') }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Settlement did not save. Retry the same entry to safely finish it.') }
     finally { submitLock.current = false; setBusy(false) }
   }
@@ -113,11 +119,23 @@ export function GrainSettlements({ workspace, services, onSaved, estimate, canWr
   return <section className="grain-settlements" aria-labelledby="grain-settlements-title">
     <header><h2 id="grain-settlements-title">Settlements and delivery schedule</h2><p>Record scale settlements, track buyer payments, and review grain tasks and contract deliveries.</p></header>
     <dl className="grain-settlement-summary"><div><dt>Delivered</dt><dd>{summary.deliveredBushels.toLocaleString()} bu</dd></div><div><dt>Net settled</dt><dd>{dollars(summary.netCents)}</dd></div><div><dt>Payments received</dt><dd>{dollars(summary.paidCents)}</dd></div><div><dt>Receivable</dt><dd>{dollars(summary.receivableCents)}</dd></div><div><dt>Overdue</dt><dd>{dollars(summary.overdueCents)}</dd></div></dl>
+    {settlements.length > 0 && <details className="grain-history">
+      <summary>Settlement history ({settlements.length})</summary>
+      {settlements.map(row => {
+        const source = sources.find(item => item.loadId ? item.loadId === row.grain_load_id : item.deliveryId === row.grain_contract_delivery_id)
+        return <article key={row.id}><h4>{row.settled_on} · {source?.label}</h4>
+          <p>{row.wet_bushels} wet bu · {row.shrink_bushels} bu shrink · {row.dry_bushels} dry bu · {row.paid_bushels} paid bu at {row.price_dollars_per_bu}/bu</p>
+          <p>Gross {dollars(row.gross_cents)} · Checkoff {dollars(row.checkoff_cents)} · Discounts {dollars(row.discounts_cents)} · Net {dollars(row.net_cents)}</p>
+          <p>{dollars(row.net_cents - paidFor(row.id))} remaining {row.payment_due_on && <> · Due {row.payment_due_on}</>}</p>
+          {row.dry_bushels !== row.paid_bushels && <strong>Check the difference of {Math.round((row.dry_bushels - row.paid_bushels) * 100) / 100} bu between dry and paid quantities.</strong>}
+          {row.note && <p>{row.note}</p>}</article>
+      })}
+    </details>}
     {error && <p className="grain-settlement-error" role="alert">{error}</p>}
     <div className="grain-settlement-grid">
       <section><h3>Record a settlement</h3>{!writable && <p className="grain-settlement-note">Settlement entry is unavailable until this farm’s settlement capability and write access are enabled.</p>}<form onSubmit={recordSettlement}>
         <label>Delivered sale or contract delivery<select value={sourceId} onChange={(event) => setSourceId(event.target.value)} disabled={!writable}><option value="">Choose delivered grain</option>{availableSources.map((source) => <option key={source.id} value={source.id}>{source.label} · {(source.bushels - settledWet(source)).toLocaleString()} bu remaining</option>)}</select></label>
-        <div className="grain-settlement-fields"><label>Wet bushels<input type="number" min="0.01" step="0.01" value={wet} onChange={(event) => setWet(event.target.value)} disabled={!writable} required /></label><label>Dry bushels<input type="number" min="0.01" step="0.01" value={dry} onChange={(event) => setDry(event.target.value)} disabled={!writable} required /></label><label>Paid bushels<input type="number" min="0" step="0.01" value={paidBushels} onChange={(event) => setPaidBushels(event.target.value)} disabled={!writable} required /></label><label>Price per dry bu ($)<input type="number" min="0" step="0.0001" value={price} onChange={(event) => setPrice(event.target.value)} disabled={!writable} required /></label><label>Checkoff ($)<input inputMode="decimal" value={checkoff} onChange={(event) => setCheckoff(event.target.value)} disabled={!writable} /></label><label>Other discounts ($)<input inputMode="decimal" value={discounts} onChange={(event) => setDiscounts(event.target.value)} disabled={!writable} /></label><label>Settlement date<input type="date" value={settledOn} onChange={(event) => setSettledOn(event.target.value)} disabled={!writable} required /></label><label>Payment due date<input type="date" value={dueOn} onChange={(event) => setDueOn(event.target.value)} disabled={!writable} /></label></div>
+        <div className="grain-settlement-fields"><label>Wet bushels<input type="number" min="0.01" step="0.01" value={wet} onChange={(event) => setWet(event.target.value)} disabled={!writable} required /></label><label>Dry bushels<input type="number" min="0.01" step="0.01" value={dry} onChange={(event) => setDry(event.target.value)} disabled={!writable} required /></label><label>Paid bushels<input type="number" min="0" step="0.01" value={paidBushels} onChange={(event) => setPaidBushels(event.target.value)} disabled={!writable} required /></label><label>Price per paid bu ($)<input type="number" min="0" step="0.0001" value={price} onChange={(event) => setPrice(event.target.value)} disabled={!writable} required /></label><label>Checkoff ($)<input inputMode="decimal" value={checkoff} onChange={(event) => setCheckoff(event.target.value)} disabled={!writable} /></label><label>Other discounts ($)<input inputMode="decimal" value={discounts} onChange={(event) => setDiscounts(event.target.value)} disabled={!writable} /></label><label>Settlement date<input type="date" value={settledOn} onChange={(event) => setSettledOn(event.target.value)} disabled={!writable} required /></label><label>Payment due date<input type="date" value={dueOn} onChange={(event) => setDueOn(event.target.value)} disabled={!writable} /></label></div>
         <label>Note<input value={settlementNote} onChange={(event) => setSettlementNote(event.target.value)} maxLength={2000} disabled={!writable} /></label><button type="submit" disabled={!writable || busy || !selectedSource}>{busy ? 'Saving…' : 'Save settlement'}</button>
       </form></section>
       <section><h3>Record a buyer payment</h3><form onSubmit={recordPayment}>
@@ -126,10 +144,6 @@ export function GrainSettlements({ workspace, services, onSaved, estimate, canWr
       </form>
       <h4>Recorded payment history</h4>{payments.length === 0 ? <p>No payments recorded in this position.</p> : <div className="grain-settlement-history-wrap"><table className="grain-settlement-history"><thead><tr><th>Date</th><th>Buyer / settlement</th><th>Type</th><th>Amount</th><th>Note</th></tr></thead><tbody>{payments.slice().sort((a, b) => b.paid_on.localeCompare(a.paid_on)).map((payment) => { const settlement = settlementById.get(payment.grain_settlement_id); const source = settlement ? sources.find((row) => row.loadId === settlement.grain_load_id || row.deliveryId === settlement.grain_contract_delivery_id) : undefined; return <tr key={payment.id}><td>{payment.paid_on}</td><td>{source?.label ?? 'Settlement'}</td><td>{payment.payment_kind === 'advance' ? 'Advance' : 'Payment'}</td><td>{dollars(payment.amount_cents)}</td><td>{payment.note || '—'}</td></tr> })}</tbody></table></div>}</section>
     </div>
-    <div className="grain-settlement-grid grain-settlement-lists"><section><h3>Weekly tasks and reminders</h3>{tasks.length === 0 ? <p>No grain tasks or reminders.</p> : <ul>{tasks.map((task, index) => <li key={`${task.kind}:${task.date}:${index}`}><time dateTime={task.date ?? undefined}>{task.date ?? 'Date not set'}</time><span>{task.label}</span><small>{task.kind.replaceAll('_', ' ')}</small></li>)}</ul>}</section><section><h3>Delivery schedule</h3>{scopedContracts.length === 0 ? <p>No contracts in this position.</p> : <ul>{scopedContracts.map((contract) => { const deliveredBu = summary.contracts.find((row) => row.contractId === contract.id)?.deliveredBushels ?? 0; return <li key={contract.id}><time>{contract.delivery_start || 'Date open'}{contract.delivery_end ? ` – ${contract.delivery_end}` : ''}</time><span>{contract.buyer}: {deliveredBu.toLocaleString()} / {contract.bushels.toLocaleString()} bu delivered</span><small>{Math.max(0, contract.bushels - deliveredBu).toLocaleString()} bu remaining</small></li> })}</ul>}</section></div>
+    <div className="grain-settlement-grid grain-settlement-lists"><section><h3>Weekly tasks and reminders</h3>{tasks.length === 0 ? <p>No grain tasks or reminders.</p> : <ul>{tasks.map((task, index) => <li key={`${task.kind}:${task.date}:${index}`}><time dateTime={task.date ?? undefined}>{task.date ?? 'Date not set'}</time><span>{task.label}</span><small>{task.kind.replaceAll('_', ' ')}</small></li>)}</ul>}</section><section><h3>Delivery schedule</h3>{scopedContracts.length === 0 ? <p>No contracts in this position.</p> : <ul>{scopedContracts.slice().sort((a,b) => (a.delivery_end ?? '9999').localeCompare(b.delivery_end ?? '9999')).map((contract) => { const deliveredBu = summary.contracts.find((row) => row.contractId === contract.id)?.deliveredBushels ?? 0; return <li key={contract.id}><time>{contract.delivery_start || 'Date open'}{contract.delivery_end ? ` – ${contract.delivery_end}` : ''}</time><span>{contract.buyer}: {deliveredBu.toLocaleString()} / {contract.bushels.toLocaleString()} bu delivered</span><small>{Math.max(0, contract.bushels - deliveredBu).toLocaleString()} bu remaining</small></li> })}</ul>}</section></div>
   </section>
-}
-
-function isDirectSale(load: GrainLoad, scope: PositionScope): boolean {
-  return load.farm_id === scope.farm_id && load.crop_year === scope.crop_year && load.commodity_id === scope.commodity_id && !load.voided_at && load.destination_kind === 'buyer' && (load.sale_kind === 'sale' || load.sale_kind === 'delayed_pricing') && (scope.operating_entity_id === null && scope.enterprise_label === null)
 }

@@ -14,8 +14,6 @@ function rows(data: unknown, error: { message: string } | null): unknown[] { if 
  * slices stay inside PostgREST's cap, and the per-commodity slice is at most two rows per commodity. */
 export const RECENT_CASH_BID_LIMIT = 750
 export const MANUAL_CASH_BID_LIMIT = 250
-/** LD-1: the newest tickets. A farm hauling hard writes these faster than any other grain row. */
-export const RECENT_GRAIN_LOAD_LIMIT = 500
 /** LD-2 repair: the harvest figure SUMS its rows, so a display cap would understate it silently and
  * "Use load total" would overwrite a typed harvest with a partial total. This bound is generous
  * enough for a season's tickets. The read pages (readAllPages) and stops only once it holds every ticket
@@ -268,8 +266,12 @@ export class SupabaseGrainDataGateway implements GrainDataGateway {
     const bucket = supabase.storage.from('farm-rx-grain-contracts')
     const uploaded = await bucket.upload(path, file, { contentType: file.type, upsert: false })
     if (uploaded.error) throw uploaded.error
-    const metadata = await bindFarmOperationRequest(supabase.from('grain_contract_attachments').upsert({ id: attachmentId, farm_id: farmId, grain_contract_id: contractId, object_path: path, file_name: file.name.slice(0, 255), content_type: file.type, size_bytes: file.size }, { onConflict: 'grain_contract_id' }).select('*').single(), context)
-    if (metadata.error) { await bucket.remove([path]); throw metadata.error }
+    const metadata = await bindFarmOperationRequest(supabase.from('grain_contract_attachments').insert({ id: attachmentId, farm_id: farmId, grain_contract_id: contractId, object_path: path, file_name: file.name.slice(0, 255), content_type: file.type, size_bytes: file.size }).select('*').single(), context)
+    if (metadata.error) {
+      // A lost response may hide a committed insert. Only discard our upload on a confirmed conflict.
+      if (metadata.error.code === '23505') await bucket.remove([path])
+      throw metadata.error
+    }
     return row(metadata.data, null)
   }
   async getContractAttachmentUrl(farmId: string, contractId: string, context: FarmOperationContext) {

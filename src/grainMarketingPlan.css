@@ -18,6 +18,7 @@
 .grain-lender-report-toolbar { flex-wrap: wrap; }
 .grain-lender-report dd { overflow-wrap: anywhere; }
 @media print {
+  .grain-lender-report, .grain-lender-report * { visibility: visible; }
   body:has(.grain-lender-report) :not(:has(.grain-lender-report), .grain-lender-report, .grain-lender-report *) { display: none !important; }
   body:has(.grain-lender-report), body :has(.grain-lender-report), .grain-lender-report, .grain-lender-report .table-scroll {
     display: block !important; width: auto; height: auto; min-height: 0; max-height: none; max-width: none;

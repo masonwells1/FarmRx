@@ -1370,11 +1370,10 @@ export function foundationStaticGuard(root = process.cwd()) {
   }
   // Bounded and newest-first, so a hauling season cannot push the current tickets past PostgREST's cap.
   {
-    // Two reads of grain_loads are bounded now: the workspace's recent tickets and LD-2's harvest
-    // contributions. Counting rather than merely finding one is the point -- with a single
-    // requireText, dropping the bound from either read still left the other to satisfy it.
+    // Retain every ticket for settlements, page the read, and cap only the newest-first display.
     const gateway = read(root, 'src/data/SupabaseGrainDataGateway.ts')
-    requireText(errors, gateway, '.limit(RECENT_GRAIN_LOAD_LIMIT)', 'ld1:the-newest-tickets-are-the-ones-loaded')
+    requireText(errors, gateway, "readAllPages((afterId) => afterIdPage(supabase.from('grain_loads').select('*', { count: 'exact' }).eq('farm_id', farmId), afterId)).then((result) => ({ ...result, data: sortRows(result.data, [['load_date', 'desc'], ['created_at', 'desc'], ['id', 'desc']])", 'ld1:the-newest-tickets-are-the-ones-loaded')
+    requireText(errors, read(root, 'src/GrainModule.tsx'), 'workspace.grain_loads.filter(row => viewYear == null || viewYear === row.crop_year).slice(0, 500)', 'ld1:the-newest-tickets-are-the-ones-loaded')
     // The harvest read is a SUM, not a display list, so it does not share the display cap. It reads
     // past its own bound (readAllPages stops only after MORE than it) precisely so a truncated answer
     // can be told from a full one: a figure that is quietly short would let "Use load total"

@@ -1,3 +1,4 @@
+import { settlementGross } from './settlementSummary'
 import { amendPreview, type Amendment } from './grainAmendments'
 import type { FieldsRepository } from './fields'
 import { isLotMovementSuperseded } from './committedFree'
@@ -348,13 +349,7 @@ export class MockGrainRepository implements GrainRepository {
       voided_at: null, void_reason: null,
       created_at: stamp, updated_at: stamp,
     }
-    // And only now the replay comparison, field for field as save_grain_load makes it: the same
-    // fifteen columns, in the same order, against the load that would have been written. Equal
-    // means the earlier call committed and only its response was lost, so the ticket comes back.
-    // Anything else is one id spent on two different loads, which is a bug rather than a retry.
-    //
-    // This is written out rather than deferred because the server's definition of "different" is
-    // written out too -- I had recorded it as unknowable without checking, which it was not.
+    // A lost-response retry must match all of the original ticket fields.
     if (existing) {
       const same = existing.farm_id === saved.farm_id
         && existing.load_date === saved.load_date
@@ -368,6 +363,15 @@ export class MockGrainRepository implements GrainRepository {
         && existing.commodity_id === saved.commodity_id
         && existing.crop_year === saved.crop_year
         && existing.net_bushels === saved.net_bushels
+        && existing.truck_equipment_id === saved.truck_equipment_id
+        && existing.truck_name === saved.truck_name
+        && existing.gross_lbs === saved.gross_lbs
+        && existing.tare_lbs === saved.tare_lbs
+        && existing.moisture_pct === saved.moisture_pct
+        && existing.ticket_number === saved.ticket_number
+        && existing.photo_path === saved.photo_path
+        && existing.notes === saved.notes
+        && (existing.sale_kind ?? null) === saved.sale_kind
         && existing.effect_bin_out === saved.effect_bin_out
         && existing.effect_bin_in === saved.effect_bin_in
         && existing.effect_contract_delivery === saved.effect_contract_delivery
@@ -413,20 +417,21 @@ export class MockGrainRepository implements GrainRepository {
     if ((value.grain_load_id === null) === (value.grain_contract_delivery_id === null)) throw new Error('Choose one sale or contract delivery.')
     const sourceLoad = value.grain_load_id ? workspace.grain_loads.find((row) => row.id === value.grain_load_id && row.voided_at === null && (row.sale_kind === 'sale' || row.sale_kind === 'delayed_pricing')) : null
     const sourceDelivery = value.grain_contract_delivery_id ? workspace.grain_contract_deliveries.find((row) => row.id === value.grain_contract_delivery_id) : null
-    const sourceId = value.grain_load_id ?? value.grain_contract_delivery_id!
+    if (sourceLoad && (sourceLoad.destination_kind !== 'buyer' || (sourceLoad.sale_kind !== 'sale' && sourceLoad.sale_kind !== 'delayed_pricing'))) throw new Error('Only a buyer sale can be settled here.')
     const used = rows.filter((row) => row.grain_load_id === value.grain_load_id && value.grain_load_id !== null || row.grain_contract_delivery_id === value.grain_contract_delivery_id && value.grain_contract_delivery_id !== null).reduce((sum,row)=>sum+row.wet_bushels,0)
     const limit = sourceLoad?.net_bushels ?? sourceDelivery?.bushels
     if ((!sourceLoad && !sourceDelivery) || limit === undefined || used + value.wet_bushels > limit + 0.000001 || value.dry_bushels > value.wet_bushels || value.paid_bushels > value.dry_bushels) throw new Error('Settlement is over the remaining delivered bushels.')
-    const saved = { ...value, shrink_bushels: value.wet_bushels - value.dry_bushels, gross_cents: Math.round(value.paid_bushels * value.price_dollars_per_bu * 100), net_cents: Math.round(value.paid_bushels * value.price_dollars_per_bu * 100) - value.checkoff_cents - value.discounts_cents, created_at: new Date().toISOString() }
+    const gross = settlementGross(value.paid_bushels, value.price_dollars_per_bu)
+    const saved = { ...value, shrink_bushels: Math.round((value.wet_bushels - value.dry_bushels) * 100) / 100, gross_cents: gross, net_cents: gross - value.checkoff_cents - value.discounts_cents }
     if (saved.net_cents < 0) throw new Error('Deductions cannot exceed the settlement.')
-    persist({ ...grainSlice(workspace), grain_settlements: [saved, ...rows] }); void sourceId; return saved
+    persist({ ...grainSlice(workspace), grain_settlements: [saved, ...rows] }); return saved
   }
   async saveSettlementPayment(value: import('./grain').GrainSettlementPayment) {
     const workspace = await load(this.fieldsRepository); const rows = workspace.grain_settlement_payments ?? []; const settlements = workspace.grain_settlements ?? []
     const existing = rows.find((row) => row.id === value.id); if (existing) { if (JSON.stringify(existing) === JSON.stringify(value)) return existing; throw new Error('FARM_RX_PAYMENT_ID_REUSED') }
     const settlement = settlements.find((row) => row.id === value.grain_settlement_id); const paid = rows.filter((row)=>row.grain_settlement_id===value.grain_settlement_id).reduce((sum,row)=>sum+row.amount_cents,0)
     if (!settlement || paid + value.amount_cents > settlement.net_cents) throw new Error('Payment exceeds the settlement balance.')
-    const saved = { ...value, created_at: new Date().toISOString() }; persist({ ...grainSlice(workspace), grain_settlement_payments: [saved, ...rows] }); return saved
+    const saved = { ...value }; persist({ ...grainSlice(workspace), grain_settlement_payments: [saved, ...rows] }); return saved
   }
   async voidLoad(loadId: string, reason: string): Promise<LoadVoidResult> {
     const problem = validateLoadVoidReason(reason)

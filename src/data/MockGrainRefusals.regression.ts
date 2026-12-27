@@ -65,7 +65,10 @@ await fresh()
 {
   const contractId = seed(601)
   const assignment = fields.crop_assignments.find((row) => row.commodity_id === 'corn_yellow' && row.crop_year === year) ?? fields.crop_assignments[0]!
-  await repo.saveLoad(uid(2), draft({ origin_kind: 'field', origin_crop_assignment_id: assignment.id, destination_kind: 'contract', destination_grain_contract_id: contractId, destination_buyer: '' }))
+  const ticket = draft({ origin_kind: 'field', origin_crop_assignment_id: assignment.id, destination_kind: 'contract', destination_grain_contract_id: contractId, destination_buyer: '' })
+  await repo.saveLoad(uid(2), ticket)
+  await repo.saveLoad(uid(2), ticket)
+  await refused(() => repo.saveLoad(uid(2), { ...ticket, notes:'changed ticket' }), 'FARM_RX_LOAD_ID_REUSED', 'replay with changed notes')
   const voided = await repo.voidLoad(uid(2), 'wrong truck')
   assert(voided.status === 'voided', 'A load with no effects voids.')
   const workspace = await data()
