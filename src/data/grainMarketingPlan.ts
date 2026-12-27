@@ -1,0 +1,72 @@
+import type { GrainContract, MarketingPlanTarget } from './grain'
+import { finalCashPrice } from './grainPosition'
+
+export function marketingCalendar(cropYear: number) {
+  return Array.from({ length: 36 }, (_, index) => {
+    const date = new Date(Date.UTC(cropYear - 1, index, 1)).toISOString().slice(0, 10)
+    return date
+  })
+}
+
+export function targetForMarketingMonth<T extends { target_month: string }>(targets: T[], month: string) {
+  return targets.find((target) => target.target_month === month)
+}
+
+export function replaceCalendarYearTargets<T extends { target_month: string }>(existing: T[], cropYear: number, replacement: T[]) {
+  return [...existing.filter((target) => Number(target.target_month.slice(0, 4)) !== cropYear), ...replacement]
+}
+
+export function marketingPlanRows(cropYear: number, production: number, targets: MarketingPlanTarget[], contracts: GrainContract[]) {
+  const months = marketingCalendar(cropYear)
+  let cumulativePlan = 0
+  let cumulativeActual = 0
+  const rows = months.map((targetMonth) => {
+    const target = targets.find((item) => item.target_month === targetMonth)
+    const targetPct = target?.target_pct_of_production ?? 0
+    cumulativePlan += targetPct
+    const actualContracts = contracts.filter((contract) => contract.sale_date?.slice(0, 7) === targetMonth.slice(0, 7))
+    const actualBushels = actualContracts.reduce((sum, contract) => sum + contract.bushels, 0)
+    cumulativeActual += actualBushels
+    const pricedRevenue = actualContracts.reduce((sum, contract) => sum + (finalCashPrice(contract) ?? 0) * contract.bushels, 0)
+    const cumulativePlanBushels = production * cumulativePlan / 100
+    return { targetMonth, targetPct, plannedBushels: production * targetPct / 100, cumulativePlanPct: Number(cumulativePlan.toFixed(2)), cumulativePlanBushels, actualBushels, cumulativeActualBushels: cumulativeActual, planShortfallBushels: Math.max(0, cumulativePlanBushels - cumulativeActual), pricedRevenue }
+  })
+  const datedBushels = contracts.filter((contract) => !!contract.sale_date).reduce((sum, contract) => sum + contract.bushels, 0)
+  const unknownDateBushels = contracts.filter((contract) => !contract.sale_date).reduce((sum, contract) => sum + contract.bushels, 0)
+  const outsideWindowBushels = contracts.filter((contract) => !!contract.sale_date && !months.some((month) => month.slice(0, 7) === contract.sale_date!.slice(0, 7))).reduce((sum, contract) => sum + contract.bushels, 0)
+  const pricedRevenue = contracts.reduce((sum, contract) => sum + (finalCashPrice(contract) ?? 0) * contract.bushels, 0)
+  return { rows, datedBushels, unknownDateBushels, outsideWindowBushels, pricedRevenue }
+}
+
+export function averagePriceNeeded(production: number, plantedAcres: number | null, breakevenPerBu: number | null, pricedRevenue: number, contractedBushels: number, profitPerAcre = 0) {
+  const remainingBushels = production - contractedBushels
+  if (breakevenPerBu === null || !Number.isFinite(breakevenPerBu) || remainingBushels <= 0 || !Number.isFinite(pricedRevenue) || !Number.isFinite(contractedBushels) || !Number.isFinite(profitPerAcre)) return null
+  if (profitPerAcre !== 0 && (plantedAcres === null || !Number.isFinite(plantedAcres) || plantedAcres <= 0)) return null
+  return (breakevenPerBu * production + profitPerAcre * (plantedAcres ?? 0) - pricedRevenue) / remainingBushels
+}
+
+export type LenderReportTotals = { committedBushels: number; inBinBushels: number; deliveredUnpricedBushels: number; grossCents?: number; deductionsCents?: number; netCents?: number; paidCents?: number; receivableCents?: number; overdueCents?: number }
+
+export function lenderReportCsv(label: string, cropYear: number, production: number, plan: ReturnType<typeof marketingPlanRows>, totals?: LenderReportTotals) {
+  const cell = (value: string | number) => {
+    const text = String(value)
+    const safeText = typeof value === 'string' && /^[=+\-@\t\r]/.test(text) ? `'${text}` : text
+    return `"${safeText.replaceAll('"', '""')}"`
+  }
+  const lines = [
+    ['Farm Rx grain position', label],
+    ['Crop year', cropYear],
+    ['Production basis', 'Current projected or actual production estimate'],
+    ['Production bushels', production],
+    ['Dated contracted bushels', plan.datedBushels],
+    ...(totals ? [['Undelivered contractual bushels', totals.committedBushels], ['In-bin bushels', totals.inBinBushels], ['Delivered without a final price', totals.deliveredUnpricedBushels]] : []),
+    ['Contracts with no sale date (excluded from monthly actuals)', plan.unknownDateBushels],
+    ['Contracts outside displayed calendar (excluded from monthly actuals)', plan.outsideWindowBushels],
+    ['Priced contract value only (not settlement or payment)', plan.pricedRevenue],
+    ...(totals?.grossCents !== undefined ? [['Settled gross (cents)', totals.grossCents], ['Settlement deductions (cents)', totals.deductionsCents ?? 0], ['Settled net (cents)', totals.netCents ?? 0], ['Payments recorded (cents)', totals.paidCents ?? 0], ['Receivable balance (cents)', totals.receivableCents ?? 0], ['Overdue receivable (cents)', totals.overdueCents ?? 0]] : []),
+    [],
+    ['Sale month', 'Plan %', 'Plan bushels', 'Cumulative plan bushels', 'Dated contracted bushels', 'Cumulative dated contracted bushels', 'Bushels short of plan', 'Priced value'],
+    ...plan.rows.map((row) => [row.targetMonth.slice(0, 7), row.targetPct, row.plannedBushels, row.cumulativePlanBushels, row.actualBushels, row.cumulativeActualBushels, row.planShortfallBushels, row.pricedRevenue]),
+  ]
+  return lines.map((line) => line.map((value) => cell(value ?? '')).join(',')).join('\r\n')
+}

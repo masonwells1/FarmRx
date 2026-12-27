@@ -402,7 +402,7 @@ export function foundationStaticGuard(root = process.cwd()) {
   const artifactStaticSource = read(root, 'scripts/foundation-static-guards.mjs')
   const artifactMutationSource = read(root, 'scripts/verify-foundation-mutations.mjs')
   if ((artifactStaticSource.split(artifactStaticBegin).length - 1) !== 1 || (artifactStaticSource.split(artifactStaticEnd).length - 1) !== 1) errors.push('artifact:soil-static-proof-span')
-  if ((artifactMutationSource.split(artifactMutationBegin).length - 1) !== 1 || (artifactMutationSource.split(artifactMutationEnd).length - 1) !== 1 || !artifactMutationSource.includes('const expectedMutationCount = 406')) errors.push('artifact:soil-mutation-proof')
+  if ((artifactMutationSource.split(artifactMutationBegin).length - 1) !== 1 || (artifactMutationSource.split(artifactMutationEnd).length - 1) !== 1 || !artifactMutationSource.includes('const expectedMutationCount = 407')) errors.push('artifact:soil-mutation-proof')
   for (const marker of ['artifactDiscoveryMutations.length !== 36', 'artifactReplacementMutations.length !== 19', 'artifactOmissionMutations.length !== 3', 'SOIL_ARTIFACT_MUTATION_MATRIX_PASS discovery=36 artifact=19 omission=3', 'FAKETIME_ARTIFACT_REPLACEMENT_GIT_AST_CHILD_PROOF_PASS']) {
     if (!artifactMutationSource.includes(marker) && !artifactSources[5].includes(marker)) errors.push('artifact:soil-mutation-proof')
   }
@@ -577,6 +577,8 @@ export function foundationStaticGuard(root = process.cwd()) {
   // GL-2 narrowed GL-004 here: the plan-target confirm keeps its feed fence (exactly one), while the
   // marketing-rule re-check deliberately admits feed rows through the shared selection below.
   if ((deliverGrainAlert.match(/\.is\('feed_source',null\)/g) ?? []).length !== 1) errors.push('mars-feed:alert-recheck-ignores-feed')
+  requireText(errors, deliverGrainAlert, ".select('id,target_price,commodity_id,farm_id,crop_year')", 'grain:legacy-target-crop-year-read')
+  requireText(errors, deliverGrainAlert, "admin.rpc('cash_bid_eligible_for_crop_year',{p_commodity_id:target.commodity_id,p_crop_year:target.crop_year,p_bid_date:bid.bid_date,p_delivery_start:bid.delivery_start,p_delivery_end:bid.delivery_end})", 'grain:legacy-target-crop-year-check')
 
   // GL-2: crop-year eligibility decides which bid may satisfy a rule, in SQL and in the browser, and
   // the two copies of the marketing-year start are pinned to each other here so neither moves alone.

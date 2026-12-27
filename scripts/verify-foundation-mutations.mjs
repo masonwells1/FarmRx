@@ -5,7 +5,7 @@ import { foundationStaticGuard } from './foundation-static-guards.mjs'
 
 const root = resolve(process.cwd())
 const temporary = mkdtempSync(join(tmpdir(), 'farmrx-foundation-mutations-'))
-const expectedMutationCount = 406
+const expectedMutationCount = 407
 let mutationCount = 0
 const artifactStaticBegin = '// SOIL_' + 'ARTIFACT_STATIC_GUARD_BEGIN'
 const artifactStaticEnd = '// SOIL_' + 'ARTIFACT_STATIC_GUARD_END'
@@ -592,6 +592,9 @@ try {
   reset()
   mutate('supabase/functions/deliver-grain-alert/index.ts', (source) => source.replace(".eq('farm_id',farmId).is('feed_source',null).maybeSingle()", ".eq('farm_id',farmId).maybeSingle()"))
   detected('MARS feed row can confirm a plan-target alert on the server', 'mars-feed:alert-recheck-ignores-feed')
+  reset()
+  mutate('supabase/functions/deliver-grain-alert/index.ts', (source) => source.replace("p_crop_year:target.crop_year", "p_crop_year:target.crop_year-1"))
+  detected('Legacy plan-target alerts can be checked against the wrong crop year', 'grain:legacy-target-crop-year-check')
   reset()
   // GL-2: crop-year eligibility, its two mirrored copies, and the split between valuation and alerting.
   mutate('supabase/migrations/20260920160000_gl2_alert_crop_year_eligibility.sql', (source) => source.replace("where crop_family = 'wheat'", "where crop_family = 'barley'"))

@@ -5,12 +5,34 @@ import { ActualVsPlan, Bins, ContractActions, ContractEntry, deliveryDefaultEsti
 import { SaveReceipt } from './components/SaveReceipt'
 import { ConfirmDialogHost } from './components/ConfirmDialog'
 import { fieldsSeedForRegression } from './data/MockFieldsRepository'
-import { basisCentsPrompt, recordedBinLots, type BinTransaction, type FirmOffer, type GrainBin, type GrainContract, type GrainContractDelivery, type GrainLoad, type GrainServices, type GrainWorkspace, type ProductionEstimate } from './data/grain'
+import { basisCentsPrompt, recordedBinLots, type BinTransaction, type FirmOffer, type GrainBin, type GrainContract, type GrainContractDelivery, type GrainLoad, type GrainServices, type GrainWorkspace, type MarketingPlanTarget, type ProductionEstimate } from './data/grain'
 import { setSaveReceipt, useSaveReceipt } from './lib/saveReceipt'
+import { averagePriceNeeded, lenderReportCsv, marketingCalendar, marketingPlanRows, replaceCalendarYearTargets, targetForMarketingMonth } from './data/grainMarketingPlan'
 
 function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message) }
 const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const stamp = '2026-10-01T00:00:00.000Z'
+{
+  const calendar = marketingCalendar(2026)
+  assert(calendar.length === 36 && calendar[0] === '2025-01-01' && calendar.at(-1) === '2027-12-01' && calendar.includes('2025-02-01') && calendar.includes('2027-10-01'), `The sale window includes all months in the crop year and adjacent years: ${calendar[0]} to ${calendar.at(-1)}`)
+  const oldOctober = { target_month: '2026-10-01', target_pct_of_production: 10 } as MarketingPlanTarget
+  const nextOctober = { ...oldOctober, id: 'next', target_month: '2027-10-01', target_pct_of_production: 20 }
+  assert(targetForMarketingMonth([oldOctober, nextOctober], '2026-10-01') === oldOctober && targetForMarketingMonth([oldOctober, nextOctober], '2027-10-01') === nextOctober, 'The plan grid matches both month and calendar year.')
+  const replacement = { ...oldOctober, target_month: '2026-03-01', target_pct_of_production: 5 }
+  const replaced = replaceCalendarYearTargets([oldOctober, nextOctober], 2026, [replacement])
+  assert(replaced.length === 2 && replaced.includes(replacement) && replaced.includes(nextOctober), 'Replacing one calendar year preserves targets in adjacent years.')
+  const sale = { id: uid(980), farm_id: uid(1), crop_year: 2026, commodity_id: 'corn', operating_entity_id: null, enterprise_label: null, contract_type: 'forward_cash', buyer: 'Elevator', bushels: 100, cash_price: 5, premium_cents_per_bu: 0, sale_date: '2026-10-15' } as GrainContract
+  const unknown = { ...sale, id: uid(981), bushels: 50, sale_date: null }
+  const rows = marketingPlanRows(2026, 1_000, [oldOctober, nextOctober], [sale, unknown])
+  const oct = rows.rows.find((row) => row.targetMonth === '2026-10-01')!
+  assert(oct.targetPct === 10 && oct.actualBushels === 100 && oct.cumulativeActualBushels === 100 && rows.rows.find((row) => row.targetMonth === '2027-10-01')?.planShortfallBushels === 200 && rows.unknownDateBushels === 50, `The plan compares only dated sales in the matching year, reports shortfalls and calls out unknown dates: ${JSON.stringify({ oct, unknown: rows.unknownDateBushels })}`)
+  assert(Math.abs((averagePriceNeeded(1_000, 100, 4, 500, 100, 25) ?? 0) - 20 / 3) < 0.000001 && averagePriceNeeded(1_000, 100, 4, 500, 1_000) === null, 'Needed prices account for priced contract value, per-acre goals and no remaining bushels.')
+  const csv = lenderReportCsv('Corn', 2026, 1_000, rows)
+  assert(csv.includes('Contracts with no sale date') && csv.includes('2026-10') && csv.includes('not settlement or payment'), 'The lender export discloses missing-date and payment assumptions.')
+  const settlementCsv = lenderReportCsv('Corn', 2026, 1_000, rows, { committedBushels: 800, inBinBushels: 900, deliveredUnpricedBushels: 100, grossCents: 50000, deductionsCents: 500, netCents: 49500, paidCents: 40000, receivableCents: 9500, overdueCents: 1000 })
+  assert(settlementCsv.includes('Undelivered contractual bushels') && settlementCsv.includes('"Receivable balance (cents)"') && settlementCsv.includes('"9500"'), 'The lender export preserves inventory and settlement totals in the stored integer-cent units.')
+  assert(lenderReportCsv('=SUM(A1:A2)', 2026, 1_000, rows).includes("'=SUM(A1:A2)"), 'Text from a farm name is escaped before opening the CSV in a spreadsheet.')
+}
 const win = new Window({ url: 'http://farmrx.test/grain' })
 Object.assign(globalThis, { React, window: win, document: win.document, HTMLElement: win.HTMLElement, HTMLInputElement: win.HTMLInputElement, Node: win.Node, Event: win.Event, InputEvent: win.InputEvent, MouseEvent: win.MouseEvent, IS_REACT_ACT_ENVIRONMENT: true })
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: win.navigator })
@@ -216,7 +238,7 @@ async function click(element: HTMLElement) { await act(async () => { element.cli
   const submit = async () => { const save = button(container, 'Save target'); await act(async () => { save.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await flush() }) }
   try {
     await render('decimals', {})
-    assert(container.querySelector('.modal-heading .eyebrow')?.textContent === 'Nov plan', 'The month editor eyebrow names the month only; the heading already carries the crop year.')
+    assert(container.querySelector('.modal-heading .eyebrow')?.textContent === `Nov ${scope.crop_year} plan`, 'The month editor names its calendar year.')
     assert(control(container, 'Cash price target').getAttribute('step') === 'any', 'The cash target box must take quarter-cent prices.')
     await change(control(container, 'Target % of production'), '40.4'); await submit()
     assert(container.textContent?.includes('Your plan would add up to 100.4% of the crop.') && saves.length === 0, '60% + 40.4% must read 100.4%, not a rounded 100%.')
@@ -361,7 +383,7 @@ async function click(element: HTMLElement) { await act(async () => { element.cli
     await show(createElement(PlanStatus, { estimate, workspace: { ...workspace, grain_bins: [bin], bin_transactions: [stored] } }))
     assert(container.textContent?.includes(`1,000.50 bu of the ${year} crop in bins`), `The plan status shows the lot to the cent: ${container.textContent}`)
     await show(createElement(ActualVsPlan, { estimate, workspace: { ...workspace, marketing_plan_targets: [target(null)], grain_contracts: [sale] } }))
-    assert(container.querySelector('tfoot')?.textContent?.startsWith('Contracted so far1,000.50 bu ('), `Contracted so far shows the contracts to the cent: ${container.querySelector('tfoot')?.textContent}`)
+    assert(container.querySelector('tfoot')?.textContent?.startsWith('Contracted total1,000.50 bu (') && container.textContent?.includes('1,000.50 contracted bushels have no sale date'), `The date-aware total keeps the contract cents and calls out missing dates: ${container.querySelector('tfoot')?.textContent}`)
 
     // #25/#33/#29: one card. The cash target and break-even are shown to the quarter cent everywhere on it, and the harvest
     // total at the precision of the load figure beside it.

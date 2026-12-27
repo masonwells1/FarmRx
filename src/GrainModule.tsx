@@ -18,6 +18,7 @@ import { getModuleSyncStatus, subscribeSyncStatus, type SyncState } from "./data
 import { useOptionalFarmAccess } from "./auth/FarmAccessContext";
 import { canEditFarmModule } from "./auth/farmContext";
 import { normalizeGrainSaleLimit, stableGrainSaleLimitId } from "./data/grainSettings";
+import { averagePriceNeeded, lenderReportCsv, marketingCalendar, marketingPlanRows, replaceCalendarYearTargets, targetForMarketingMonth } from "./data/grainMarketingPlan";
 // `base` is the row the editing session started from (the version the commit sends, so a row changed elsewhere conflicts);
 // `sent` is the last value this browser saved for the scope, kept so a replayed row of this browser's own is recognised.
 type SaleLimitDraft = { key: string; value: number | null; base: { id: string; updated_at: string } | null; sent?: number | null };
@@ -460,6 +461,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
   const [filterYear, setFilterYear] = useState<number | null>(null);
   const [editingTarget, setEditingTarget] = useState<{
     month: number;
+    year: number;
     target?: MarketingPlanTarget;
   } | null>(null);
   const [planError, setPlanError] = useState("");
@@ -933,7 +935,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
       : {
           id: services.createGrainId(),
           ...selectedScope,
-          target_month: `${selectedScope.crop_year}-${String(editingTarget.month).padStart(2, "0")}-01`,
+          target_month: `${editingTarget.year}-${String(editingTarget.month).padStart(2, "0")}-01`,
           target_pct_of_production: values.pct,
           target_price: values.price,
           breakeven_relative_pct: values.relativePct,
@@ -982,15 +984,16 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
   const applyTemplate = async (template: Template) => {
     if (!planLock.current.acquire()) return;
     const existing = scopeRows(workspace.marketing_plan_targets, selectedScope);
+    const selectedYearTargets = existing.filter((row) => Number(row.target_month.slice(0, 4)) === selectedScope.crop_year);
     // Template months carry no cash target, breakeven % or deadline, so any the farmer set go with the months they replace.
-    const losesDetails = existing.some((row) => row.target_price !== null || row.breakeven_relative_pct !== null || row.deadline !== null);
-    if (existing.length && !(await confirmDialog({ title: `Replace the plan for ${selectedScopeLabel}?`, body: `This replaces the ${existing.length === 1 ? "1 month" : `${existing.length} months`} you have set with the ${templates[template].name} template (${templates[template].total}% of the crop).${losesDetails ? " Cash targets and deadlines on those months are removed too." : ""} Contracts are not changed.`, confirmLabel: "Replace plan", destructive: true }))) {
+    const losesDetails = selectedYearTargets.some((row) => row.target_price !== null || row.breakeven_relative_pct !== null || row.deadline !== null);
+    if (selectedYearTargets.length && !(await confirmDialog({ title: `Replace the ${selectedScope.crop_year} calendar-year targets?`, body: `This replaces the ${selectedYearTargets.length === 1 ? "1 month" : `${selectedYearTargets.length} months`} you have set for ${selectedScope.crop_year} with the ${templates[template].name} template (${templates[template].total}% of the crop).${existing.length > selectedYearTargets.length ? " Targets in other calendar years stay in place." : ""}${losesDetails ? " Cash targets and deadlines on those months are removed too." : ""} Contracts are not changed.`, confirmLabel: "Replace plan", destructive: true }))) {
       planLock.current.release();
       return;
     }
     setPlanNotice("");
     const timestamp = new Date().toISOString();
-    const targets = templates[template].schedule.map(([month, pct]) => ({
+    const targets = [...existing.filter((row) => Number(row.target_month.slice(0, 4)) !== selectedScope.crop_year), ...templates[template].schedule.map(([month, pct]) => ({
       id: services.createGrainId(),
       ...selectedScope,
       target_month: `${selectedScope.crop_year}-${String(month).padStart(2, "0")}-01`,
@@ -1003,12 +1006,9 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
       notes: null,
       created_at: timestamp,
       updated_at: timestamp,
-    }));
+    }))];
     try {
-      await services.grainRepository.replaceMarketingPlanTargets(
-        selectedScope,
-        targets,
-      );
+      await services.grainRepository.replaceMarketingPlanTargets(selectedScope, replaceCalendarYearTargets(existing, selectedScope.crop_year, targets));
       setPlanError("");
       setPlanNotice(planSavedNotice());
       await refresh();
@@ -1171,28 +1171,23 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
             {planNotice && (
               <p role="status" className={`save-receipt ${planNotice === "Plan saved." ? "save-receipt-saved" : "save-receipt-queued-offline"} plan-notice`}>{planNotice}</p>
             )}
+            <p className="plan-window-note">Plan window · January {selectedScope.crop_year - 1} through December {selectedScope.crop_year + 1}</p>
             <div className="month-grid">
-              {months.map((month, index) => {
-                const number = index + 1;
-                const target = scopeRows(
-                  workspace.marketing_plan_targets,
-                  selectedScope,
-                ).find(
-                  (item) => Number(item.target_month.slice(5, 7)) === number,
-                );
+              {marketingCalendar(selectedScope.crop_year).map((targetMonth) => {
+                const target = targetForMarketingMonth(scopeRows(workspace.marketing_plan_targets, selectedScope), targetMonth);
                 return (
                   <button
                     className={`month-cell${target ? " planned" : ""}`}
                     type="button"
-                    key={month}
+                    key={targetMonth}
                     disabled={!canWriteSettings}
                     onClick={() => {
                       setPlanNotice("");
                       setPlanError("");
-                      setEditingTarget({ month: number, target });
+                      setEditingTarget({ month: Number(targetMonth.slice(5, 7)), year: Number(targetMonth.slice(0, 4)), target });
                     }}
                   >
-                    <span>{month}</span>
+                    <span>{monthLabel(targetMonth)}</span>
                     <strong>
                       {target ? `${target.target_pct_of_production}%` : "—"}
                     </strong>
@@ -1216,7 +1211,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
             )}
             <PlanStatus estimate={selectedEstimate} workspace={workspace} />
           </section>
-          <ActualVsPlan estimate={selectedEstimate} workspace={workspace} />
+          <ActualVsPlan estimate={selectedEstimate} workspace={workspace} services={services} />
         </>
       )}
       {/* A sale-limit error already shows under the box on its card, so it is not repeated down here. */}
@@ -1419,6 +1414,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
       {editingTarget && (
         <TargetEditor
           month={editingTarget.month}
+          year={editingTarget.year}
           commodity={selectedScopeLabel}
           target={editingTarget.target}
           scope={selectedScope}
@@ -3593,14 +3589,15 @@ export function PlanStatus({
   const today = planDateFor(new Date(), workspace.fields.farm.time_zone);
   const targets = scopeRows(workspace.marketing_plan_targets, scope);
   const targetPct = plannedPercentThroughDate(targets, today);
-  const contracted = scopeRows(workspace.grain_contracts, scope).reduce(
-    (total, contract) => total + contract.bushels,
-    0,
-  );
-  const actualPct = production ? (contracted / production) * 100 : 0;
+  const contracts = scopeRows(workspace.grain_contracts, scope);
+  const datedSold = contracts.filter((contract) => contract.sale_date && contract.sale_date <= today).reduce((total, contract) => total + contract.bushels, 0);
+  const missingDates = contracts.filter((contract) => !contract.sale_date).reduce((total, contract) => total + contract.bushels, 0);
+  const actualPct = production ? (datedSold / production) * 100 : 0;
   const status =
     targets.length === 0
       ? "Not started"
+      : missingDates > 0
+        ? "Add dates"
       : actualPct >= targetPct
         ? "On Track"
         : "Behind";
@@ -3618,7 +3615,7 @@ export function PlanStatus({
     <div className="plan-status">
       <div>
         <span>Plan progress</span>
-        <strong>{Math.round(actualPct)}% of the crop contracted</strong>
+        <strong>{Math.round(actualPct)}% sold by date so far</strong>
         {targets.length === 0 ? (
           <span>No plan yet. Pick a template or tap a month.</span>
         ) : (
@@ -3627,6 +3624,7 @@ export function PlanStatus({
             {unplanned > 0 && <span>{unplanned}% of the crop isn&rsquo;t in any month of the plan yet</span>}
           </>
         )}
+        {missingDates > 0 && <span>{displayBushels(missingDates)} contracted bushels need a sale date before Farm Rx can compare them by month.</span>}
         <small className="numeric">
           {displayBushels(inBins)} bu of the {scope.crop_year} crop in bins
           {wholeFarmBins ? " (whole farm)" : ""}
@@ -3644,32 +3642,51 @@ export function PlanStatus({
 export function ActualVsPlan({
   estimate,
   workspace,
+  services,
 }: {
   estimate: ProductionEstimate;
   workspace: GrainWorkspace;
+  services?: GrainServices;
 }) {
   const scope = scopeOf(estimate);
   const production = activeProduction(estimate);
   const targets = scopeRows(workspace.marketing_plan_targets, scope).sort(
     (left, right) => left.target_month.localeCompare(right.target_month),
   );
-  const sold = scopeRows(workspace.grain_contracts, scope).reduce(
-    (sum, contract) => sum + contract.bushels,
-    0,
-  );
-  let cumulative = 0;
+  const contracts = scopeRows(workspace.grain_contracts, scope);
+  const plan = marketingPlanRows(scope.crop_year, production, targets, contracts);
+  const sold = contracts.reduce((sum, contract) => sum + contract.bushels, 0);
+  const position = calculateGrainPosition(production, contracts, 0, null);
+  const inventoryPosition = deriveCommittedFreeLot(workspace, scope.commodity_id, scope.crop_year);
+  const contractUndelivered = contracts.reduce((sum, contract) => sum + contractUndeliveredBushels(contract, workspace.grain_contract_deliveries), 0);
+  const binsAreWholeFarm = scope.operating_entity_id !== null || scope.enterprise_label !== null;
+  const deliveredUnpriced = contracts.filter((contract) => finalCashPrice(contract) === null).reduce((sum, contract) => sum + workspace.grain_contract_deliveries.filter((delivery) => delivery.grain_contract_id === contract.id).reduce((delivered, delivery) => delivered + delivery.bushels, 0), 0);
+  const [breakeven, setBreakeven] = useState<number | null>(null);
+  const [reportOpen, setReportOpen] = useState(false);
+  useEffect(() => {
+    let active = true;
+    if (services) void services.profitabilityRepository.getBreakeven(scope, workspace.fields).then((value) => { if (active) setBreakeven(value) }).catch(() => { if (active) setBreakeven(null) });
+    return () => { active = false };
+  }, [services, scope.farm_id, scope.crop_year, scope.commodity_id, scope.operating_entity_id, scope.enterprise_label, workspace.fields]);
+  const downloadCsv = () => {
+    const blob = new Blob([lenderReportCsv(scopeLabel(workspace, scope), scope.crop_year, production, plan, { committedBushels: contractUndelivered, inBinBushels: inventoryPosition.onHand, deliveredUnpricedBushels: deliveredUnpriced })], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a"); link.href = url; link.download = `farm-rx-grain-position-${scope.crop_year}.csv`; link.click(); URL.revokeObjectURL(url);
+  };
+  const neededPrice = (profitPerAcre: number) => averagePriceNeeded(production, estimate.planted_acres, breakeven, position.finalRevenue, position.finalBushels, profitPerAcre);
+  const priceText = (value: number | null) => value === null ? "Not available" : value <= 0 ? "$0 or less per bu" : `${pricePerBu.format(value)} per bu`;
   return (
     <section className="grain-section actual-plan-card">
       <div className="section-heading">
         <div>
           <span className="eyebrow">Follow-through</span>
           <h2>Actual vs. plan</h2>
-          <p>Your plan by month, with what you have contracted so far.</p>
+          <p>Compare planned sales with contracts by the date sold.</p>
         </div>
       </div>
       <div
         className="progress-track"
-        aria-label={`${Math.round(production ? (sold / production) * 100 : 0)} percent contracted`}
+        aria-label={`${Math.round(production ? (sold / production) * 100 : 0)} percent under contract`}
       >
         <span
           style={{
@@ -3685,52 +3702,69 @@ export function ActualVsPlan({
               <th className="align-right">Plan %</th>
               <th className="align-right">Plan bu</th>
               <th className="align-right">Cumulative plan</th>
+              <th className="align-right">Sold bu</th>
+              <th className="align-right">Cumulative sold</th>
+              <th className="align-right">Shortfall</th>
             </tr>
           </thead>
           <tbody>
-            {targets.length ? (
-              targets.map((target) => {
-                cumulative += target.target_pct_of_production;
+            {plan.rows.length ? (
+              plan.rows.map((row) => {
                 return (
-                  <tr key={target.id}>
-                    <td>{monthLabel(target.target_month)}</td>
+                  <tr key={row.targetMonth}>
+                    <td>{monthLabel(row.targetMonth)}</td>
                     <td className="align-right numeric">
-                      {target.target_pct_of_production}%
+                      {row.targetPct}%
                     </td>
                     <td className="align-right numeric">
-                      {bushels.format(
-                        (production * target.target_pct_of_production) / 100,
-                      )}
+                      {row.targetPct ? bushels.format(row.plannedBushels) : "—"}
                     </td>
-                    {/* Rounded to the plan's own two decimals, so 10.1% + 20.2% reads 30.3%, not float noise. */}
-                    <td className="align-right numeric">{Number(cumulative.toFixed(2))}%</td>
+                    <td className="align-right numeric">{row.cumulativePlanPct ? `${row.cumulativePlanPct}%` : "—"}</td>
+                    <td className="align-right numeric">{row.actualBushels ? displayBushels(row.actualBushels) : "—"}</td>
+                    <td className="align-right numeric">{row.cumulativeActualBushels ? displayBushels(row.cumulativeActualBushels) : "—"}</td>
+                    <td className="align-right numeric">{row.planShortfallBushels ? displayBushels(row.planShortfallBushels) : "—"}</td>
                   </tr>
                 );
               })
             ) : (
               <tr>
-                <td colSpan={4}>
+                <td colSpan={7}>
                   No plan yet. Choose a template or tap a month to start.
                 </td>
               </tr>
             )}
           </tbody>
-          {/* Contracts carry no sale date (created_at is when the record was typed), so sales cannot be
-              split by month honestly. The contracted total is shown once, against the whole plan. */}
           {targets.length > 0 && (
             <tfoot>
               <tr>
-                <th scope="row" colSpan={3}>Contracted so far</th>
+                <th scope="row" colSpan={3}>Contracted total</th>
                 <td className="align-right numeric">
                   <strong>
                     {displayBushels(sold)} bu ({Math.round(production ? (sold / production) * 100 : 0)}%)
                   </strong>
                 </td>
+                <td className="align-right numeric" colSpan={2}><strong>{displayBushels(plan.datedBushels)} bu with sale dates</strong></td>
               </tr>
             </tfoot>
           )}
         </table>
       </div>
+      {plan.unknownDateBushels > 0 && <p className="panel-note">{displayBushels(plan.unknownDateBushels)} contracted bushels have no sale date and are left out of monthly actuals. Add a sale date on the contract to include them.</p>}
+      {plan.outsideWindowBushels > 0 && <p className="panel-note">{displayBushels(plan.outsideWindowBushels)} contracted bushels are dated outside this plan window and stay in the total only.</p>}
+      <section className="grain-plan-goals" aria-label="Average price still needed">
+        <h3>Average price still needed across unpriced bushels</h3>
+        <p>Uses priced contract value, current breakeven, and current production. Partly priced bushels stay in the unpriced amount until their price is complete.</p>
+        {[0, 25, 50].map((profit) => <p key={profit}>{profit === 0 ? "To break even" : `For $${profit} profit per acre`}: <strong>{priceText(neededPrice(profit))}</strong></p>)}
+      </section>
+      <div className="screen-only grain-report-actions"><button type="button" className="secondary-action" onClick={() => setReportOpen((open) => !open)}>{reportOpen ? "Close lender report" : "Lender position report"}</button></div>
+      {reportOpen && <section className="grain-lender-report">
+        <div className="grain-lender-report-toolbar screen-only"><button type="button" className="secondary-action" onClick={() => setReportOpen(false)}>Close</button><button type="button" className="secondary-action" onClick={downloadCsv}>Download CSV</button><button type="button" className="primary-action" onClick={() => window.print()}>Save as PDF</button></div>
+        <p className="eyebrow">Farm Rx · Grain position</p><h2>{scopeLabel(workspace, scope)}</h2>
+        <p>Crop year {scope.crop_year} · Prepared {new Date().toLocaleDateString()}</p>
+        <dl><div><dt>Production estimate</dt><dd>{displayBushels(production)} bu ({estimate.drives_math === "actual" && estimate.actual_bushels !== null ? "actual harvest" : "projected"})</dd></div><div><dt>Contracts</dt><dd>{displayBushels(sold)} bu</dd></div><div><dt>Still owed to buyers</dt><dd>{displayBushels(contractUndelivered)} bu</dd></div><div><dt>In bins{binsAreWholeFarm ? " · whole farm" : ""}</dt><dd>{displayBushels(inventoryPosition.onHand)} bu</dd></div><div><dt>Delivered without a final price</dt><dd>{displayBushels(deliveredUnpriced)} bu</dd></div><div><dt>Open or partial pricing</dt><dd>{displayBushels(position.partiallyPricedBushels)} bu</dd></div><div><dt>Priced contract value</dt><dd>{money.format(position.finalRevenue)}</dd></div><div><dt>Average price to break even on remaining bushels</dt><dd>{priceText(neededPrice(0))}</dd></div><div><dt>Average price for $25/acre profit on remaining bushels</dt><dd>{priceText(neededPrice(25))}</dd></div></dl>
+        <p>Monthly actuals use contract sale dates. {displayBushels(plan.unknownDateBushels)} bushels have no sale date and {displayBushels(plan.outsideWindowBushels)} dated bushels fall outside the plan window. Priced value excludes contracts without a final price. The bin and delivery figures come from current Farm Rx records. Production and price targets are records, not guarantees. Payments and settlement status are not included.</p>
+        <div className="table-scroll"><table><thead><tr><th>Sale month</th><th>Plan %</th><th>Plan bu</th><th>Sold bu</th><th>Bushels short</th><th>Priced value</th></tr></thead><tbody>{plan.rows.map((row) => <tr key={row.targetMonth}><td>{monthLabel(row.targetMonth)}</td><td>{row.targetPct || "—"}</td><td>{row.plannedBushels ? displayBushels(row.plannedBushels) : "—"}</td><td>{row.actualBushels ? displayBushels(row.actualBushels) : "—"}</td><td>{row.planShortfallBushels ? displayBushels(row.planShortfallBushels) : "—"}</td><td>{row.pricedRevenue ? money.format(row.pricedRevenue) : "—"}</td></tr>)}</tbody></table></div>
+      </section>}
     </section>
   );
 }
@@ -5472,6 +5506,7 @@ function UsdaCalendar({
 
 export function TargetEditor({
   month,
+  year,
   commodity,
   target,
   scope,
@@ -5483,6 +5518,7 @@ export function TargetEditor({
   onRemove,
 }: {
   month: number;
+  year?: number;
   commodity: string;
   target?: MarketingPlanTarget;
   scope: PositionScope;
@@ -5501,6 +5537,7 @@ export function TargetEditor({
   onRemove?: () => void;
 }) {
   const [formError, setFormError] = useState("");
+  const targetYear = year ?? (target ? Number(target.target_month.slice(0, 4)) : scope.crop_year);
   const [pct, setPct] = useState(
     String(target?.target_pct_of_production ?? ""),
   );
@@ -5616,7 +5653,7 @@ export function TargetEditor({
         <div className="modal-heading">
           <div>
             {/* The heading below is the crop scope label, which already names the crop year. */}
-            <span className="eyebrow" id={`${headingId}-month`}>{months[month - 1]} plan</span>
+            <span className="eyebrow" id={`${headingId}-month`}>{monthLabel(`${targetYear}-${String(month).padStart(2, "0")}-01`)} plan</span>
             <h2 id={headingId}>{commodity}</h2>
           </div>
           <button className="text-action" type="button" onClick={onClose}>

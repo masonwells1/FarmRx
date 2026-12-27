@@ -56,6 +56,8 @@ export interface GrainContract extends PositionScope {
   fee_cents?: number | null
   marketing_history?: import('./grainAmendments').HistoryEntry[]
   id: string
+  /** Sale date for planned-versus-actual marketing reports. Older contracts may not have one. */
+  sale_date?: string | null
   contract_type: GrainContractType
   buyer: string
   bushels: number

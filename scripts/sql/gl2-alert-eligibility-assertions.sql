@@ -22,6 +22,21 @@
 \set R1 '''00000000-0000-4000-8000-000000000080'''
 \set R2 '''00000000-0000-4000-8000-000000000081'''
 
+-- ------------------------------------------------- 0. edge re-check can execute the supported predicate with service-role permissions
+do $$
+declare
+  v_predicate regprocedure := to_regprocedure('public.cash_bid_eligible_for_crop_year(text,integer,date,date,date)');
+begin
+  if v_predicate is null then raise exception 'legacy price alert crop-year predicate signature is missing'; end if;
+  if not has_function_privilege('service_role', v_predicate, 'EXECUTE') then
+    raise exception 'the service-role email re-check cannot execute the legacy price alert crop-year predicate';
+  end if;
+  if (select prosecdef from pg_proc where oid = v_predicate) then
+    raise exception 'legacy price alert crop-year predicate must remain invoker-rights';
+  end if;
+end;
+$$;
+
 -- ------------------------------------------------- 1. configuration is read, not assumed
 do $$
 begin
