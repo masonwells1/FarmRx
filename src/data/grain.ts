@@ -52,6 +52,9 @@ export interface ProductionEstimate extends PositionScope {
 }
 
 export interface GrainContract extends PositionScope {
+  futures_month?: string | null
+  fee_cents?: number | null
+  marketing_history?: import('./grainAmendments').HistoryEntry[]
   id: string
   contract_type: GrainContractType
   buyer: string
@@ -787,6 +790,7 @@ export interface GrainRepository {
   getNeedsAttentionQueueKey?(): Promise<string>
   saveProductionEstimate(estimate: ProductionEstimate): Promise<void>
   reconcileHarvestActual(estimate: ProductionEstimate, harvestActual: number): Promise<void>
+  amendContract?(contract: GrainContract, request: import('./grainAmendments').Amendment): Promise<void>
   saveContract(contract: GrainContract): Promise<void>
   finalizeContractPriceLeg(contractId: string, leg: 'futures_price' | 'basis', value: number): Promise<void>
   editContract(contractId: string, reason: string, changes: GrainContractCorrection, expectedUpdatedAt: string, operationId: string): Promise<GrainContract>

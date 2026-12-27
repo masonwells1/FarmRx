@@ -1,3 +1,4 @@
+import { priceLots } from './grainAmendments'
 import { scopeKey, scopeOf, type GrainContract, type InsuranceUnit, type PositionScope } from './grain'
 
 /** Keep Grain's saved-data block in the same plain English as Profitability. */
@@ -21,6 +22,8 @@ export function hasUnsupportedSavedCoverage(insuranceUnits: InsuranceUnit[], bud
  * cash_price, but that stored figure already includes the premium (0033), so it is never read here:
  * adding the premium to it again overstated every finished basis/HTA contract that had one. */
 export function finalCashPrice(contract: GrainContract): number | null {
+  const lots = priceLots(contract)
+  if (lots.priced && !lots.remaining) return lots.average
   const premium = contract.premium_cents_per_bu / 100
   if (contract.contract_type === 'basis' || contract.contract_type === 'hta') {
     return contract.futures_price !== null && contract.basis !== null ? contract.futures_price + contract.basis + premium : null
@@ -31,14 +34,20 @@ export function finalCashPrice(contract: GrainContract): number | null {
 /** Cash targets are all-in prices. Never add an inferred or contract premium here. */
 export function calculateGrainPosition(production: number, contracts: GrainContract[], currentBasis: number, cashTarget: number | null) {
   const finalContracts = contracts.filter((contract) => finalCashPrice(contract) !== null)
-  const basisOpen = contracts.filter((contract) => contract.contract_type === 'hta' && finalCashPrice(contract) === null)
-  const futuresOpen = contracts.filter((contract) => contract.contract_type === 'basis' && finalCashPrice(contract) === null)
-  const finalBushels = finalContracts.reduce((sum, contract) => sum + contract.bushels, 0)
-  const partiallyPricedBushels = [...basisOpen, ...futuresOpen].reduce((sum, contract) => sum + contract.bushels, 0)
+  const open = contracts.filter(contract => finalCashPrice(contract) === null)
+    .map(contract => ({ ...contract, bushels: priceLots(contract).remaining }))
+  const basisOpen = open.filter(contract => contract.contract_type === 'hta')
+  const futuresOpen = open.filter(contract => contract.contract_type === 'basis')
+  const cashOpen = open.filter(contract => contract.contract_type !== 'hta' && contract.contract_type !== 'basis')
+  const finalBushels = contracts.reduce((sum, contract) => sum + (finalCashPrice(contract) !== null ? contract.bushels : priceLots(contract).priced), 0)
+  const partiallyPricedBushels = open.reduce((sum, contract) => sum + contract.bushels, 0)
   const outrightOpen = Math.max(0, production - finalBushels - partiallyPricedBushels)
-  const finalRevenue = finalContracts.reduce((sum, contract) => sum + contract.bushels * (finalCashPrice(contract) ?? 0), 0)
-  const partialRevenue = basisOpen.reduce((sum, contract) => sum + contract.bushels * ((contract.futures_price ?? 0) + currentBasis + contract.premium_cents_per_bu / 100), 0) + (cashTarget === null ? 0 : futuresOpen.reduce((sum, contract) => sum + contract.bushels * cashTarget, 0))
-  return { finalContracts, basisOpen, futuresOpen, finalBushels, partiallyPricedBushels, outrightOpen, finalRevenue, partialRevenue, plannedRevenue: cashTarget === null ? null : finalRevenue + partialRevenue + outrightOpen * cashTarget }
+  const finalRevenue = contracts.reduce((sum, contract) => {
+    const lots = priceLots(contract)
+    return sum + (lots.priced ? lots.cents / 100 : contract.bushels * (finalCashPrice(contract) ?? 0))
+  }, 0)
+  const partialRevenue = basisOpen.reduce((sum, contract) => sum + contract.bushels * ((contract.futures_price ?? 0) + currentBasis + contract.premium_cents_per_bu / 100), 0) + (cashTarget === null ? 0 : [...futuresOpen, ...cashOpen].reduce((sum, contract) => sum + contract.bushels * cashTarget, 0))
+  return { finalContracts, basisOpen, futuresOpen, cashOpen, finalBushels, partiallyPricedBushels, outrightOpen, finalRevenue, partialRevenue, plannedRevenue: cashTarget === null ? null : finalRevenue + partialRevenue + outrightOpen * cashTarget }
 }
 
 export function remainingMarketingCapacity(guaranteedBushels: number, contractedBushels: number, pendingOfferBushels: number) {

@@ -1,3 +1,4 @@
+import { amendPreview, type Amendment } from './grainAmendments'
 import type { FieldsRepository } from './fields'
 import { isLotMovementSuperseded } from './committedFree'
 import type { BinTransaction, BinTransactionDirection, CashBid, FirmOffer, FuturesQuote, GrainAlertSettings, GrainBin, GrainCarryGrid, GrainCarrySettings, GrainContract, GrainContractCorrection, GrainContractDelivery, GrainData, GrainLoad, GrainLoadDraft, GrainRepository, GrainSaleLimit, GrainWorkspace, LoadVoidBlocker, LoadVoidResult, MarketDataService, MarketingAlertRule, MarketingPlanTarget, PositionScope, ProductionEstimate, UsdaMarketReport, UsdaReportDate } from './grain'
@@ -159,7 +160,10 @@ export class MockMarketDataService implements MarketDataService {
 
 export class MockGrainRepository implements GrainRepository {
   constructor(private readonly fieldsRepository: FieldsRepository) {}
-  async getData() { return load(this.fieldsRepository) }
+  async getData() {
+    const data = await load(this.fieldsRepository)
+    return { ...data, grain_contracts: data.grain_contracts.map(contract => ({ marketing_history: [], ...contract })) }
+  }
   async saveProductionEstimate(estimate: ProductionEstimate) {
     if (!Number.isFinite(estimate.aph_yield) || estimate.aph_yield <= 0 || (estimate.actual_bushels !== null && (!Number.isFinite(estimate.actual_bushels) || estimate.actual_bushels < 0)) || (estimate.drives_math === 'actual' && estimate.actual_bushels === null)) throw new Error('APH must be above zero and actual bushels must be available before using actual production.')
     // Refusal audit (LD-010): the live repository refuses an enterprise scope outright (reconcile),
@@ -179,6 +183,19 @@ export class MockGrainRepository implements GrainRepository {
     persist({ ...grainSlice(workspace), production_estimates: rows })
   }
   async reconcileHarvestActual(estimate: ProductionEstimate, harvestActual: number) { if (!Number.isFinite(harvestActual) || harvestActual < 0) throw new Error('Farm Rx could not reconcile this harvest total.'); const workspace = await load(this.fieldsRepository); const current = workspace.production_estimates.find((row) => row.id === estimate.id); if (!current) throw new Error('This production estimate is no longer available. Reload before trying again.'); persist({ ...grainSlice(workspace), production_estimates: workspace.production_estimates.map((row) => row.id === estimate.id ? { ...row, actual_bushels: harvestActual, drives_math: 'actual', updated_at: now() } : row) }); }
+  async amendContract(contract: GrainContract, request: Amendment) {
+    const workspace = await load(this.fieldsRepository)
+    const current = workspace.grain_contracts.find(item => item.id === contract.id && item.farm_id === contract.farm_id)
+    if (!current) throw new Error('Reload this farm to find the contract.')
+    if (current.updated_at !== contract.updated_at && !current.marketing_history?.some(entry => entry.request.id === request.id))
+      throw new Error('This contract changed. Reload it before trying again.')
+    const next = amendPreview(current, request, 'Practice owner', now())
+    if (next.crop_year !== current.crop_year && (!workspace.production_estimates.some(row => sameScope(row, next))
+        || workspace.grain_loads.some(load => load.destination_grain_contract_id === current.id)
+        || workspace.firm_offers.some(offer => offer.filled_contract_id === current.id)))
+      throw new Error('Check the destination crop and linked tickets or offers before moving this contract.')
+    persist({ ...grainSlice(workspace), grain_contracts: workspace.grain_contracts.map(row => row.id === current.id ? next : row) })
+  }
   async saveContract(contract: GrainContract) {
     const workspace = await load(this.fieldsRepository)
     const errors = validateGrainContract(contract, new Set(workspace.fields.commodities.map((commodity) => commodity.id)))
@@ -194,7 +211,7 @@ export class MockGrainRepository implements GrainRepository {
       if (sameContractContent(existing, contract)) return
       throw new Error('FARM_RX_STALE_WRITE')
     }
-    persist({ ...grainSlice(workspace), grain_contracts: [...workspace.grain_contracts, contract] })
+    persist({ ...grainSlice(workspace), grain_contracts: [...workspace.grain_contracts, { ...contract, marketing_history: [] }] })
   }
   async editContract(contractId: string, reason: string, changes: GrainContractCorrection, expectedUpdatedAt: string, _operationId: string) {
     const problem = validateContractCorrectionReason(reason)
@@ -204,6 +221,7 @@ export class MockGrainRepository implements GrainRepository {
     const workspace = await load(this.fieldsRepository)
     const current = workspace.grain_contracts.find((row) => row.id === contractId)
     if (!current) throw new Error('This contract is no longer available. Reload before trying again.')
+    if (current.marketing_history?.length && changes.bushels !== undefined) throw new Error('A contract with pricing history has a fixed quantity.')
     if (current.updated_at !== expectedUpdatedAt) throw new Error('FARM_RX_STALE_WRITE')
     if (!contractIsCorrectable(workspace, contractId)) throw new Error('This contract already has delivered bushels and can no longer be changed.')
     const next = { ...current, ...(changes.buyer !== undefined ? { buyer: changes.buyer.trim() } : {}), ...(changes.bushels !== undefined ? { bushels: changes.bushels } : {}), ...(changes.delivery_start !== undefined ? { delivery_start: changes.delivery_start || null } : {}), ...(changes.delivery_end !== undefined ? { delivery_end: changes.delivery_end || null } : {}), ...(changes.contract_number !== undefined ? { contract_number: changes.contract_number?.trim() || null } : {}), ...(changes.notes !== undefined ? { notes: changes.notes?.trim() || null } : {}), updated_at: now() }
@@ -452,6 +470,7 @@ export class MockGrainRepository implements GrainRepository {
     const workspace = await load(this.fieldsRepository)
     const existing = workspace.grain_contracts.find((row) => row.id === contractId)
     if (!existing) return { reopenedFirmOfferId: null, reopenedFirmOfferStatus: null }
+    if (existing.marketing_history?.length) throw new Error('Keep this contract for its pricing history.')
     if (existing.updated_at !== expectedUpdatedAt) throw new Error('FARM_RX_STALE_WRITE')
     if (!contractIsCorrectable(workspace, contractId)) throw new Error('This contract already has delivered bushels and can no longer be deleted.')
     // Refusal audit (LD-010): grain_loads references the contract `on delete restrict`, voided
@@ -467,6 +486,7 @@ export class MockGrainRepository implements GrainRepository {
     const workspace = await load(this.fieldsRepository)
     const current = workspace.grain_contracts.find((row) => row.id === contractId)
     if (!current) throw new Error('This contract is no longer available. Reload before trying again.')
+    if (current.marketing_history?.length) throw new Error('Use an amendment to price remaining bushels.')
     if (current[leg] !== null) throw new Error('This price leg is already finalized. Add a contract note for a correction.')
     // Refusal audit (LD-010): finalize_contract_price_leg prices one leg only once the other is set.
     // Without this the mock read the missing leg as zero and wrote a cash price nobody agreed to.

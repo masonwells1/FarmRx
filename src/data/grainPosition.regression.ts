@@ -1,3 +1,4 @@
+import { amendPreview, priceLots, readHistory } from './grainAmendments'
 import assert from 'node:assert/strict'
 import type { CashBid, GrainContract, GrainWorkspace } from './grain'
 import { calculateGrainPosition, finalCashPrice } from './grainPosition'
@@ -24,6 +25,28 @@ const allBasis = calculateGrainPosition(10000, [{ ...base, contract_type: 'basis
 assert.equal(allBasis.finalBushels, 0, 'Nothing is fully priced')
 assert.equal(allBasis.partiallyPricedBushels, 10000, 'Every bushel is partly priced')
 assert.equal(allBasis.outrightOpen, 0, 'No bushels are outside a contract')
+
+// Price some, roll the remaining futures, then price the rest. The first piece never moves.
+const original = { ...base, futures_price: 5, futures_month: '2026-12-01', premium_cents_per_bu: 10, marketing_history: [] }
+const piece = { id:'piece', kind:'price' as const, bushels: 2000, value: -0.3, reason:'first allocation' }
+const first = amendPreview(original, piece, 'practice', original.updated_at)
+assert.equal(priceLots(first).remaining, 8000)
+assert.equal(amendPreview(first, piece, 'practice', original.updated_at), first)
+assert.throws(() => amendPreview(first, { ...piece, bushels: 500 }, 'practice', original.updated_at))
+assert.throws(() => amendPreview(first, { ...piece, id:'excess', bushels: 8000.01 }, 'practice', original.updated_at))
+const partial = calculateGrainPosition(12000, [first], -0.25, 4)
+assert.deepEqual([partial.finalBushels, partial.partiallyPricedBushels, partial.outrightOpen, partial.finalRevenue], [2000,8000,2000,9600])
+const rolled = amendPreview(first, { id:'roll', kind:'roll', month:'2027-03-01', spread:0.15, fee_cents:4500, reason:'roll' }, 'practice', original.updated_at)
+const priced = amendPreview(rolled,{ ...piece, id:'last', value:-0.25, bushels:8000 }, 'practice', original.updated_at)
+assert.equal(finalCashPrice(priced), 4.96)
+assert.equal(calculateGrainPosition(10000, [priced], -0.5, 4).finalRevenue, 49600)
+assert.equal(priced.fee_cents, 4500)
+assert.equal(readHistory(priced.marketing_history)?.length, 3)
+assert.throws(() => readHistory([{request:piece,price:'bad'}]))
+const correction = amendPreview(priced,{ id:'correct', kind:'correct', reason:'revised statement', crop_year:2025, value:4.75 }, 'practice', original.updated_at)
+assert.equal(correction.crop_year, 2025)
+near(finalCashPrice(correction), 4.85, 'Corrected base price counts premium once')
+assert.equal(correction.marketing_history?.length, 4)
 
 // Bids are matched to the crop year they can speak for.
 const bid = (id: string, bidDate: string, basis: number, deliveryStart: string | null = null, deliveryEnd: string | null = null): CashBid => ({ id, farm_id: farm, elevator: 'Elevator', commodity_id: 'corn_yellow', bid_date: bidDate, basis, cash_price: null, delivery_start: deliveryStart, delivery_end: deliveryEnd, notes: null, feed_source: null, feed_report_id: null, feed_geography: null, created_at: `${bidDate}T12:00:00Z`, updated_at: `${bidDate}T12:00:00Z` })

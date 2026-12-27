@@ -90,6 +90,79 @@ begin
 end $$;
 reset role;
 
+-- The fixtures below reuse the owner, financial worker and delivered cash contract from the gate above.
+select set_config('request.jwt.claims','{"role":"service_role"}',false);
+insert into public.grain_contracts(id,farm_id,crop_year,commodity_id,contract_type,buyer,bushels,futures_price,futures_month,premium_cents_per_bu)
+values ('00000000-0000-4000-8000-0000000fa040',:FRM,2026,'corn_yellow','hta','Amendment Elevator',10000,5,'2026-12-01',10);
+
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"00000000-0000-4000-8000-0000000fa002"}',false);
+select set_config('request.headers',jsonb_build_object('x-farm-rx-expected-user-id',:WRK,'x-farm-rx-access-epochs',jsonb_build_object(:FRM,1)::text)::text,false);
+set role authenticated;
+do $$
+begin
+  begin
+    perform public.amend_grain_contract('00000000-0000-4000-8000-0000000fa010','00000000-0000-4000-8000-0000000fa040',now(),'{}');
+    raise exception 'a worker could make a private amendment';
+  exception when others then if sqlerrm <> 'financial edit access required' then raise; end if; end;
+end $$;
+reset role;
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"00000000-0000-4000-8000-0000000fa003"}',false);
+select set_config('request.headers',jsonb_build_object('x-farm-rx-expected-user-id',:FIN,'x-farm-rx-access-epochs',jsonb_build_object(:FRM,1)::text)::text,false);
+set role authenticated;
+do $$
+declare
+  farm uuid := '00000000-0000-4000-8000-0000000fa010';
+  ticket uuid := '00000000-0000-4000-8000-0000000fa040';
+  sold uuid := '00000000-0000-4000-8000-0000000fa022';
+  stamp timestamptz;
+  reply jsonb;
+  piece jsonb := jsonb_build_object('id', gen_random_uuid(), 'kind','price','bushels',2000,'value',-0.30,'reason','first allocation');
+begin
+  select updated_at into strict stamp from public.grain_contracts where id=ticket;
+  reply := public.amend_grain_contract(farm,ticket,stamp,piece);
+  if (reply->>'cash_price') is not null or (reply->'marketing_history'->0->>'price')::numeric <> 4.8 then raise exception 'first price piece wrong'; end if;
+  if public.amend_grain_contract(farm,ticket,stamp,piece) <> reply then raise exception 'retry changed price'; end if;
+  begin
+    perform public.amend_grain_contract(farm,ticket,stamp,piece || '{"bushels":100}');
+    raise exception 'receipt accepted changed terms';
+  exception when others then if sqlerrm <> 'this receipt has already been used' then raise; end if; end;
+  stamp := (reply->>'updated_at')::timestamptz;
+  begin
+    perform public.amend_grain_contract(farm,ticket,stamp,piece || jsonb_build_object('id',gen_random_uuid(),'bushels',8000.01));
+    raise exception 'priced more than contracted';
+  exception when others then if sqlerrm <> 'check remaining bushels' then raise; end if; end;
+  begin
+    perform public.finalize_contract_price_leg(farm,ticket,'basis',-0.1);
+    raise exception 'legacy price action overwrote partial pricing';
+  exception when others then if sqlerrm <> 'use an amendment for a contract with price history' then raise; end if; end;
+  reply := public.amend_grain_contract(farm,ticket,stamp,jsonb_build_object(
+    'id',gen_random_uuid(),'kind','roll','month','2027-03-01','spread',0.15,'fee_cents',4500,'reason','roll balance'));
+  reply := public.amend_grain_contract(farm,ticket,(reply->>'updated_at')::timestamptz,
+    piece || jsonb_build_object('id',gen_random_uuid(),'bushels',8000,'value',-0.25));
+  if (reply->>'cash_price')::numeric <> 4.96 or (reply->>'fee_cents')::numeric <> 4500
+     or (reply->>'bushels')::numeric <> 10000 or jsonb_array_length(reply->'marketing_history') <> 3
+     then raise exception 'rolled balance or weighted price wrong'; end if;
+  select updated_at into strict stamp from public.grain_contracts where id=sold;
+  reply := public.amend_grain_contract(farm,sold,stamp,jsonb_build_object(
+    'id',gen_random_uuid(),'kind','correct','crop_year',2026,'value',4.55,'reason','replacement invoice'));
+  if (reply->>'cash_price')::numeric <> 4.55 or (reply->'marketing_history'->0->'before'->>'cash_price')::numeric <> 4.75
+    or (select sum(bushels) from public.grain_contract_deliveries where grain_contract_id=sold) is distinct from 1000
+    then raise exception 'post-delivery correction changed delivery or lost original'; end if;
+  -- Legacy rows and pre-migration clients may omit the extended terms, but never the cash price on a plain sale.
+  begin
+    insert into public.grain_contracts(farm_id,crop_year,commodity_id,contract_type,buyer,bushels)
+    values(farm,2026,'corn_yellow','forward_cash','No price',500);
+    raise exception 'ordinary purchase contract missing price';
+  exception when check_violation then null; end;
+  insert into public.grain_contracts(farm_id,crop_year,commodity_id,contract_type,buyer,bushels,marketing_type)
+    values(farm,2026,'corn_yellow','forward_cash','Delayed buyer',500,'delayed_price')
+    returning id,updated_at into ticket,stamp;
+  reply := public.amend_grain_contract(farm,ticket,stamp,piece || jsonb_build_object('id',gen_random_uuid(),'value',4.7525,'bushels',500));
+  if (reply->>'cash_price')::numeric is distinct from 4.7525 then raise exception 'delayed pricing lost precision'; end if;
+
+end $$;
+reset role;
+
 select set_config('request.headers','',false);
 select set_config('request.jwt.claims','',false);
 select 'GRAIN_FINANCE_GATE_DISPOSABLE_PASS' as result;

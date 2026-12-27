@@ -288,6 +288,72 @@ begin
     raise exception 'a reused ticket id reported %, which the browser cannot translate', v_message; end if;
 end $$;
 
+-- A changed ticket must never be confirmed as a replay just because its net bu stayed the same.
+do $$
+declare
+  f uuid := '00000000-0000-4000-8000-0000000000b0';
+  payload jsonb := jsonb_build_object('id',gen_random_uuid(),'load_date','2026-10-08','origin_kind','field',
+    'origin_crop_assignment_id','00000000-0000-4000-8000-0000000000c2','destination_kind','buyer',
+    'destination_buyer','Scale test','sale_kind','sale','net_bushels',1000,'gross_lbs',83000,'tare_lbs',27000);
+  patch jsonb;
+  saved jsonb;
+begin
+  saved := public.save_grain_load(f,payload);
+  if saved is distinct from public.save_grain_load(f,payload) then raise exception 'an identical ticket was not replayed'; end if;
+  for patch in select value from jsonb_array_elements('[{"gross_lbs":83100},{"tare_lbs":26900},{"ticket_number":"S-204"},
+    {"moisture_pct":16},{"notes":"corrected"},{"truck_name":"truck 2"},{"photo_path":"new-ticket.jpg"},
+    {"truck_equipment_id":"00000000-0000-4000-8000-0000000000c7"},{"sale_kind":"delayed_pricing"}]') loop
+    begin
+      perform public.save_grain_load(f,payload || patch);
+      raise exception 'changed ticket accepted: %',patch;
+    exception when others then if sqlerrm <> 'FARM_RX_LOAD_ID_REUSED' then raise; end if; end;
+  end loop;
+end $$;
+
+-- One explicit sale. The old (unclassified) buyer ticket above is never assumed to be a sale.
+do $$
+declare
+  f uuid := '00000000-0000-4000-8000-0000000000b0';
+  ticket uuid := gen_random_uuid();
+  settlement uuid := gen_random_uuid();
+  statement_data jsonb := jsonb_build_object('id',settlement,'grain_load_id',ticket,'settled_on','2026-10-10',
+    'wet_bushels',1000,'dry_bushels',975,'paid_bushels',970,'price_dollars_per_bu',4.7525,
+    'checkoff_cents',123,'discounts_cents',245,'payment_due_on','2027-01-15');
+  advance jsonb := jsonb_build_object('id',gen_random_uuid(),'grain_settlement_id',settlement,
+    'paid_on','2026-10-15','amount_cents',100000,'payment_kind','advance','note','Advance');
+  saved jsonb;
+begin
+  perform public.save_grain_load(f,jsonb_build_object('id',ticket,'load_date','2026-10-08','origin_kind','field',
+    'origin_crop_assignment_id','00000000-0000-4000-8000-0000000000c2','destination_kind','buyer',
+    'destination_buyer','Settlement test','sale_kind','sale','net_bushels',1000));
+  saved := public.save_grain_settlement(f,statement_data);
+  if (saved->>'gross_cents')::bigint is distinct from 460993 or (saved->>'net_cents')::bigint is distinct from 460625
+    or (saved->>'shrink_bushels')::numeric is distinct from 25 or saved is distinct from public.save_grain_settlement(f,statement_data)
+    then raise exception 'incorrect settlement, shrink or replay: %',saved; end if;
+  begin
+    perform public.save_grain_settlement(f,statement_data || jsonb_build_object('id',gen_random_uuid()));
+    raise exception 'settled the same ticket twice';
+  exception when others then if sqlerrm <> 'settled bushels cannot exceed the load or delivery' then raise; end if; end;
+  saved := public.save_grain_settlement_payment(f,advance);
+  if saved is distinct from public.save_grain_settlement_payment(f,advance) then raise exception 'duplicate payment'; end if;
+  begin
+    perform public.save_grain_settlement_payment(f,advance || '{"amount_cents":100001}');
+    raise exception 'changed the payment on replay';
+  exception when others then if sqlerrm <> 'FARM_RX_PAYMENT_ID_REUSED' then raise; end if; end;
+  begin
+    perform public.save_grain_settlement_payment(f,advance || jsonb_build_object('id',gen_random_uuid(),'amount_cents',360626));
+    raise exception 'paid more than the settlement';
+  exception when others then if sqlerrm <> 'payments cannot exceed the settlement balance' then raise; end if; end;
+  perform public.save_grain_settlement_payment(f,advance || jsonb_build_object('id',gen_random_uuid(),'amount_cents',360625,'payment_kind','payment','paid_on','2027-01-15','note','Final payment'));
+  begin
+    perform public.void_grain_load(f,ticket,'Already settled');
+    raise exception 'voided settled ticket';
+  exception when others then if sqlerrm not like 'This load has a settlement%' then raise; end if; end;
+  if (select sum(amount_cents) from public.grain_settlement_payments where grain_settlement_id=settlement) is distinct from 460625
+    or not exists(select 1 from public.grain_loads where id=ticket and voided_at is null)
+    then raise exception 'payment mismatch or source ticket lost'; end if;
+end $$;
+
 -- ------------------------------------------------- 9. a saved ticket is evidence, not a draft
 -- Proved from the table owner's connection, not just from `authenticated`, so the rule holds even
 -- where the grants do not reach.
@@ -418,8 +484,8 @@ begin
   from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace
   where n.nspname = 'public' and p.prosecdef
     and has_function_privilege('authenticated', p.oid, 'execute');
-  if v_total <> 61 then
-    raise exception 'authenticated can execute % security definer functions; the 0043 lane expects 61. This count is pinned in THREE files -- scripts/verify-0043-disposable.ps1 (which also carries the name allowlist), scripts/sql/gl3-contract-edit-delete-assertions.sql and scripts/sql/ld1-grain-loads-assertions.sql -- and adding a definer function means changing all three', v_total; end if;
+  if v_total <> 65 then
+    raise exception 'authenticated can execute % security definer functions; the 0043 lane expects 65. This count is pinned in THREE files -- scripts/verify-0043-disposable.ps1 (which also carries the name allowlist), scripts/sql/gl3-contract-edit-delete-assertions.sql and scripts/sql/ld1-grain-loads-assertions.sql -- and adding a definer function means changing all three', v_total; end if;
 end $$;
 
 -- ------------------------------------------------- 14. every public foreign key has a covering index

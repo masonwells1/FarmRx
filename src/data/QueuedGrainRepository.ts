@@ -112,6 +112,13 @@ export class QueuedGrainRepository implements GrainRepository {
   async listHarvestLoads() { if (this.dependencies.isOffline()) return { loads: [], complete: false }; return this.writer.listHarvestLoads() }
   // Naming the crop year of a past movement restates history and is owner-confirmed, so it is never
   // queued: it happens online against the current ledger or it does not happen.
+  async amendContract(contract: GrainContract, request: import('./grainAmendments').Amendment) {
+    if (this.dependencies.isOffline() || !this.writer.amendContract) throw new Error('Connect to the internet before changing a contract.')
+    const { context, memoryGuard } = await this.contextAndQueue()
+    await this.verifyDirect(context, memoryGuard.fence, memoryGuard)
+    await this.writer.amendContract(contract, request)
+    await this.verifyDirect(context, memoryGuard.fence, memoryGuard)
+  }
   async assignBinMovementCropYear(transactionId: string, cropYear: number) { if (this.dependencies.isOffline()) throw new Error('Naming the crop year of an older movement needs a connection.'); return this.writer.assignBinMovementCropYear(transactionId, cropYear) }
   async saveLoad(id: string, draft: GrainLoadDraft) { if (this.dependencies.isOffline()) throw new Error('Connect to the internet before recording a load.'); const { context, memoryGuard } = await this.contextAndQueue(); await this.verifyDirect(context, memoryGuard.fence, memoryGuard); const saved = await this.writer.saveLoadOperation(id, draft, memoryGuard.fence); await this.verifyDirect(context, memoryGuard.fence, memoryGuard); return saved }
   async voidLoad(loadId: string, reason: string) { if (this.dependencies.isOffline()) throw new Error('Connect to the internet before voiding a load.'); const { context, memoryGuard } = await this.contextAndQueue(); await this.verifyDirect(context, memoryGuard.fence, memoryGuard); const result = await this.writer.voidLoadOperation(loadId, reason, memoryGuard.fence); await this.verifyDirect(context, memoryGuard.fence, memoryGuard); return result }

@@ -2545,3 +2545,56 @@ test('Today gives a named rep a view-only front door with grain alerts and no eq
   expect(reads.filter((path) => /equipment|farm_tasks|farm_member_names/.test(path))).toEqual([])
   expect(unexpected).toEqual([])
 })
+
+test('harvest years stay separate and a partial HTA retains its whole delivery obligation', async ({ page, context }) => {
+  await seedSession(context)
+  const farm = farms[0]!
+  const contract = {
+    id:'00000000-0000-4000-8000-000000000073', farm_id:farm.id, commodity_id:commodityId, crop_year:2026,
+    operating_entity_id:null, enterprise_label:null, contract_type:'hta', buyer:'Prairie Elevator',
+    bushels:10000, futures_price:5, basis:null, cash_price:null, delivery_start:null, delivery_end:null,
+    contract_number:'HTA-62', premium_cents_per_bu:10, notes:null, created_at:now, updated_at:now,
+    futures_month:'2026-12-01', fee_cents:0, marketing_history:[] as unknown[],
+  }
+  const estimate = grainRows('production_estimates', farm)![0]!
+  const rows = {
+    production_estimates:[estimate, { ...estimate, id:'00000000-0000-4000-8000-000000000052', crop_year:2025, actual_bushels:3000, drives_math:'actual' }],
+    grain_contracts:[contract],
+  }
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  const unexpected = await mockSupabase(page, [farm], [], false, 1, ownerProfile, userId, {}, rows)
+  await page.route('**/rest/v1/rpc/amend_grain_contract', async route => {
+    const body = route.request().postDataJSON()
+    expect(body.p_farm_id).toBe(farm.id)
+    expect(body.p_contract_id).toBe(contract.id)
+    expect(body.p_expected).toBe(now)
+    expect(body.p_request).toMatchObject({ kind:'price', bushels:2000, value:-0.3, reason:'Elevator confirmation' })
+    contract.marketing_history.push({ request:body.p_request, before:{crop_year:2026}, by:userId, at:now, price:4.8 })
+    contract.updated_at = '2026-07-16T12:00:00.000Z'
+    await fulfillJson(route, contract)
+  })
+  await page.goto('/grain/contracts')
+  const year = page.getByRole('combobox', { name:'Harvest year', exact:true })
+  await year.selectOption('2025')
+  await expect(page.locator('tr.contract-row')).toHaveCount(0)
+  await year.selectOption('2026')
+  await expect(page.locator('tr.contract-row')).toHaveCount(1)
+  const panel = page.locator('.grain-amend')
+  await panel.locator('summary').click()
+  await panel.getByLabel('Bushels').fill('2000')
+  await panel.getByLabel('Basis $/bu').fill('-0.30')
+  await panel.getByLabel('Reason or reference').fill('Elevator confirmation')
+  await panel.getByRole('button', { name:'Save amendment' }).click()
+  await expect(page.getByRole('dialog')).toContainText('2,000 bu at $4.80/bu')
+  await page.getByRole('button', { name:'Record amendment' }).click()
+  await expect(page.locator('.grain-history')).toContainText('2,000 bu priced')
+  await expect(page.locator('tfoot td[data-label="Bushels"]')).toHaveText('10,000')
+  await expect(page.locator('tfoot td[data-label="Value"]')).toContainText('9,600')
+  await page.locator('.grain-history summary').click()
+  await expect(page.locator('.grain-history li')).toContainText('Elevator confirmation')
+  expect(contract.marketing_history).toHaveLength(1)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true)
+  expect(errors).toEqual([])
+  expect(unexpected).toEqual([])
+})

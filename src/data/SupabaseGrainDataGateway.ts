@@ -285,6 +285,12 @@ export class SupabaseGrainDataGateway implements GrainDataGateway {
    * no effect column at all, so an absent column reads as no contributing loads rather than an error
    * on a screen that has nothing to do with grain. */
   async listHarvestLoads(farmId: string, context: FarmOperationContext) { const { data, error } = await readAllPages((afterId) => bindFarmOperationRequest(afterIdPage(supabase.from('grain_loads').select('*', { count: 'exact' }).eq('farm_id', farmId).eq('effect_harvest', true).is('voided_at', null), afterId), context), HARVEST_LOAD_SUM_LIMIT); if (error && (columnMissing(error) || tableMissing(error))) return []; return rows(sortRows(data, [['load_date', 'desc'], ['id', 'desc']]), error) }
+  async amendContractRpc(farmId: string, contractId: string, expected: string, request: import('./grainAmendments').Amendment, context: FarmOperationContext) {
+    const { data, error } = await bindFarmOperationRequest(supabase.rpc('amend_grain_contract', {
+      p_farm_id: farmId, p_contract_id: contractId, p_expected: expected, p_request: request,
+    }), context)
+    return row(data, error)
+  }
   async assignBinMovementCropYearRpc(farmId: string, transactionId: string, cropYear: number, context: FarmOperationContext) { const { data, error } = await bindFarmOperationRequest(supabase.rpc('assign_bin_movement_crop_year', { p_farm_id: farmId, p_transaction_id: transactionId, p_crop_year: cropYear }), context); if (error) throw error; return row(data, null) }
   async saveGrainLoadRpc(farmId: string, id: string, draft: GrainLoadDraft, context: FarmOperationContext) { const { data, error } = await bindFarmOperationRequest(supabase.rpc('save_grain_load', { p_farm_id: farmId, p_load: grainLoadPayload(id, draft) }), context); if (error) throw error; return row(data, null) }
   async voidGrainLoadRpc(farmId: string, loadId: string, reason: string, context: FarmOperationContext) { const { data, error } = await bindFarmOperationRequest(supabase.rpc('void_grain_load', { p_farm_id: farmId, p_load_id: loadId, p_reason: reason }), context); if (error) throw error; return row(data, null) }

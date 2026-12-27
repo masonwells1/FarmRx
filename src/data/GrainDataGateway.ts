@@ -26,6 +26,7 @@ export interface GrainRowBundle {
 
 export interface ReplaceMarketingPlanInput { farmId: string; scope: PositionScope; targets: MarketingPlanTarget[]; context: FarmOperationContext }
 export interface GrainDataGateway {
+  amendContractRpc?(farmId: string, contractId: string, expected: string, request: import('./grainAmendments').Amendment, context: FarmOperationContext): Promise<unknown>
   loadWorkspace(farmId: string): Promise<GrainRowBundle>
   upsertProductionEstimate(farmId: string, row: ProductionEstimate, context: FarmOperationContext): Promise<unknown>
   updateProductionActual(farmId: string, id: string, actualBushels: number, expectedUpdatedAt: string, context: FarmOperationContext): Promise<unknown>

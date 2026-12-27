@@ -1,3 +1,4 @@
+import { AmendContract, ContractHistory, OpeningCrop } from "./GrainMarketing";
 import { Fragment, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Link, NavLink, useLocation } from "react-router";
 import { parseTodayRecordIntent, parseTodayGrainLineIntent } from "./data/todayIntents";
@@ -456,6 +457,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
   const [lastReceiptId, setLastReceiptId] = useState<string | null>(null);
   const receipt = useSaveReceipt(lastReceiptId);
   const [selectedEstimateId, setSelectedEstimateId] = useState("");
+  const [filterYear, setFilterYear] = useState<number | null>(null);
   const [editingTarget, setEditingTarget] = useState<{
     month: number;
     target?: MarketingPlanTarget;
@@ -809,11 +811,29 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
     workspace.production_estimates.find(
       (estimate) => estimate.id === selectedEstimateId,
     ) ?? (lineEstimateId ? workspace.production_estimates.find((estimate) => estimate.id === lineEstimateId) : undefined) ?? deliveryDefaultEstimate(workspace.production_estimates);
+  // Filter presentation only. Reconciliation, duplicate checks and saves need the complete farm.
+  const viewYear = filterYear !== null && selectedEstimate?.crop_year === filterYear ? filterYear : null;
+  const inYear = (item: { crop_year: number }) => viewYear === null || item.crop_year === viewYear;
+  const cropWorkspace = viewYear === null ? workspace : {
+    ...workspace,
+    production_estimates: workspace.production_estimates.filter(inYear),
+    marketing_alert_rules: workspace.marketing_alert_rules.filter(inYear),
+    firm_offers: workspace.firm_offers.filter(inYear),
+  };
+  const yearOptions = [...new Set(workspace.production_estimates.map(row => row.crop_year))].sort((a, b) => b - a);
+  const shownAlerts = viewYear === null ? alerts : alerts.filter(alert =>
+    alert.targetId ? workspace.marketing_plan_targets.some(row => row.id === alert.targetId && inYear(row)) :
+    alert.ruleId ? workspace.marketing_alert_rules.some(row => row.id === alert.ruleId && inYear(row)) : true);
+  const opening = canWriteSettings && <OpeningCrop workspace={workspace} services={services} onSaved={async () => {
+    setFilterYear(null);
+    await refresh(true);
+  }} />;
   // Bins, crop-year naming and basis need no production estimate, so this one block serves the page
   // both before and after the first estimate exists.
   const storageTab = (
     <section className="grain-section storage-layout">
       <Bins
+        year={viewYear}
         workspace={workspace}
         services={services}
         receipt={receipt}
@@ -867,12 +887,13 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
               onSaved={refresh}
               canWrite={canWriteSettings}
             />
+            {opening}
             <UntrackedStoredGrain workspace={workspace} />
             <UsdaCalendar reports={workspace.usda_report_dates} timeZone={workspace.fields.farm.time_zone} />
           </>
         )}
         {tabPath === "loads" && (
-          <LoadsTab workspace={workspace} services={services} onSaved={refresh} canManageFarm={canManageFarm} />
+          <LoadsTab viewYear={viewYear} workspace={workspace} services={services} onSaved={refresh} canManageFarm={canManageFarm} />
         )}
         {tabPath === "storage" && storageTab}
         {tabPath !== "" && tabPath !== "loads" && tabPath !== "storage" && (
@@ -1007,9 +1028,30 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
       <NeedsAttentionList module="grain" queueKey={attentionQueueKey} onChanged={refresh} />
       <SaveReceipt state={receipt} />
       <SectionTabs base="/grain" tabs={GRAIN_TABS} />
+      <div className="grain-year">
+        <label>Harvest year
+          <select value={viewYear ?? ""} onChange={(event) => {
+            const year = Number(event.target.value);
+            const matches = workspace.production_estimates.filter(row => row.crop_year === year);
+            const next = matches.find(row => row.commodity_id === selectedEstimate.commodity_id && row.operating_entity_id === selectedEstimate.operating_entity_id) ?? matches[0];
+            if (next) setSelectedEstimateId(next.id);
+            setFilterYear(year || null);
+            setEditingTarget(null);
+            setPlanError("");
+            setPlanNotice("");
+            setRepairNotice("");
+          }}>
+            <option value="">All crop years</option>
+            {yearOptions.map(year => <option key={year} value={year}>{year} crop</option>)}
+          </select>
+        </label>
+        {viewYear !== null && <span>{tabPath === "storage" ? "Committed and free by harvest year. Physical bins and bid history cover all years." :
+          tabPath === "loads" ? "Recent loads by harvest year. Choose the actual source when recording a load." :
+          "Harvest year stays with the grain, even when sold later."}</span>}
+      </div>
       {tabPath === "" && (
         <>
-          {alerts.length > 0 && (
+          {shownAlerts.length > 0 && (
             <section className="grain-section" aria-label="Grain alerts">
               <div className="section-heading">
                 <div>
@@ -1019,7 +1061,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
 
                 </div>
               </div>
-              {alerts.map((alert) => (
+              {shownAlerts.map((alert) => (
                 <p key={alert.key} role="status">
                   {alert.message}
                 </p>
@@ -1032,7 +1074,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
             </p>
           )}
           <section aria-label="Commodity positions" className="position-grid">
-            {workspace.production_estimates.map((estimate) => (
+            {cropWorkspace.production_estimates.map((estimate) => (
               <PositionCard
                 key={estimate.id}
                 estimate={estimate}
@@ -1071,6 +1113,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
           <UntrackedStoredGrain workspace={workspace} />
           {/* GL-3: the way to add a second crop. Renders nothing when every crop assignment already has
               an estimate. */}
+          {opening}
           <FirstEstimate
             compact
             workspace={workspace}
@@ -1102,7 +1145,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
                     setPlanNotice("");
                   }}
                 >
-                  {workspace.production_estimates.map((estimate) => (
+                  {cropWorkspace.production_estimates.map((estimate) => (
                     <option key={estimate.id} value={estimate.id}>
                       {scopeLabel(workspace, estimate)}
                     </option>
@@ -1184,7 +1227,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
       )}
       {tabPath === "carry" && (
         <GrainCostOfCarry
-          workspace={workspace}
+          workspace={cropWorkspace}
           selectedEstimate={selectedEstimate}
           selectedEstimateId={selectedEstimateId}
           onSelectEstimate={setSelectedEstimateId}
@@ -1193,7 +1236,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
       )}
       {tabPath === "alerts" && (
         <MarketingAlerts
-          workspace={workspace}
+          workspace={cropWorkspace}
           services={services}
           selectedEstimateId={selectedEstimateId}
           onSelectEstimate={setSelectedEstimateId}
@@ -1205,7 +1248,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
       )}
       {tabPath === "offers" && (
         <FirmOffers
-          workspace={workspace}
+          workspace={cropWorkspace}
           services={services}
           selectedEstimateId={selectedEstimateId}
           onSelectEstimate={setSelectedEstimateId}
@@ -1232,7 +1275,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
             <label className="commodity-picker contracts-picker">
               <span>Crop and year</span>
               <select value={selectedEstimate.id} onChange={(event) => { setRepairNotice(""); setSelectedEstimateId(event.target.value); }}>
-                {workspace.production_estimates.map((estimate) => (
+                {cropWorkspace.production_estimates.map((estimate) => (
                   <option key={estimate.id} value={estimate.id}>{scopeLabel(workspace, estimate)}</option>
                 ))}
               </select>
@@ -1303,6 +1346,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
                     <tr className="contract-row">
                       <td className="phone-full" data-label="Buyer">
                         <strong>{contract.buyer}</strong>
+                        <ContractHistory contract={contract} />
                         <small>
                           {contract.contract_number ?? "No contract #"}
                         </small>
@@ -1314,7 +1358,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
                       {/* A half-priced contract shows the leg that is known, not only the one that is missing. */}
                       <td className="align-right numeric" data-label="Price">
                         {finalPrice === null
-                          ? contract.contract_type === "hta"
+                          ? contract.contract_type === "forward_cash" ? "Cash price open" : contract.contract_type === "hta"
                             ? <>Futures {pricePerBu.format(contract.futures_price!)}<small>Basis not set</small></>
                             : <>Basis {pricePerBu.format(contract.basis!)}<small>Futures not set</small></>
                           : pricePerBu.format(finalPrice)}
@@ -1348,7 +1392,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
                   <td className="align-right numeric" data-label="Bushels"><strong>{displayBushels(contractRows.reduce((sum, contract) => sum + contract.bushels, 0))}</strong></td>
                   <td className="align-right numeric" data-label="Average price">{contractPosition.finalBushels ? <><strong>{pricePerBu.format(contractPosition.finalRevenue / contractPosition.finalBushels)}</strong><small>avg on {displayBushels(contractPosition.finalBushels)} priced bu</small></> : "—"}</td>
                   {/* Under the Delivery heading on a laptop, so the value names itself rather than reading as a delivery figure. */}
-                  <td className="align-right numeric" data-label="Value">{contractPosition.finalBushels ? <><strong>Value {money.format(contractPosition.finalRevenue)}</strong><small>priced contracts</small></> : "—"}</td>
+                  <td className="align-right numeric" data-label="Value">{contractPosition.finalBushels ? <><strong>Value {money.format(contractPosition.finalRevenue)}</strong><small>priced bushels</small></> : "—"}</td>
                   <td className="align-right numeric" data-label="Delivered">
                     {workspace.capabilities?.contract_deliveries ? (() => {
                       const deliveredTotal = contractRows.reduce((sum, contract) => sum + workspace.grain_contract_deliveries.filter((item) => item.grain_contract_id === contract.id).reduce((inner, item) => inner + item.bushels, 0), 0);
@@ -1364,7 +1408,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
         </section>
       )}
       {tabPath === "loads" && (
-        <LoadsTab workspace={workspace} services={services} onSaved={refresh} canManageFarm={canManageFarm} />
+        <LoadsTab viewYear={viewYear} workspace={workspace} services={services} onSaved={refresh} canManageFarm={canManageFarm} />
       )}
       {tabPath === "storage" && storageTab}
       {tabPath === "" && <UsdaCalendar reports={workspace.usda_report_dates} timeZone={workspace.fields.farm.time_zone} />}
@@ -3256,6 +3300,7 @@ export function PositionCard({
             {estimate.crop_year} crop{scopeName ? ` · ${scopeName}` : ""}
           </span>
           <h2>{commodity.name}</h2>
+          <span>{estimate.actual_bushels !== null ? "Harvested" : harvestActual > 0 ? "Harvest underway" : "Projected"}</span>
         </div>
         <div className="position-top-actions">
         <div
@@ -3365,7 +3410,7 @@ export function PositionCard({
           {bushels.format(
             futuresOpen.reduce((sum, contract) => sum + contract.bushels, 0),
           )}{" "}
-          bu futures open. {bushels.format(outrightOpen)} bu not under contract
+          bu futures open. {position.cashOpen.length > 0 && <>{displayBushels(position.cashOpen.reduce((sum, row) => sum + row.bushels, 0))} bu waiting for cash pricing. </>}{bushels.format(outrightOpen)} bu not under contract
           {plannedPrice === null
             ? ". Add a cash price target to estimate it."
             : ` using your cash price target of ${pricePerBu.format(plannedPrice)}.`}
@@ -4073,7 +4118,7 @@ export function ContractRepair({ contract, workspace, services, onSaved, onDelet
   // control simply vanishing. Both kinds of delivery can sit on one contract, so each undo that applies is named.
   if (!contractIsCorrectable(workspace, contract.id)) {
     const deliveries = workspace.grain_contract_deliveries.filter((delivery) => delivery.grain_contract_id === contract.id);
-    return <small className="contract-locked-note">Deliveries are recorded on this contract, so it can no longer be corrected or deleted.{deliveries.some((delivery) => delivery.grain_load_id) ? (deliveries.every((delivery) => delivery.grain_load_id) ? " To undo a delivery, void its load ticket under Loads." : " Deliveries from load tickets can be undone by voiding the ticket under Loads.") : ""}{deliveries.some((delivery) => !delivery.grain_load_id) ? " A delivery typed in by hand cannot be undone in Farm Rx yet." : ""}</small>;
+    return <small className="contract-locked-note">{contract.marketing_history !== undefined ? "Recorded deliveries lock deletion and changes to quantity. Use the amendment above for price or harvest year." : "Deliveries are recorded on this contract, so it can no longer be corrected or deleted."}{deliveries.some((delivery) => delivery.grain_load_id) ? (deliveries.every((delivery) => delivery.grain_load_id) ? " To undo a delivery, void its load ticket under Loads." : " Deliveries from load tickets can be undone by voiding the ticket under Loads.") : ""}{deliveries.some((delivery) => !delivery.grain_load_id) ? " A delivery typed in by hand cannot be undone in Farm Rx yet." : ""}</small>;
   }
   // Refusal audit (LD-010): grain_loads references a contract `on delete restrict`, and a voided
   // ticket keeps its row, so the database refuses this delete for good. Offering the button would
@@ -4152,7 +4197,7 @@ export function ContractRepair({ contract, workspace, services, onSaved, onDelet
       <label>Contract note<textarea value={notes} rows={2} onChange={(event) => { redraft(); setNotes(event.target.value) }} /></label>
       <label>Why are you changing this?<textarea value={reason} rows={2} onChange={(event) => { redraft(); setReason(event.target.value) }} /></label>
       {deletable
-        ? <small>Crop year, commodity, type and price cannot be corrected here. Delete the contract and enter it again if one of those is wrong.</small>
+        ? <small>{contract.marketing_history !== undefined ? "Use the amendment above for price or harvest year. Commodity and contract type are fixed." : "Crop year, commodity, type and price cannot be corrected here. Delete the contract and enter it again if one of those is wrong."}</small>
         : <small>A load ticket names this contract, so it can be corrected but not deleted. Crop year, commodity, type and price cannot be corrected here.</small>}
       <div className="contract-repair-buttons">
         <button className="text-action" type="button" disabled={saving} onClick={() => void correct()}>Save correction</button>
@@ -4238,7 +4283,7 @@ export function ContractActions({ contract, workspace, services, autoFocusDelive
   // noValidate: Farm Rx checks every box itself and says why next to the button; the browser's own bubble (a date past the
   // picker's max, for one) would otherwise stop the submit before that check is reached.
   return <div className="contract-actions">
-    {missingLeg && contract[missingLeg] === null && <form className="contract-action-form" noValidate onSubmit={(event) => { event.preventDefault(); void finalize() }}>
+    {contract.marketing_history === undefined && missingLeg && contract[missingLeg] === null && <form className="contract-action-form" noValidate onSubmit={(event) => { event.preventDefault(); void finalize() }}>
       {/* step="any" takes quarter cents; a basis box gets no inputMode, so the iPhone keyboard has a minus key. */}
       <label>{missingLeg === "basis" ? "Set basis $/bu" : "Set futures price $/bu"}<input type="number" step="any" inputMode={missingLeg === "basis" ? undefined : "decimal"} placeholder={missingLeg === "basis" ? "-0.35" : undefined} value={price} onChange={(event) => setPrice(event.target.value)} /></label>
       <button className="text-action" type="submit" disabled={saving || !workspace.capabilities?.contract_price_finalization}>{missingLeg === "basis" ? "Set basis" : "Set futures price"}</button>
@@ -4256,7 +4301,8 @@ export function ContractActions({ contract, workspace, services, autoFocusDelive
       {fromLoads > 0 && <small className="contract-action-hint">{displayBushels(fromLoads)} bu came from load tickets.</small>}
       {!workspace.capabilities?.contract_deliveries && <small>Tracking arrives with the next database update. Reload the app after the update.</small>}
     </form>
-    <ContractRepair contract={contract} workspace={workspace} services={services} onSaved={onSaved} onDeleted={onDeleted} />
+    {contract.marketing_history !== undefined && <AmendContract key={contract.updated_at} contract={contract} workspace={workspace} services={services} onSaved={onDeliverySaved} />}
+    {!contract.marketing_history?.length && <ContractRepair contract={contract} workspace={workspace} services={services} onSaved={onSaved} onDeleted={onDeleted} />}
   </div>
 }
 
@@ -4335,8 +4381,8 @@ export function UntrackedStoredGrain({ workspace }: { workspace: GrainWorkspace 
   );
 }
 
-function CommittedFreeLine({ workspace }: { workspace: GrainWorkspace }) {
-  const lots = deriveCommittedFree(workspace);
+function CommittedFreeLine({ workspace, year }: { workspace: GrainWorkspace; year?: number | null }) {
+  const lots = deriveCommittedFree(workspace).filter(row => year == null || row.crop_year === year);
   // Kept by MOVEMENT COUNT, not by net bushels. An unresolved 1,000 in and 1,000 out net to zero
   // today, but they are still two movements with no crop year: naming their years can put the
   // thousand bushels in one year and take it out of another, moving both figures above. Filtering
@@ -4391,6 +4437,7 @@ function CommittedFreeLine({ workspace }: { workspace: GrainWorkspace }) {
 }
 
 export function Bins({
+  year,
   workspace,
   services,
   onSaved,
@@ -4399,6 +4446,7 @@ export function Bins({
   receipt,
   canManageFarm,
 }: {
+  year?: number | null;
   workspace: GrainWorkspace;
   services: GrainServices;
   onSaved: () => Promise<void>;
@@ -4454,7 +4502,7 @@ export function Bins({
         </button>
       </div>
       <SaveReceipt state={receipt} />
-      <CommittedFreeLine workspace={workspace} />
+      <CommittedFreeLine workspace={workspace} year={year} />
       {/* Add only. Editing opens inside the bin being edited, so the farmer can see which bin it is
           and a phone does not open the form off-screen. Each form is keyed to its bin, so its fields
           are always seeded from the bin that was tapped, never left over from another. */}
@@ -5651,7 +5699,7 @@ export function TargetEditor({
 /** LD-1: the load record. A scale ticket is the farm's primary field record of grain leaving a bin or
  * a field, and every figure LD-2 and LD-3 derive is built on it, so the ticket is captured exactly
  * once and never edited afterwards -- a wrong one is voided with a reason and re-entered. */
-export function LoadsTab({ workspace, services, onSaved, canManageFarm = false }: { workspace: GrainWorkspace; services: GrainServices; onSaved: () => Promise<void>; /** Whether this viewer can name an older movement's crop year themselves. */ canManageFarm?: boolean }) {
+export function LoadsTab({ workspace, services, onSaved, canManageFarm = false, viewYear }: { viewYear?: number | null; workspace: GrainWorkspace; services: GrainServices; onSaved: () => Promise<void>; /** Whether this viewer can name an older movement's crop year themselves. */ canManageFarm?: boolean }) {
   const available = workspace.capabilities?.grain_loads !== false;
   // A farm with no bins starts on "Off a field" rather than on an empty bin list.
   const [draft, setDraft] = useState<GrainLoadDraft>(() => ({ ...emptyLoadDraft(planDateFor(new Date(), workspace.fields.farm.time_zone)), origin_kind: workspace.grain_bins.length ? "bin" : "field" }));
@@ -6160,7 +6208,8 @@ export function LoadsTab({ workspace, services, onSaved, canManageFarm = false }
     ? workspace.grain_loads.find((row) => !row.voided_at && (row.ticket_number ?? "").trim().toLowerCase() === typedTicket)
     : undefined;
   // What the recent tickets add up to, per crop and crop year. Voided tickets count toward nothing.
-  const loadTotals = [...activeLoads(workspace.grain_loads).reduce((groups, row) => {
+  const shownLoads = workspace.grain_loads.filter(row => viewYear == null || viewYear === row.crop_year);
+  const loadTotals = [...activeLoads(shownLoads).reduce((groups, row) => {
     const key = `${row.commodity_id}:${row.crop_year}`;
     const group = groups.get(key) ?? { commodityId: row.commodity_id, cropYear: row.crop_year, count: 0, bushels: 0 };
     groups.set(key, { ...group, count: group.count + 1, bushels: group.bushels + row.net_bushels });
@@ -6456,7 +6505,7 @@ export function LoadsTab({ workspace, services, onSaved, canManageFarm = false }
 
       <h3>Recent loads</h3>
       {voidMessage && <p className="load-message" role="status">{voidMessage}</p>}
-      {workspace.grain_loads.length === 0 ? (
+      {shownLoads.length === 0 ? (
         <p>No loads recorded yet. Fill in the ticket above and tap Save load.</p>
       ) : (
         <>
@@ -6470,7 +6519,7 @@ export function LoadsTab({ workspace, services, onSaved, canManageFarm = false }
           <table className="load-table phone-stack">
             <thead><tr><th>Date</th><th>Crop</th><th>From</th><th>To</th><th>Net bu</th><th>Ticket</th><th aria-label="Actions" /></tr></thead>
             <tbody>
-              {workspace.grain_loads.map((load) => (
+              {shownLoads.map((load) => (
                 <tr key={load.id} className={load.voided_at ? "load-voided" : undefined}>
                   <td data-label="Date">{formatFarmDate(load.load_date)}</td>
                   <td data-label="Crop">{commodityLabel(load.commodity_id)} {load.crop_year}</td>
