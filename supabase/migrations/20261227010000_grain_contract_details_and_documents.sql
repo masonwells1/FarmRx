@@ -21,7 +21,8 @@ alter table public.grain_contracts
   add constraint grain_contracts_marketing_type_check
     check (marketing_type is null or marketing_type in ('delayed_price', 'minimum_price', 'deferred_payment')),
   add constraint grain_contracts_minimum_price_check
-    check (minimum_price is null or minimum_price >= 0),
+    check (minimum_price is null or (minimum_price >= 0
+      and (cash_price is null or cash_price + premium_cents_per_bu / 100.0 >= minimum_price))),
   add constraint grain_contracts_landlord_name_check
     check (landlord_name is null or length(btrim(landlord_name)) between 1 and 200),
   add constraint grain_contracts_landlord_share_check

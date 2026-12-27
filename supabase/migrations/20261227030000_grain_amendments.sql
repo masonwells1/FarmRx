@@ -81,6 +81,9 @@ begin
   if k='price' or (k='correct' and p_request->'value' is distinct from 'null'::jsonb) then
     if jsonb_typeof(p_request->'value') is distinct from 'number' then raise exception 'enter a price'; end if;
     val := (p_request->>'value')::numeric;
+    if c.minimum_price is not null and val + premium < c.minimum_price then
+      raise exception 'cash price including premium is below the contract minimum';
+    end if;
     if val<>round(val,6) or (val<=0 and (k='correct' or c.contract_type<>'hta')) then raise exception 'invalid price'; end if;
   end if;
   if k='price' then

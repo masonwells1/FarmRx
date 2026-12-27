@@ -76,6 +76,10 @@ export function amendPreview(contract: GrainContract, request: Amendment, by: st
   const basisContract = contract.contract_type === 'basis'
   const premium = Math.round(contract.premium_cents_per_bu * 10000)
   const open = hta ? basis === null : basisContract ? futures_price === null : cash_price === null
+  if (contract.minimum_price != null && request.kind !== 'roll' && request.value !== null &&
+      micros(request.value) + premium < micros(contract.minimum_price)) {
+    throw new Error('The cash price including premium must meet the contract minimum.')
+  }
   let price = null
   if (request.kind === 'price') {
     if (!open || !precise(request.bushels, 100) || request.bushels <= 0 || request.bushels > lots.remaining)

@@ -888,6 +888,10 @@ export function validateGrainContract(contract: GrainContract, commodityIds: Set
   if (marketingType !== null && !['delayed_price', 'minimum_price', 'deferred_payment'].includes(marketingType)) errors.push('Choose a valid sales arrangement.')
   if (contract.minimum_price != null && (!Number.isFinite(contract.minimum_price) || contract.minimum_price < 0)) errors.push('Minimum price must be a valid cash price of zero or more.')
   if (marketingType === 'delayed_price' && contract.contract_type !== 'forward_cash') errors.push('Record a delayed-price contract as a purchase contract.')
+  if (contract.minimum_price != null && contract.cash_price !== null &&
+      Math.round(contract.cash_price * 1e6) + Math.round(contract.premium_cents_per_bu * 10000) < Math.round(contract.minimum_price * 1e6)) {
+    errors.push('The cash price including premium must meet the contract minimum.')
+  }
   if (marketingType === 'minimum_price' && (contract.contract_type !== 'forward_cash' || contract.minimum_price === null || contract.minimum_price === undefined)) errors.push('Record a minimum-price contract as a purchase contract with its minimum cash price.')
   if (marketingType === 'deferred_payment' && (!contract.deferred_payment_date || contract.cash_price === null)) errors.push('A deferred-payment contract needs its payment date and a confirmed cash price.')
   if (contract.landlord_name != null && (!contract.landlord_name.trim() || contract.landlord_name.length > 200)) errors.push('Landlord name must be 1 to 200 characters when present.')

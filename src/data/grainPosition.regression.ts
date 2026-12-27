@@ -30,6 +30,11 @@ assert.equal(allBasis.outrightOpen, 0, 'No bushels are outside a contract')
 // Price some, roll the remaining futures, then price the rest. The first piece never moves.
 const original = { ...base, futures_price: 5, futures_month: '2026-12-01', premium_cents_per_bu: 10, marketing_history: [] }
 const piece = { id:'piece', kind:'price' as const, bushels: 2000, value: -0.3, reason:'first allocation' }
+const floor: GrainContract = { ...base, contract_type:'forward_cash', marketing_type:'minimum_price', minimum_price:3.75, marketing_history:[] }
+assert.throws(() => amendPreview(floor,{...piece,value:3.50},'practice',floor.updated_at), /contract minimum/)
+const atFloor = amendPreview({ ...floor, premium_cents_per_bu:10 },{ ...piece, value:3.65, bushels:10000 },'practice',floor.updated_at)
+assert.equal(priceLots(atFloor).average, 3.75)
+assert.throws(() => amendPreview(atFloor,{kind:'correct',id:'correction',reason:'price',crop_year:2026,value:3.64},'practice',floor.updated_at), /contract minimum/)
 const first = amendPreview(original, piece, 'practice', original.updated_at)
 assert.equal(priceLots(first).remaining, 8000)
 assert.equal(amendPreview(first, piece, 'practice', original.updated_at), first)

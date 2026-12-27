@@ -243,6 +243,22 @@ end $$;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"00000000-0000-4000-8000-0000000fa001"}',false);
 select set_config('request.headers',jsonb_build_object('x-farm-rx-expected-user-id','00000000-0000-4000-8000-0000000fa001','x-farm-rx-access-epochs',jsonb_build_object('00000000-0000-4000-8000-0000000fa010',1)::text)::text,false);
 set role authenticated;
+-- Apply the written floor to each pricing lot, including the premium, before deductions.
+do $$
+declare
+  farm uuid := '00000000-0000-4000-8000-0000000fa010';
+  contract uuid := '00000000-0000-4000-8000-0000000fb021';
+  stamp timestamptz;
+  piece jsonb := jsonb_build_object('id',gen_random_uuid(),'kind','price','bushels',100,'value',3.50,'reason','price lot');
+begin
+  select updated_at into strict stamp from public.grain_contracts where id=contract;
+  begin
+    perform public.amend_grain_contract(farm,contract,stamp,piece);
+    raise exception 'accepted a partial price below the minimum';
+  exception when others then if sqlerrm <> 'cash price including premium is below the contract minimum' then raise; end if; end;
+  perform public.amend_grain_contract(farm,contract,stamp,piece || '{"value":3.75}');
+end $$;
+
 -- Locked offer terms win over stale form values. A retry returns the same contract.
 do $$
 declare
