@@ -6,6 +6,7 @@ export interface GrainRowBundle {
   production_estimates: unknown[]
   grain_contracts: unknown[]
   grain_contract_deliveries: unknown[]
+  grain_contract_attachments?: unknown[]
   grain_loads: unknown[]
   grain_settlements?: unknown[]
   grain_settlement_payments?: unknown[]
@@ -33,6 +34,9 @@ export interface GrainDataGateway {
   upsertProductionEstimate(farmId: string, row: ProductionEstimate, context: FarmOperationContext): Promise<unknown>
   updateProductionActual(farmId: string, id: string, actualBushels: number, expectedUpdatedAt: string, context: FarmOperationContext): Promise<unknown>
   upsertContract(farmId: string, row: GrainContract, context: FarmOperationContext): Promise<unknown>
+  uploadContractAttachment?(farmId: string, contractId: string, file: File, context: FarmOperationContext): Promise<unknown>
+  getContractAttachmentUrl?(farmId: string, contractId: string, context: FarmOperationContext): Promise<string>
+  deleteContractAttachment?(farmId: string, contractId: string, context: FarmOperationContext): Promise<void>
   replaceMarketingPlan(input: ReplaceMarketingPlanInput): Promise<unknown[]>
   upsertCashBid(farmId: string, row: CashBid, context: FarmOperationContext): Promise<unknown>
   upsertMarketingAlertRule(farmId: string, row: MarketingAlertRule, context: FarmOperationContext): Promise<unknown>

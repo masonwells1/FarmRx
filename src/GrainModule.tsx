@@ -159,7 +159,7 @@ const months = [
 ];
 const contractLabels: Record<GrainContractType, string> = {
   cash_spot: "Cash / spot",
-  forward_cash: "Forward cash",
+  forward_cash: "Purchase contract",
   basis: "Basis",
   hta: "HTA",
 };
@@ -1346,6 +1346,8 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
                         <small>
                           {contract.contract_number ?? "No contract #"}
                         </small>
+                        {(contract.sale_date || contract.futures_month || contract.delivery_location) && <small>{[contract.sale_date ? `Sold ${formatFarmDate(contract.sale_date)}` : null, contract.futures_month ? `Futures ${contract.futures_month.slice(0, 7)}` : null, contract.delivery_location].filter(Boolean).join(" · ")}</small>}
+                        {(contract.marketing_type || (contract.fee_cents ?? 0) > 0 || contract.landlord_name) && <small>{[contract.marketing_type === "delayed_price" ? "Delayed price" : contract.marketing_type === "minimum_price" ? `Minimum ${money.format(contract.minimum_price ?? 0)}/bu` : contract.marketing_type === "deferred_payment" ? `Pay ${contract.deferred_payment_date ? formatFarmDate(contract.deferred_payment_date) : "date pending"}` : null, (contract.fee_cents ?? 0) > 0 ? `Fees ${money.format((contract.fee_cents ?? 0) / 100)}` : null, contract.landlord_name && contract.landlord_share_pct != null ? `${contract.landlord_name}: ${contract.landlord_share_pct}%` : null].filter(Boolean).join(" · ")}</small>}
                       </td>
                       <td data-label="Type">{contractLabels[contract.contract_type]}</td>
                       <td className="align-right numeric" data-label="Bushels">
@@ -3833,6 +3835,17 @@ export function ContractEntry({
   const [end, setEnd] = useState(preset?.delivery_end ?? "");
   const [number, setNumber] = useState("");
   const [premium, setPremium] = useState("");
+  const detailsAvailable = workspace.capabilities?.contract_details === true;
+  const [saleDate, setSaleDate] = useState(preset?.sale_date ?? planDateFor(new Date(), workspace.fields.farm.time_zone));
+  const [futuresMonth, setFuturesMonth] = useState(preset?.futures_month?.slice(0, 7) ?? initialOffer?.contract_month ?? "");
+  const [pricingDeadline, setPricingDeadline] = useState(preset?.pricing_deadline ?? "");
+  const [location, setLocation] = useState(preset?.delivery_location ?? initialOffer?.delivery_location ?? "");
+  const [fee, setFee] = useState("");
+  const [marketingType, setMarketingType] = useState<"" | "delayed_price" | "minimum_price" | "deferred_payment">(preset?.marketing_type ?? "");
+  const [minimumPrice, setMinimumPrice] = useState("");
+  const [deferredPaymentDate, setDeferredPaymentDate] = useState("");
+  const [landlordName, setLandlordName] = useState("");
+  const [landlordShare, setLandlordShare] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   // Controlled, so a problem with a field inside it (a delivery date, the premium) can open it to show
@@ -3864,14 +3877,24 @@ export function ContractEntry({
       contract_type: type,
       buyer,
       bushels: Number(bushelCount),
-      cash_price:
-        type === "cash_spot" || type === "forward_cash" ? Number(price) : null,
+        cash_price:
+        type === "cash_spot" || type === "forward_cash" ? (price === "" ? null : Number(price)) : null,
       futures_price: type === "hta" ? Number(price) : null,
       basis: type === "basis" ? Number(basis) : null,
       delivery_start: start || null,
       delivery_end: end || null,
       contract_number: number || null,
       premium_cents_per_bu: premium === "" ? 0 : Number(premium),
+      sale_date: detailsAvailable ? saleDate || null : null,
+      futures_month: detailsAvailable && futuresMonth ? `${futuresMonth}-01` : null,
+      pricing_deadline: detailsAvailable ? pricingDeadline || null : null,
+      delivery_location: detailsAvailable ? location.trim() || null : null,
+      fee_cents: detailsAvailable && fee !== "" ? Math.round(Number(fee) * 100) : 0,
+      marketing_type: detailsAvailable ? (marketingType || null) : null,
+      minimum_price: detailsAvailable && minimumPrice !== "" ? Number(minimumPrice) : null,
+      deferred_payment_date: detailsAvailable ? deferredPaymentDate || null : null,
+      landlord_name: detailsAvailable ? landlordName.trim() || null : null,
+      landlord_share_pct: detailsAvailable && landlordShare !== "" ? Number(landlordShare) : null,
       notes: null,
       created_at: timestamp,
       updated_at: timestamp,
@@ -3928,7 +3951,7 @@ export function ContractEntry({
       setSubmitting(false);
     }
   };
-  const needsPrice = type !== "basis";
+  const needsPrice = type !== "basis" && !(marketingType === "delayed_price" || marketingType === "minimum_price");
   const priceLabel = type === "hta" ? "Futures $/bu" : "Cash $/bu";
   return (
     <form className="contract-entry" onSubmit={(event) => void submit(event)}>
@@ -4027,6 +4050,18 @@ export function ContractEntry({
       <details open={detailsOpen} onToggle={(event) => setDetailsOpen(event.currentTarget.open)}>
         <summary>Delivery dates, contract #, premium (optional)</summary>
         <div>
+          {detailsAvailable && <>
+            <label>Sale date<input type="date" value={saleDate} onChange={(event) => setSaleDate(event.target.value)} /></label>
+            <label>Futures month<input type="month" value={futuresMonth} onChange={(event) => setFuturesMonth(event.target.value)} /></label>
+            <label>Delivery location<input list="contract-location-suggestions" maxLength={200} value={location} onChange={(event) => setLocation(event.target.value)} /><datalist id="contract-location-suggestions">{[...new Set([...workspace.grain_contracts.map((row) => row.delivery_location), ...workspace.firm_offers.map((row) => row.delivery_location)].filter((item): item is string => !!item?.trim()))].sort().map((item) => <option key={item} value={item} />)}</datalist></label>
+            <label>Pricing deadline<input type="date" value={pricingDeadline} onChange={(event) => setPricingDeadline(event.target.value)} /></label>
+            <label>Fees, total dollars<input type="number" min="0" step="0.01" inputMode="decimal" value={fee} onChange={(event) => setFee(event.target.value)} /></label>
+            <label>Sales arrangement<select value={marketingType} onChange={(event) => { const next = event.target.value as typeof marketingType; setMarketingType(next); if (next === "delayed_price" || next === "minimum_price") { setType("forward_cash"); setPrice(""); } }}><option value="">Standard pricing</option><option value="delayed_price">Delayed price</option><option value="minimum_price">Minimum price</option><option value="deferred_payment">Deferred payment</option></select></label>
+            {marketingType === "minimum_price" && <label>Minimum cash price, $/bu<input type="number" min="0" step="any" value={minimumPrice} onChange={(event) => setMinimumPrice(event.target.value)} /></label>}
+            {marketingType === "deferred_payment" && <label>Payment date<input required type="date" value={deferredPaymentDate} onChange={(event) => setDeferredPaymentDate(event.target.value)} /></label>}
+            <label>Landlord name<input maxLength={200} value={landlordName} onChange={(event) => setLandlordName(event.target.value)} /></label>
+            <label>Landlord share of gross bushels, %<input type="number" min="0.01" max="99.99" step="any" value={landlordShare} onChange={(event) => setLandlordShare(event.target.value)} /></label>
+          </>}
           {initialOffer && initialOffer.offer_type !== "cash" && preset?.delivery_start && (
             <small className="contract-entry-hint">These dates came from the offer's futures month, which is not always when you deliver. Check them against the contract.</small>
           )}
@@ -4067,6 +4102,7 @@ export function ContractEntry({
           </label>
         </div>
       </details>
+      {!detailsAvailable && <p className="contract-entry-hint">Sale date and contract terms are available after the grain contract database update.</p>}
       {error && (
         <p className="form-error grain-inline-error" role="alert">
           {error}
@@ -4258,6 +4294,15 @@ export function ContractRepair({ contract, workspace, services, onSaved, onDelet
   </div>;
 }
 
+function ContractDocument({ contract, workspace, services, onSaved }: { contract: GrainContract; workspace: GrainWorkspace; services: GrainServices; onSaved: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false); const [message, setMessage] = useState("");
+  const attachment = workspace.grain_contract_attachments?.find((row) => row.grain_contract_id === contract.id);
+  const upload = async (file?: File) => { if (!file || busy) return; setBusy(true); try { if (!services.grainRepository.attachContractDocument) throw new Error("Contract document uploads are not available here."); await services.grainRepository.attachContractDocument(contract.id, file); await onSaved(); setMessage("Document saved privately."); } catch (error) { setMessage(farmerError(error, "save this contract document")); } finally { setBusy(false); } };
+  const open = async () => { setBusy(true); try { if (!services.grainRepository.getContractDocumentUrl) throw new Error("Contract documents are not available here."); const url = await services.grainRepository.getContractDocumentUrl(contract.id); window.open(url, "_blank", "noopener,noreferrer"); } catch (error) { setMessage(farmerError(error, "open this contract document")); } finally { setBusy(false); } };
+  const remove = async () => { if (busy) return; setBusy(true); try { if (!services.grainRepository.deleteContractDocument) throw new Error("Contract document removal is not available here."); await services.grainRepository.deleteContractDocument(contract.id); await onSaved(); setMessage("Document removed."); } catch (error) { setMessage(farmerError(error, "remove this contract document")); } finally { setBusy(false); } };
+  return <div className="contract-document">{workspace.capabilities?.contract_documents ? <><label>Contract document<input type="file" accept="application/pdf,image/jpeg,image/png" disabled={busy} onChange={(event) => { void upload(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} /></label>{attachment && <><button type="button" className="text-action" disabled={busy} onClick={() => void open()}>Open {attachment.file_name}</button><button type="button" className="text-action destructive" disabled={busy} onClick={() => void remove()}>Remove</button></>}{message && <small role="status">{message}</small>}</> : <small>Private contract documents arrive with the next database update.</small>}</div>;
+}
+
 export function ContractActions({ contract, workspace, services, autoFocusDelivery = false, showDeliveryHint = true, onSaved, onDeliverySaved, onDeleted, onReceipt }: { contract: GrainContract; workspace: GrainWorkspace; services: GrainServices; autoFocusDelivery?: boolean; /** The Loads hint is said once per table, on the first contract, not repeated under every row. */ showDeliveryHint?: boolean; onSaved: () => Promise<void>; onDeliverySaved: () => Promise<void>; onDeleted?: (notice: string) => void; onReceipt: (id: string) => void }) {
   // Two messages, so each problem shows under the form it came from: the price box, or the delivery boxes.
   const [price, setPrice] = useState(""); const [delivery, setDelivery] = useState(""); const [priceMessage, setPriceMessage] = useState(""); const [message, setMessage] = useState(""); const [saving, setSaving] = useState(false); const [deliveryUnconfirmed, setDeliveryUnconfirmed] = useState(false); const lock = useRef(createSubmitLock()); const deliveryDraft = useRef<GrainContractDelivery | null>(null);
@@ -4333,6 +4378,7 @@ export function ContractActions({ contract, workspace, services, autoFocusDelive
   // noValidate: Farm Rx checks every box itself and says why next to the button; the browser's own bubble (a date past the
   // picker's max, for one) would otherwise stop the submit before that check is reached.
   return <div className="contract-actions">
+    <ContractDocument contract={contract} workspace={workspace} services={services} onSaved={onSaved} />
     {contract.marketing_history === undefined && missingLeg && contract[missingLeg] === null && <form className="contract-action-form" noValidate onSubmit={(event) => { event.preventDefault(); void finalize() }}>
       {/* step="any" takes quarter cents; a basis box gets no inputMode, so the iPhone keyboard has a minus key. */}
       <label>{missingLeg === "basis" ? "Set basis $/bu" : "Set futures price $/bu"}<input type="number" step="any" inputMode={missingLeg === "basis" ? undefined : "decimal"} placeholder={missingLeg === "basis" ? "-0.35" : undefined} value={price} onChange={(event) => setPrice(event.target.value)} /></label>

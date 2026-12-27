@@ -4,6 +4,7 @@ import { GrainWriteQueue } from './grainWriteQueue'
 import type { StorageLike } from './writeQueue'
 import { fillFirmOfferFallback, firmOfferContractId } from './firmOfferFill'
 import { farmerError, firmOfferFillPartialSuccessMessage } from '../lib/farmerErrors'
+import { validateGrainContract } from './grain'
 
 function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message) }
 const stamp = '2026-07-13T12:00:00.000Z'; const farm = '00000000-0000-4000-8000-000000000001'; const id = '00000000-0000-4000-8000-000000000002'
@@ -37,7 +38,7 @@ const fillCases: Array<{ name: string; offer: FirmOffer; contractType: 'cash_spo
 assert(cashOfferContractType('2027-03', '2026-07-13') === 'forward_cash' && cashOfferContractType('2026-07', '2026-07-13') === 'cash_spot' && cashOfferContractType(null, '2026-07-13') === 'cash_spot' && cashOfferContractType('not-a-month', '2026-07-13') === 'cash_spot', 'Cash offer contract typing must follow the delivery window against the fill day.')
 for (const testCase of fillCases) {
   const contract = offerToContract(testCase.offer, contractId, stamp)
-  assert(contract.contract_type === testCase.contractType && contract.cash_price === testCase.cash && contract.futures_price === testCase.futures && contract.basis === testCase.basis && contract.delivery_start === testCase.start && contract.delivery_end === testCase.end && contract.bushels === 12000 && contract.buyer === 'Local elevator' && contract.notes?.includes('Main elevator'), `Fill mapping failed for ${testCase.name}.`)
+  assert(contract.contract_type === testCase.contractType && contract.cash_price === testCase.cash && contract.futures_price === testCase.futures && contract.basis === testCase.basis && contract.delivery_start === testCase.start && contract.delivery_end === testCase.end && contract.bushels === 12000 && contract.buyer === 'Local elevator' && contract.notes?.includes('Main elevator') && contract.sale_date === '2026-07-13' && contract.delivery_location === 'Main elevator', `Fill mapping failed for ${testCase.name}.`)
 }
 
 class MemoryStorage implements StorageLike { private readonly values = new Map<string, string>(); getItem(key: string) { return this.values.get(key) ?? null }; setItem(key: string, value: string) { this.values.set(key, value) }; removeItem(key: string) { this.values.delete(key) } }
@@ -85,4 +86,11 @@ assert(displayFirmOfferStatus(base, lateChicago, 'Etc/UTC') === 'expired', 'The 
 const chicagoWorkspace = { firm_offers: [base], fields: { farm: { time_zone: 'America/Chicago' } } } as unknown as GrainWorkspace
 assert(pendingFirmOfferBushels(chicagoWorkspace, base, lateChicago) === 12000, "Pending bushels must follow the farm's day.")
 assert(offerToContract({ ...base, contract_month: '2026-07' }, contractId, '2026-07-01T03:00:00.000Z', 'America/Chicago').contract_type === 'forward_cash', "A July cash offer filled on Chicago's Jun 30 is a forward sale.")
+assert(offerToContract({ ...base, contract_month: '2026-07' }, contractId, '2026-07-01T03:00:00.000Z', 'America/Chicago').futures_month === '2026-07-01', 'A firm-offer fill preserves its futures month as a database date.')
+const contractBase = offerToContract(base, contractId, stamp)
+assert(validateGrainContract({ ...contractBase, contract_type: 'forward_cash', cash_price: null }, new Set(['corn'])).length > 0, 'An ordinary forward contract cannot be saved without a cash price.')
+assert(validateGrainContract({ ...contractBase, contract_type: 'forward_cash', cash_price: null, marketing_type: 'delayed_price' }, new Set(['corn'])).length === 0, 'An unpriced delayed-price purchase can be recorded without inventing a price.')
+assert(validateGrainContract({ ...contractBase, contract_type: 'forward_cash', cash_price: null, marketing_type: 'minimum_price', minimum_price: 4.25 }, new Set(['corn'])).length === 0, 'An unpriced floor contract preserves its recorded minimum price.')
+assert(validateGrainContract({ ...contractBase, marketing_type: 'deferred_payment', deferred_payment_date: '2027-01-15' }, new Set(['corn'])).length === 0, 'A priced deferred-payment contract can retain its payment date.')
+assert(validateGrainContract({ ...contractBase, landlord_name: 'Landlord', landlord_share_pct: 25 }, new Set(['corn'])).length === 0 && contractBase.bushels === 12000, 'Landlord ownership is recorded separately from gross contracted bushels.')
 console.log('Firm offer regressions passed.')
