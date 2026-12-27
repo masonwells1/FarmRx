@@ -996,7 +996,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
     }
     setPlanNotice("");
     const timestamp = new Date().toISOString();
-    const targets = [...existing.filter((row) => Number(row.target_month.slice(0, 4)) !== selectedScope.crop_year), ...templates[template].schedule.map(([month, pct]) => ({
+    const templateTargets = templates[template].schedule.map(([month, pct]) => ({
       id: services.createGrainId(),
       ...selectedScope,
       target_month: `${selectedScope.crop_year}-${String(month).padStart(2, "0")}-01`,
@@ -1009,9 +1009,9 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
       notes: null,
       created_at: timestamp,
       updated_at: timestamp,
-    }))];
+    }));
     try {
-      await services.grainRepository.replaceMarketingPlanTargets(selectedScope, replaceCalendarYearTargets(existing, selectedScope.crop_year, targets));
+      await services.grainRepository.replaceMarketingPlanTargets(selectedScope, replaceCalendarYearTargets(existing, selectedScope.crop_year, templateTargets));
       setPlanError("");
       setPlanNotice(planSavedNotice());
       await refresh();

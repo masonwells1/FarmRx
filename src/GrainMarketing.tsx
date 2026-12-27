@@ -42,7 +42,7 @@ export function OpeningCrop({ workspace, services, onSaved }: Props) {
       setReceiptId(id)
       await services.grainRepository.saveProductionEstimate({
         id, farm_id: workspace.fields.farm.id, crop_year, commodity_id,
-        operating_entity_id: null, enterprise_label: null, planted_acres: null,
+        operating_entity_id: null, enterprise_label: null, planted_acres: 0,
         aph_yield: amount(data, 'yield'), expected_bushels: 0,
         actual_bushels: amount(data, 'bushels'), drives_math: 'actual',
         notes: 'Opening position as of ' + data.get('asOf'), created_at: now, updated_at: now,

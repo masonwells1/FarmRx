@@ -326,6 +326,10 @@ begin
   perform public.save_grain_load(f,jsonb_build_object('id',ticket,'load_date','2026-10-08','origin_kind','field',
     'origin_crop_assignment_id','00000000-0000-4000-8000-0000000000c2','destination_kind','buyer',
     'destination_buyer','Settlement test','sale_kind','sale','net_bushels',1000));
+  begin
+    perform public.save_grain_settlement(f,statement_data || '{"checkoff_cents":1.5}');
+    raise exception 'accepted fractional cents';
+  exception when others then if sqlerrm <> 'deductions must be whole cents' then raise; end if; end;
   saved := public.save_grain_settlement(f,statement_data);
   if (saved->>'gross_cents')::bigint is distinct from 460993 or (saved->>'net_cents')::bigint is distinct from 460625
     or (saved->>'shrink_bushels')::numeric is distinct from 25 or saved is distinct from public.save_grain_settlement(f,statement_data)

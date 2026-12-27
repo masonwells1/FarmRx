@@ -79,8 +79,8 @@ declare
   v_dry numeric := (p_settlement->>'dry_bushels')::numeric;
   v_paid numeric := (p_settlement->>'paid_bushels')::numeric;
   v_price numeric := (p_settlement->>'price_dollars_per_bu')::numeric;
-  v_checkoff bigint := coalesce((p_settlement->>'checkoff_cents')::bigint,0);
-  v_discounts bigint := coalesce((p_settlement->>'discounts_cents')::bigint,0);
+  v_checkoff numeric := coalesce((p_settlement->>'checkoff_cents')::numeric,0);
+  v_discounts numeric := coalesce((p_settlement->>'discounts_cents')::numeric,0);
   v_gross bigint;
   v_due date := nullif(p_settlement->>'payment_due_on', '')::date;
   v_note text := nullif(btrim(p_settlement->>'note'), '');
@@ -93,6 +93,9 @@ declare
 begin
   if auth.uid() is null or public.request_uses_service_role() or not public.can_edit_farm(p_farm_id) or not public.can_read_private_financials(p_farm_id) then raise exception 'you do not have permission to record a grain settlement'; end if;
   perform public.assert_current_farm_access_epoch(p_farm_id);
+  if v_checkoff <> trunc(v_checkoff) or v_discounts <> trunc(v_discounts)
+    or v_checkoff not between 0 and 9007199254740991 or v_discounts not between 0 and 9007199254740991
+    then raise exception 'deductions must be whole cents'; end if;
   if v_wet <> round(v_wet,2) or v_dry <> round(v_dry,2) or v_paid <> round(v_paid,2) or v_price <> round(v_price,4)
      or v_price::text in ('NaN','Infinity') or v_wet::text in ('NaN','Infinity') or v_dry::text in ('NaN','Infinity') or v_paid::text in ('NaN','Infinity')
      then raise exception 'use two decimals for bushels and up to four for dollars per bushel'; end if;
