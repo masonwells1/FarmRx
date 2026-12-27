@@ -220,12 +220,9 @@ export class SupabaseGrainDataGateway implements GrainDataGateway {
       // honest question: the columns it reads have existed since LD-2. The nil bin id returns no
       // rows on any farm, so this costs one round trip and reads nothing.
       supabase.rpc('bin_lots', { p_farm_id: farmId, p_grain_bin_id: NIL_UUID }),
-      // LD-1. This read is its own capability probe: grain_loads and its two RPCs are one release, so
-      // the table's absence is the one truthful signal that the Loads tab cannot save anything. Newest
-      // first, and bounded -- a farm hauling all week generates loads faster than any other grain row,
-      // and an unbounded ascending read would hand the browser the oldest tickets once the table
-      // crosses PostgREST's cap, which is the GL-2 cash-bid defect repeated.
-      supabase.from('grain_loads').select('*').eq('farm_id', farmId).order('load_date', { ascending: false }).order('created_at', { ascending: false }).order('id', { ascending: false }).limit(RECENT_GRAIN_LOAD_LIMIT),
+      // LD-1 capability comes from the table itself; settlement summaries also need every buyer and contract load,
+      // so this read pages the full history instead of quietly dropping rows at PostgREST's response cap.
+      readAllPages((afterId) => afterIdPage(supabase.from('grain_loads').select('*', { count: 'exact' }).eq('farm_id', farmId), afterId)).then((result) => ({ ...result, data: sortRows(result.data, [['load_date', 'desc'], ['created_at', 'desc'], ['id', 'desc']]) })),
       readAllPages((afterId) => afterIdPage(supabase.from('grain_settlements').select('*', { count: 'exact' }).eq('farm_id', farmId), afterId)),
       readAllPages((afterId) => afterIdPage(supabase.from('grain_settlement_payments').select('*', { count: 'exact' }).eq('farm_id', farmId), afterId)),
       supabase.from('grain_contracts').select('sale_date,futures_month,pricing_deadline,delivery_location,fee_cents,marketing_type,minimum_price,deferred_payment_date,landlord_name,landlord_share_pct').eq('farm_id', farmId).limit(1),

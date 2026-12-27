@@ -44,7 +44,7 @@ assert(typedAmountProblem('1e3', 'bushels', 'NOT') === 'NOT' && typedAmountProbl
 assert(typedAmountProblem('1250.125', 'bushels', 'NOT') === 'Bushels can have at most 2 decimals.', 'A third decimal is refused, not rounded by the server.')
 assert(typedAmountProblem('1200,5', 'bushels', 'NOT')?.startsWith('A comma in bushels is read only as a thousands mark'), 'A decimal comma is named, not called "not a number".')
 assert(netBushelsFromWeights('1e5', '30000', 56) === null && netBushelsFromWeights('0x186A0', '30000', 56) === null, 'Sweep #13: no net figure is worked from exponent or hex weights.')
-const baseDraft: GrainLoadDraft = { load_date: '2026-10-01', truck_equipment_id: '', truck_name: '', origin_kind: 'field', origin_grain_bin_id: '', origin_crop_assignment_id: uid(1), origin_crop_year: '', origin_commodity_id: '', destination_kind: 'buyer', destination_buyer: 'Co-op', destination_grain_contract_id: '', destination_grain_bin_id: '', gross_lbs: '', tare_lbs: '', net_bushels: '100', moisture_pct: '', ticket_number: '', notes: '', effect_bin_out: true, effect_bin_in: true, effect_contract_delivery: true, effect_harvest: true }
+const baseDraft: GrainLoadDraft = { load_date: '2026-10-01', truck_equipment_id: '', truck_name: '', origin_kind: 'field', origin_grain_bin_id: '', origin_crop_assignment_id: uid(1), origin_crop_year: '', origin_commodity_id: '', destination_kind: 'buyer', sale_kind: 'sale', destination_buyer: 'Co-op', destination_grain_contract_id: '', destination_grain_bin_id: '', gross_lbs: '', tare_lbs: '', net_bushels: '100', moisture_pct: '', ticket_number: '', notes: '', effect_bin_out: true, effect_bin_in: true, effect_contract_delivery: true, effect_harvest: true }
 assert(validateGrainLoadShape({ ...baseDraft, net_bushels: '892.857' }).includes('Net bushels can have at most 2 decimals.'), 'Sweep #5/#31: a three-decimal net is refused before it is sent, so a retry always matches what was stored.')
 assert(validateGrainLoadShape({ ...baseDraft, net_bushels: '1e3' }).includes('Type net bushels as a number, like 1000.') && validateGrainLoadShape({ ...baseDraft, gross_lbs: '0x186A0' }).includes('Type the gross weight as a number of pounds.'), 'Sweep #13: exponent and hex text are refused in a load, as in a delivery.')
 assert(validateGrainLoadShape({ ...baseDraft, net_bushels: '1200,5' }).some((problem) => problem.startsWith('A comma in net bushels is read only as a thousands mark')), 'Sweep #14: a decimal comma in net bushels is named.')
@@ -122,7 +122,7 @@ const contract: GrainContract = { id: uid(20), farm_id: fields.farm.id, crop_yea
 const workspace: GrainWorkspace = {
   fields, production_estimates: [], grain_contracts: [contract], grain_contract_deliveries: [{ id: uid(21), farm_id: fields.farm.id, grain_contract_id: contract.id, bushels: 900, delivered_on: '2026-09-25', note: null, created_at: stamp }], grain_loads: [],
   marketing_plan_targets: [], insurance_units: [], grain_bins: [binA, binB], bin_inventory: [], bin_transactions: [fill], cash_bids: [], usda_market_reports: [], usda_report_dates: [], marketing_alert_rules: [], firm_offers: [], grain_alert_settings: null, grain_sale_limits: [], grain_carry_settings: null, grain_carry_grids: [],
-  capabilities: { contract_deliveries: true, contract_price_finalization: true, bin_movements: true, grain_loads: true, grain_load_effects: true, grain_load_bin_lot: true },
+  capabilities: { contract_deliveries: true, contract_price_finalization: true, bin_movements: true, grain_loads: true, grain_load_effects: true, grain_load_bin_lot: true, grain_settlements: true },
 } as GrainWorkspace
 const savedBins: GrainBin[] = []; const sentLoads: Array<{ id: string; draft: GrainLoadDraft }> = []; const savedBids: CashBid[] = []
 let loadMode: 'lost' | 'ok' | 'refuse-over' = 'ok'
@@ -353,7 +353,7 @@ try {
   // ticket copies into a new one, and an over-delivery the server refused is asked about next time.
   const cornCrop = fields.crop_assignments.find((assignment) => assignment.commodity_id === 'corn_yellow')!
   const soyCrop = fields.crop_assignments.find((assignment) => assignment.commodity_id === 'soybeans')!
-  const loadRow = (n: number, patch: Partial<GrainLoad>): GrainLoad => ({ id: uid(n), farm_id: fields.farm.id, load_date: '2026-09-28', truck_equipment_id: null, truck_name: null, origin_kind: 'field', origin_grain_bin_id: null, origin_crop_assignment_id: cornCrop.id, destination_kind: 'buyer', destination_buyer: 'Co-op', destination_grain_contract_id: null, destination_grain_bin_id: null, commodity_id: 'corn_yellow', crop_year: cornCrop.crop_year, gross_lbs: null, tare_lbs: null, net_bushels: 600, moisture_pct: null, ticket_number: 'T-1', photo_path: null, notes: null, effect_bin_out: false, effect_bin_in: false, effect_contract_delivery: false, effect_harvest: true, voided_at: null, void_reason: null, created_at: stamp, updated_at: stamp, ...patch })
+  const loadRow = (n: number, patch: Partial<GrainLoad>): GrainLoad => ({ id: uid(n), farm_id: fields.farm.id, load_date: '2026-09-28', truck_equipment_id: null, truck_name: null, origin_kind: 'field', origin_grain_bin_id: null, origin_crop_assignment_id: cornCrop.id, destination_kind: 'buyer', sale_kind: 'sale', destination_buyer: 'Co-op', destination_grain_contract_id: null, destination_grain_bin_id: null, commodity_id: 'corn_yellow', crop_year: cornCrop.crop_year, gross_lbs: null, tare_lbs: null, net_bushels: 600, moisture_pct: null, ticket_number: 'T-1', photo_path: null, notes: null, effect_bin_out: false, effect_bin_in: false, effect_contract_delivery: false, effect_harvest: true, voided_at: null, void_reason: null, created_at: stamp, updated_at: stamp, ...patch })
   const voided = loadRow(71, { net_bushels: 400, ticket_number: 'T-9', effect_harvest: false, voided_at: stamp, void_reason: 'Wrong field' })
   const loadsWorkspace = { ...workspace, grain_loads: [loadRow(70, {}), voided] } as GrainWorkspace
   let refreshes = 0
@@ -376,6 +376,9 @@ try {
   await change(fieldCrop(), cornCrop.id)
   // A repeated ticket number is asked about, and going back writes nothing (B14).
   await change(control(container, 'Buyer or elevator', 'fieldset.load-destination label'), 'Co-op')
+  const classification = control(container, 'Classification', 'fieldset.load-destination label') as HTMLSelectElement
+  assert([...classification.options].some((option) => option.value === 'sale') && [...classification.options].some((option) => option.value === 'delayed_pricing'), 'Buyer loads require a deliberate sold or delayed-pricing classification.')
+  await change(classification, 'sale')
   await change(control(container, 'Ticket number', 'label'), 't-1')
   assert(container.textContent?.includes('Ticket t-1 was already saved on'), 'The repeated ticket is pointed out as it is typed.')
   const before = sentLoads.length

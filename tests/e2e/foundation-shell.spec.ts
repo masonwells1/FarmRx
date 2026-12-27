@@ -231,12 +231,15 @@ const grainReadQueries: Record<string, (farm: FarmFixture) => Record<string, str
   ],
   // GL-3b capability probe: one indexed read of at most one row, whose contents are not used.
   grain_contract_audit: (farm) => ({ select: 'id', farm_id: `eq.${farm.id}`, limit: '1' }),
+  grain_settlements: (farm) => ({ select: '*', farm_id: `eq.${farm.id}`, order: 'id.asc', limit: '1000' }),
+  grain_settlement_payments: (farm) => ({ select: '*', farm_id: `eq.${farm.id}`, order: 'id.asc', limit: '1000' }),
   // LD-1: newest first and bounded, and its own capability probe -- the table's absence is the one
   // truthful signal that the Loads tab cannot save anything.
   // LD-2 adds a second, narrower read for the "from loads" harvest figure. Both shapes are listed
   // rather than the table being claimed by name: matching by name would let any future grain_loads
   // query pass unexamined, which is the mock defect LD-1 recorded against `equipment`.
   grain_loads: (farm) => [
+    { select: '*', farm_id: `eq.${farm.id}`, order: 'id.asc', limit: '1000' },
     { select: '*', farm_id: `eq.${farm.id}`, order: 'load_date.desc,created_at.desc,id.desc', limit: '500' },
     { select: '*', farm_id: `eq.${farm.id}`, effect_harvest: 'eq.true', voided_at: 'is.null', order: 'id.asc', limit: '1000' },
     // LD-2's capability probe: it has to name a column the migration adds, because select('*') on
@@ -2057,12 +2060,14 @@ test('a load offers only the effects its shape can reach, and unticking one drop
   await effects.getByRole('checkbox').uncheck()
   await expect(effects.getByText('Saving this records the ticket and changes nothing else.')).toBeVisible()
 
+  await page.getByRole('combobox', { name: 'Classification' }).selectOption('sale')
   await page.getByRole('combobox', { name: 'Buyer or elevator' }).fill('Riverside Elevator')
   await page.getByRole('textbox', { name: 'Net bushels' }).fill('640')
   await page.getByRole('button', { name: 'Save load' }).click()
 
   await expect.poll(() => loadRecordCalls.length).toBe(1)
   const sent = loadRecordCalls[0]!.body.p_load as Record<string, unknown>
+  expect(sent.sale_kind).toBe('sale')
   expect(sent.effect_bin_out).toBe(false)
   expect(sent.effect_bin_in).toBe(false)
   expect(sent.effect_contract_delivery).toBe(false)
@@ -2153,6 +2158,7 @@ test('a bin holding two crop years asks which one a load came from, and hauls th
   // Saving without answering is refused in the farmer's own words, not the database's. Everything
   // else the form needs is filled first, so the unanswered crop year is the only thing left to
   // complain about and the message below is provably about it.
+  await page.getByRole('combobox', { name: 'Classification' }).selectOption('sale')
   await page.getByRole('combobox', { name: 'Buyer or elevator' }).fill('Riverside Elevator')
   await page.getByRole('textbox', { name: 'Net bushels' }).fill('4000')
   await page.getByRole('button', { name: 'Save load' }).click()
@@ -2290,6 +2296,7 @@ test('a bin whose lots cannot be read refuses to save and recovers on the next t
   // --- The lot read fails, and the form says so instead of guessing from the movement array.
   lotsFailing = true
   await page.getByRole('combobox', { name: 'Bin', exact: true }).selectOption(binId)
+  await page.getByRole('combobox', { name: 'Classification' }).selectOption('sale')
   await page.getByRole('combobox', { name: 'Buyer or elevator' }).fill('Riverside Elevator')
   await page.getByRole('textbox', { name: 'Net bushels' }).fill('1000')
   await page.getByRole('button', { name: 'Save load' }).click()
@@ -2357,6 +2364,7 @@ test('hauling a one-lot bin dry drops the year it emptied, rather than refusing 
   await expect(page.getByText('This bin holds one crop year')).toContainText('2026')
 
   // Haul the whole lot. The mock's own save empties it, rather than the test arranging an empty bin.
+  await page.getByRole('combobox', { name: 'Classification' }).selectOption('sale')
   await page.getByRole('combobox', { name: 'Buyer or elevator' }).fill('Riverside Elevator')
   await page.getByRole('textbox', { name: 'Net bushels' }).fill('4000')
   await page.getByRole('button', { name: 'Save load' }).click()
