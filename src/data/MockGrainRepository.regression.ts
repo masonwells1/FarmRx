@@ -54,6 +54,7 @@ assert(!mockFirmOfferIsExpired({ expires_on: '2026-07-13' } as FirmOffer, new Da
     if (previousStorage) Object.defineProperty(globalThis, 'localStorage', previousStorage); else delete (globalThis as { localStorage?: unknown }).localStorage
   }
 }
+await import('./MockGrainRepository.season.regression')
 console.log('MockGrainRepository regressions passed.')
 
 await import('./grainSettlementCashSimulation.regression')
