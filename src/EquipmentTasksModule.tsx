@@ -82,8 +82,10 @@ export function EquipmentPage({
 }) {
   const { workspace, error, loading, reload, attentionQueueKey } = useWorkspace(repository);
   const params = new URLSearchParams(useLocation().search);
-  const [selected, setSelected] = useState(() => params.get("machine"));
-  const [adding, setAdding] = useState(false);
+  const navigate = useNavigate();
+  const selected = params.get("machine");
+  const addMachine = () => navigate("/equipment?new=1");
+  const showMachines = () => navigate("/equipment", { replace: true });
   const [lastReceiptId, setLastReceiptId] = useState<string | null>(null);
   const receipt = useSaveReceipt(lastReceiptId);
   if (loading && !workspace)
@@ -101,6 +103,7 @@ export function EquipmentPage({
   const current = workspace.equipment.find((x) => x.id === selected) ?? null;
   const canManage =
     workspace.viewer.role === "owner" || workspace.viewer.role === "manager";
+  const adding = canManage && !current && params.get("new") === "1";
   return (
     <section className="page equipment-page">
       <header className="equipment-heading">
@@ -110,10 +113,7 @@ export function EquipmentPage({
         {canManage && (
           <button
             className="primary-action"
-            onClick={() => {
-              setAdding(true);
-              setSelected(null);
-            }}
+            onClick={addMachine}
           >
             Add machine
           </button>
@@ -122,26 +122,27 @@ export function EquipmentPage({
       <Notice error={error} />
       <SaveReceipt state={receipt} />
       <NeedsAttentionList module="equipment_tasks" queueKey={attentionQueueKey} onChanged={reload} />
-      {adding && canManage && (
+      {adding && (
         <EquipmentForm
           repository={repository}
           equipment={null}
           done={() => {
-            setAdding(false);
+            showMachines();
             void reload();
           }}
-          cancel={() => setAdding(false)}
+          cancel={showMachines}
         />
       )}
       {current && (
         <EquipmentDetail
+          key={current.id}
           repository={repository}
           workspace={workspace}
           equipment={current}
           serviceId={params.get("service")}
           close={(receiptId) => {
             if (receiptId) setLastReceiptId(receiptId);
-            setSelected(null);
+            showMachines();
             void reload();
           }}
         />
@@ -149,8 +150,8 @@ export function EquipmentPage({
       {!current && !adding && (
         <EquipmentCards
           workspace={workspace}
-          choose={setSelected}
-          onAdd={canManage ? () => setAdding(true) : undefined}
+          choose={(id) => navigate(`/equipment?machine=${id}`)}
+          onAdd={canManage ? addMachine : undefined}
         />
       )}
     </section>

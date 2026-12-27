@@ -1716,6 +1716,26 @@ test('Today points to the actual service reminder, task, pass and low product wi
   expect(unexpected).toEqual([])
 })
 
+test('More opens the equipment list even from a service link and a machine card updates the address', async ({ page, context }) => {
+  await page.setViewportSize({ width: 320, height: 844 })
+  await seedSession(context)
+  const unexpected = await mockSupabase(page, [farms[0]], todayNotifications(farms[0]), true, 1, ownerProfile, userId, {}, todayRows(farms[0]))
+  await page.goto(`/equipment?machine=${equipmentA}&service=${intervalA}`)
+  await expect(page.getByRole('button', { name: 'Go to service log' })).toBeVisible()
+  await page.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('region', { name: 'More Farm Rx destinations' }).getByRole('link', { name: 'Equipment' }).click()
+  await page.getByRole('button', { name: /John Deere 8R 340/ }).click()
+  await expect(page).toHaveURL(`/equipment?machine=${equipmentA}`)
+  await expect(page.getByRole('button', { name: 'Go to service log' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Back to machines' }).click()
+  await expect(page).toHaveURL('/equipment')
+  await page.getByRole('button', { name: 'Add machine', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Add machine' })).toBeVisible()
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(page.getByRole('button', { name: /John Deere 8R 340/ })).toBeVisible()
+  expect(unexpected).toEqual([])
+})
+
 test('Record works on the current screen and a repeat tap keeps a task draft', async ({ page, context }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await seedSession(context)
