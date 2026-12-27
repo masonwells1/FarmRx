@@ -10,6 +10,10 @@ const now = new Date('2026-10-12T15:00:00.000Z')
 const baseCheck = { targetPrice: 4.75, targetCommodityId: 'corn', bidPrice: 4.80, bidCommodityId: 'corn', bidDate: today, deliveryEligible: true, today, now }
 
 assert(isPlanTargetPriceAlertCurrent(baseCheck), 'A fresh current-crop bid meeting a saved target must remain deliverable.')
+const cutoff = { ...baseCheck, today: '2026-10-14', now: new Date('2026-10-14T11:59:59.000Z') }
+assert(isPlanTargetPriceAlertCurrent(cutoff), 'A weekday bid at exactly 36 hours must still qualify.')
+assert(!isPlanTargetPriceAlertCurrent({ ...cutoff, now: new Date(cutoff.now.getTime() + 1) }), 'A bid after 36 hours must be withheld.')
+assert(!isPlanTargetPriceAlertCurrent({ ...baseCheck, bidDate: '2026-10-11' }), 'A Sunday bid does not qualify on Monday morning.')
 assert(!isPlanTargetPriceAlertCurrent({ ...baseCheck, deliveryEligible: false }), 'A bid for a future crop-year delivery must not satisfy the current target.')
 assert(!isPlanTargetPriceAlertCurrent({ ...baseCheck, targetPrice: null }), 'A target without a saved price must never pass the server recheck.')
 assert(!isPlanTargetPriceAlertCurrent({ ...baseCheck, bidDate: '2026-10-09' }), 'A Friday bid must not pass Monday’s 36-hour plan-alert freshness recheck.')

@@ -32,8 +32,13 @@ export function isPlanTargetPriceAlertCurrent(input: {
   if (targetPrice === null || !Number.isFinite(targetPrice) || targetPrice < 0
     || bidPrice === null || !Number.isFinite(bidPrice) || bidPrice < targetPrice
     || targetCommodityId !== bidCommodityId || !deliveryEligible
-    || !validDate(today) || !validDate(bidDate) || bidDate > today) return false
+    || !validDate(today) || bidDate > today) return false
+  return observationFresh(bidDate, now)
+}
 
+// Both the grower's screen and the email recheck measure from the end of the bid day in UTC.
+export function observationFresh(bidDate: string, now: Date): boolean {
+  if (!validDate(bidDate)) return false
   const weekday = new Date(`${bidDate}T00:00:00.000Z`).getUTCDay()
   if (weekday === 0 || weekday === 6) return false
 

@@ -2905,6 +2905,8 @@ test('settlement records a contract delivery once, accepts an advance, and guard
   await expect(panel).toBeVisible()
   await expect(panel.getByText('Check ticket mismatch: 605 load bu vs 600 contract bu')).toBeVisible()
   await expect(panel.getByText(/load has no scale ticket number/)).toHaveCount(1)
+  await panel.getByText('Settlement history (1)', { exact: true }).click()
+  await expect(panel.getByRole('heading', { name: /Settlement #000070/ })).toBeVisible()
   await page.getByRole('link', { name: 'Settlements', exact: true }).click()
   await expect(panel.getByRole('heading', { name: 'Settlements and delivery schedule' })).toBeInViewport()
   const settleForm = panel.locator('form').filter({ has: page.getByRole('button', { name: 'Save settlement', includeHidden: true }) })

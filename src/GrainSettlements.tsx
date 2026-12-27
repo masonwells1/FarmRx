@@ -144,7 +144,7 @@ export function GrainSettlements({ workspace, services, onSaved, estimate, canWr
       <summary>Settlement history ({settlements.length})</summary>
       {settlements.map(row => {
         const source = sourceFor(row)
-        return <article key={row.id}><h4>{row.settled_on} · {source?.label} · Settlement #${row.id.slice(-6)}</h4>
+        return <article key={row.id}><h4>{row.settled_on} · {source?.label} · Settlement #{row.id.slice(-6)}</h4>
           <p>{row.wet_bushels} wet bu · {row.shrink_bushels} bu shrink · {row.dry_bushels} dry bu · {row.paid_bushels} paid bu at {row.price_dollars_per_bu}/bu</p>
           <p>Gross {dollars(row.gross_cents)} · Checkoff {dollars(row.checkoff_cents)} · Discounts {dollars(row.discounts_cents)} · Net {dollars(row.net_cents)}</p>
           <p>{dollars(row.net_cents - paidFor(row.id))} remaining {row.payment_due_on && <> · Due {row.payment_due_on}</>}</p>
