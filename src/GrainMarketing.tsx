@@ -87,7 +87,7 @@ export function ContractHistory({ contract }: { contract: GrainContract }) {
   </details>
 }
 
-export function AmendContract({ contract, services, workspace, onSaved }: Props & { contract: GrainContract }) {
+export function AmendContract({ contract, unpricedBushels, services, workspace, onSaved }: Props & { contract: GrainContract; unpricedBushels?: number }) {
   const [kind, setKind] = useState<Amendment['kind']>(finalCashPrice(contract) === null ? 'price' : 'correct')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -95,6 +95,9 @@ export function AmendContract({ contract, services, workspace, onSaved }: Props 
   const open = finalCashPrice(contract) === null
   const hta = contract.contract_type === 'hta'
   const { remaining } = priceLots(contract)
+  const covered = open && unpricedBushels !== undefined && remaining > unpricedBushels
+    ? `The first ${(remaining - unpricedBushels).toLocaleString('en-US')} bu already have a settlement. Record the contract prices in order. Only ${unpricedBushels.toLocaleString('en-US')} bu still need a price. Settlements keep their original value.`
+    : ''
   const canRoll = open && hta && !!contract.futures_month
   const hasTickets = workspace.grain_loads.some(row => row.destination_grain_contract_id === contract.id)
   const hasOffer = workspace.firm_offers.some(row => row.filled_contract_id === contract.id)
@@ -123,9 +126,9 @@ export function AmendContract({ contract, services, workspace, onSaved }: Props 
       const change = request.kind === 'price'
         ? `Price ${request.bushels.toLocaleString('en-US')} bu at ${dollars.format(preview.marketing_history!.at(-1)!.price!)}/bu including premium. ${hta && basisLooksLikeCents(request.value) ? basisCentsPrompt(request.value).body : ''}`
         : request.kind === 'roll'
-          ? `Roll ${remaining.toLocaleString('en-US')} open bu to ${request.month.slice(0,7)} at ${dollars.format(preview.futures_price!)}/bu futures. Add ${dollars.format(request.fee_cents / 100)} in fees.`
+          ? `Roll ${remaining.toLocaleString('en-US')} contract bu to ${request.month.slice(0,7)} at ${dollars.format(preview.futures_price!)}/bu futures. Add ${dollars.format(request.fee_cents / 100)} in fees.`
           : `Keep the existing deliveries on the ${preview.crop_year} crop. ${request.sale_date ? 'Sale date ' + request.sale_date + '. ' : contract.sale_date ? 'Remove the sale date from monthly actuals. ' : ''}${request.futures_month ? 'Original futures ' + request.futures_month.slice(0,7) + '. ' : ''} ${request.value === null ? 'The price stays the same.' : 'Replace the price for all bushels with ' + dollars.format(finalCashPrice(preview)!) + '/bu including premium.'}`
-      if (!await confirmDialog({ title: 'Confirm amendment', body: contract.buyer + ' · ' + contract.crop_year + ' crop. ' + change, confirmLabel: 'Record amendment' })) return
+      if (!await confirmDialog({ title: 'Confirm amendment', body: contract.buyer + ' · ' + contract.crop_year + ' crop. ' + change + (covered ? ' ' + covered : ''), confirmLabel: 'Record amendment' })) return
       await services.grainRepository.amendContract!(contract, request)
       await onSaved()
     } catch (err) { setError(farmerError(err, 'confirm this change. Refresh and check contract history before retrying')) }
@@ -140,8 +143,9 @@ export function AmendContract({ contract, services, workspace, onSaved }: Props 
         {canRoll && <option value="roll">Roll remaining HTA</option>}
         <option value="correct">Correct contract</option>
       </select></label>
+      {covered && <small>{covered}</small>}
       {kind === 'price' && <>
-        <label>Bushels ({remaining} open)<input name="bushels" type="number" min="0.01" step="0.01" max={remaining} defaultValue={remaining} required /></label>
+        <label>Bushels ({remaining} {covered ? 'without a contract price' : 'open'})<input name="bushels" type="number" min="0.01" step="0.01" max={remaining} defaultValue={remaining} required /></label>
         <label>{hta ? 'Basis' : contract.contract_type === 'basis' ? 'Futures' : 'Cash before premium'} $/bu<input name="value" type="number" step="0.000001" required /></label>
       </>}
       {kind === 'roll' && <>

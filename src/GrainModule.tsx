@@ -1378,7 +1378,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
                       <td className="align-right numeric phone-full" data-label="Delivered">{workspace.capabilities?.contract_deliveries ? <><strong>{displayBushels(delivered)} bu delivered</strong><small>{displayBushels(Math.max(0, remaining))} bu left</small>{remaining < 0 && <small className="negative-text">Over-delivered by {displayBushels(-remaining)} bu</small>}</> : <strong>Tracking arrives with the next database update</strong>}</td>
                     </tr>
                     {canWriteSettings && <tr className="contract-actions-row">
-                      <td className="phone-full" colSpan={6}><ContractActions contract={contract} workspace={workspace} services={services} autoFocusDelivery={deliveryIntent && contractIndex === 0} showDeliveryHint={contractIndex === 0} onSaved={async () => { whisper(); await refresh(); }} onDeliverySaved={async () => { await refresh(true); whisper(); }} onDeleted={setRepairNotice} onReceipt={setLastReceiptId} /></td>
+                      <td className="phone-full" colSpan={6}><ContractActions contract={contract} unpricedBushels={exposure.unpriced} workspace={workspace} services={services} autoFocusDelivery={deliveryIntent && contractIndex === 0} showDeliveryHint={contractIndex === 0} onSaved={async () => { whisper(); await refresh(); }} onDeliverySaved={async () => { await refresh(true); whisper(); }} onDeleted={setRepairNotice} onReceipt={setLastReceiptId} /></td>
                     </tr>}
                     </Fragment>
                     );
@@ -4368,7 +4368,7 @@ function ContractDocument({ contract, workspace, services, onSaved }: { contract
   return <div className="contract-document">{workspace.capabilities?.contract_documents ? <>{!attachment && <label>Contract document<input type="file" accept="application/pdf,image/jpeg,image/png" disabled={busy} onChange={(event) => { void upload(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} /></label>}{attachment && <><button type="button" className="text-action" disabled={busy} onClick={() => void open()}>Open {attachment.file_name}</button><button type="button" className="text-action destructive" disabled={busy} onClick={() => void remove()}>Remove</button></>}{message && <small role="status">{message}</small>}</> : <small>Private contract documents arrive with the next database update.</small>}</div>;
 }
 
-export function ContractActions({ contract, workspace, services, autoFocusDelivery = false, showDeliveryHint = true, onSaved, onDeliverySaved, onDeleted, onReceipt }: { contract: GrainContract; workspace: GrainWorkspace; services: GrainServices; autoFocusDelivery?: boolean; /** The Loads hint is said once per table, on the first contract, not repeated under every row. */ showDeliveryHint?: boolean; onSaved: () => Promise<void>; onDeliverySaved: () => Promise<void>; onDeleted?: (notice: string) => void; onReceipt: (id: string) => void }) {
+export function ContractActions({ contract, unpricedBushels, workspace, services, autoFocusDelivery = false, showDeliveryHint = true, onSaved, onDeliverySaved, onDeleted, onReceipt }: { contract: GrainContract; workspace: GrainWorkspace; services: GrainServices; unpricedBushels?: number; autoFocusDelivery?: boolean; /** The Loads hint is said once per table, on the first contract, not repeated under every row. */ showDeliveryHint?: boolean; onSaved: () => Promise<void>; onDeliverySaved: () => Promise<void>; onDeleted?: (notice: string) => void; onReceipt: (id: string) => void }) {
   // Two messages, so each problem shows under the form it came from: the price box, or the delivery boxes.
   const [price, setPrice] = useState(""); const [delivery, setDelivery] = useState(""); const [priceMessage, setPriceMessage] = useState(""); const [message, setMessage] = useState(""); const [saving, setSaving] = useState(false); const [deliveryUnconfirmed, setDeliveryUnconfirmed] = useState(false); const lock = useRef(createSubmitLock()); const deliveryDraft = useRef<GrainContractDelivery | null>(null);
   // The farm's own calendar day, as the rest of the Grain tab counts it, not the phone's.
@@ -4462,7 +4462,7 @@ export function ContractActions({ contract, workspace, services, autoFocusDelive
       {fromLoads > 0 && <small className="contract-action-hint">{displayBushels(fromLoads)} bu came from load tickets.</small>}
       {!workspace.capabilities?.contract_deliveries && <small>Tracking arrives with the next database update. Reload the app after the update.</small>}
     </form>
-    {contract.marketing_history !== undefined && <AmendContract key={contract.updated_at} contract={contract} workspace={workspace} services={services} onSaved={onDeliverySaved} />}
+    {contract.marketing_history !== undefined && <AmendContract key={contract.updated_at} contract={contract} unpricedBushels={unpricedBushels} workspace={workspace} services={services} onSaved={onDeliverySaved} />}
     {!contract.marketing_history?.length && <ContractRepair contract={contract} workspace={workspace} services={services} onSaved={onSaved} onDeleted={onDeleted} />}
   </div>
 }

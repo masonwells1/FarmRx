@@ -589,10 +589,12 @@ await act(async () => { contractRoot.unmount() }); contractContainer.remove()
   const ticketDelivery: GrainContractDelivery = { id: uid(1403), farm_id: fields.farm.id, grain_contract_id: loaded.id, bushels: 1_000, delivered_on: '2026-10-01', note: null, created_at: stamp, grain_load_id: uid(1404) }
   const actionsWorkspace: GrainWorkspace = { ...workspace, grain_contracts: [hta, loaded], grain_contract_deliveries: [ticketDelivery], capabilities: { contract_deliveries: true, contract_price_finalization: true, bin_movements: true } }
   let deliveryCalls = 0; let finalizeCalls = 0; let ids = 0
-  const actionServices = { ...services, createGrainId: () => uid(1500 + ids++), grainRepository: { recordContractDelivery: async () => { deliveryCalls += 1 }, finalizeContractPriceLeg: async () => { finalizeCalls += 1 } } } as unknown as GrainServices
+  const actionServices = { ...services, createGrainId: () => uid(1500 + ids++), grainRepository: { amendContract: async () => undefined, recordContractDelivery: async () => { deliveryCalls += 1 }, finalizeContractPriceLeg: async () => { finalizeCalls += 1 } } } as unknown as GrainServices
   const container = document.createElement('div'); document.body.append(container); const root = createRoot(container)
-  const render = async (contract: GrainContract) => { await act(async () => { root.render(createElement(MemoryRouter, null, createElement(ContractActions, { key: contract.id, contract, workspace: actionsWorkspace, services: actionServices, onSaved: async () => undefined, onDeliverySaved: async () => undefined, onReceipt: () => undefined }), createElement(ConfirmDialogHost))); await flush() }) }
+  const render = async (contract: GrainContract) => { await act(async () => { root.render(createElement(MemoryRouter, null, createElement(ContractActions, { key: contract.id, contract, unpricedBushels: 100, workspace: actionsWorkspace, services: actionServices, onSaved: async () => undefined, onDeliverySaved: async () => undefined, onReceipt: () => undefined }), createElement(ConfirmDialogHost))); await flush() }) }
   try {
+    await render({ ...hta, marketing_history: [] })
+    assert(container.querySelector('.grain-amend')?.textContent?.includes('Only 100 bu still need a price.'), 'The pricing form must distinguish settlement coverage from missing written prices.')
     await render(loaded)
     assert(container.textContent?.includes('1,000 bu came from load tickets.') && container.querySelector('.contract-locked-note')?.textContent?.includes('void its load ticket under Loads'), 'C16/C2a: a contract delivered by load ticket must say so and name the undo.')
     await change(control(container, 'Delivered bushels'), '500'); await click(button(container, 'Record delivery'))
