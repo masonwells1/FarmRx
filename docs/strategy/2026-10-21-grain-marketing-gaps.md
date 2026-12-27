@@ -20,6 +20,32 @@ effort, read-only) adversarial review → Claude re-verified the load-bearing cl
 - Month-grid sales plan with templates, firm offers → contracts, price / %-marketed / deadline alerts,
   storage-cost calculator, breakeven from budgets, RP coverage estimate.
 
+## Grain ledger implementation (December 2026)
+
+The remaining numbered items below describe the October starting point. The Grain branch adds
+the harvest-year filter and opening production, contract terms and an optional private document,
+partial pricing, HTA rolls, dated corrections, settlements, payments and a 36-month selling plan.
+The Contracts tab holds delivery work and collections. The Plan tab prints or exports a position
+for the selected crop. The database now checks the full ticket on retries. The legacy plan-target
+alert checks the bid against the harvest year.
+
+- Enter carryover as total harvested bushels, including sales. Record actual bin balances and
+  contracts separately. Moving a contract to another harvest requires that crop's position.
+  A linked load ticket or filled offer fixes the year. Correcting a price never changes a settlement.
+- A direct buyer sale counts once on its ticket date. Contract deliveries never add a second sale.
+  Warehouse storage and unclassified legacy loads stay out of sales. Settled wet bushels leave
+  production exposure, with gross receipts based on paid bushels. Check differences against dry
+  bushels. Contract pricing is allocated to deliveries first for the estimated unpriced total.
+- Contract fees, landlord shares, discounts, and checkoff are shown separately. Receivables cover
+  recorded settlements only. Signed-contract alerts continue to use contract quantities.
+  The lender report shows whole-farm bins even for an operating entity.
+- Prices and corrections, document actions, settlement and payment entry require a connection.
+  Record a separate advance or payment for each settlement. Check the original statement first
+  because recorded settlements and payments are append-only.
+- Release requires the three ordered 20261227 migrations and the updated deliver-grain-alert
+  function. Keep the schema and financial history in place if the client needs to roll back.
+  Automatic server email retries, a live futures feed and brokerage accounting remain deferred.
+
 ## Phase 1 — trust repairs (wrong numbers or access holes today)
 
 1. **Premium counted twice (verified).** Finalizing a basis/HTA stores `cash_price = futures + basis +

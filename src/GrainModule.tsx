@@ -1362,6 +1362,8 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
                             ? <>Futures {pricePerBu.format(contract.futures_price!)}<small>Basis not set</small></>
                             : <>Basis {pricePerBu.format(contract.basis!)}<small>Futures not set</small></>
                           : pricePerBu.format(finalPrice)}
+                        {contract.contract_type === "forward_cash" && contract.futures_price !== null && contract.basis !== null && <small>Futures {pricePerBu.format(contract.futures_price)} · Basis {pricePerBu.format(contract.basis)}</small>}
+                        {contract.pricing_deadline && finalPrice === null && <small>Price by {formatFarmDate(contract.pricing_deadline)}</small>}
                       </td>
                       {/* The whole window with its year: crop years and futures-month offers put deliveries in other years. */}
                       <td data-label="Delivery">
@@ -3775,7 +3777,7 @@ export function ActualVsPlan({
           )}
         </table>
       </div>
-      {plan.unknownDateBushels > 0 && <p className="panel-note">{displayBushels(plan.unknownDateBushels)} contracted bushels have no sale date and are left out of monthly actuals. The date isn’t inferred from delivery or payment.</p>}
+      {plan.unknownDateBushels > 0 && <p className="panel-note">{displayBushels(plan.unknownDateBushels)} contracted bushels have no sale date and are left out of monthly actuals. Use Correct on a saved contract to record the sale date.</p>}
       {plan.outsideWindowBushels > 0 && <p className="panel-note">{displayBushels(plan.outsideWindowBushels)} contracted bushels are dated outside this plan window and stay in the total only.</p>}
       <section className="grain-plan-goals" aria-label="Average price still needed">
         <h3>Average price still needed across unpriced bushels</h3>
@@ -3866,7 +3868,7 @@ export function ContractEntry({
   const detailsAvailable = workspace.capabilities?.contract_details === true;
   const [splitPrice, setSplitPrice] = useState(false);
   const [saleDate, setSaleDate] = useState(preset?.sale_date ?? planDateFor(new Date(), workspace.fields.farm.time_zone));
-  const [futuresMonth, setFuturesMonth] = useState(preset?.futures_month?.slice(0, 7) ?? initialOffer?.contract_month ?? "");
+  const [futuresMonth, setFuturesMonth] = useState(preset?.futures_month?.slice(0, 7) ?? "");
   const [pricingDeadline, setPricingDeadline] = useState(preset?.pricing_deadline ?? "");
   const [location, setLocation] = useState(preset?.delivery_location ?? initialOffer?.delivery_location ?? "");
   const [fee, setFee] = useState("");

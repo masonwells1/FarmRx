@@ -162,8 +162,8 @@ begin
     or (select sum(bushels) from public.grain_contract_deliveries where grain_contract_id=sold) is distinct from 1000
     then raise exception 'post-delivery correction changed delivery or lost original'; end if;
   reply := public.amend_grain_contract(farm,sold,(reply->>'updated_at')::timestamptz,jsonb_build_object(
-    'id',gen_random_uuid(),'kind','correct','crop_year',2025,'value',null,'reason','move to old harvest'));
-  if (reply->>'crop_year')::integer <> 2025 or (reply->>'cash_price')::numeric <> 4.55
+    'id',gen_random_uuid(),'kind','correct','crop_year',2025,'sale_date','2026-03-11','value',null,'reason','move to old harvest'));
+  if reply->>'sale_date' is distinct from '2026-03-11' or (reply->>'crop_year')::integer <> 2025 or (reply->>'cash_price')::numeric <> 4.55
     or (select sum(bushels) from public.grain_contract_deliveries where grain_contract_id=sold) is distinct from 1000
     then raise exception 'corrected year must retain delivered contract and price'; end if;
   -- Legacy rows and pre-migration clients may omit the extended terms, but never the cash price on a plain sale.

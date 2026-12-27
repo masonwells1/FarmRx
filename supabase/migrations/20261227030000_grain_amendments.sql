@@ -75,7 +75,7 @@ begin
   end loop;
   if p_expected is distinct from c.updated_at then raise exception 'contract changed, reload first'; end if;
   original := jsonb_build_object('crop_year',c.crop_year,'futures_price',c.futures_price,'basis',c.basis,
-    'cash_price',c.cash_price,'futures_month',c.futures_month,'fee_cents',c.fee_cents);
+    'cash_price',c.cash_price,'sale_date',c.sale_date,'futures_month',c.futures_month,'fee_cents',c.fee_cents);
   premium := c.premium_cents_per_bu / 100;
   open_price := case c.contract_type when 'hta' then c.basis is null when 'basis' then c.futures_price is null else c.cash_price is null end;
   if k='price' or (k='correct' and p_request->'value' is distinct from 'null'::jsonb) then
@@ -115,6 +115,15 @@ begin
     if (p_request->>'crop_year')::numeric <> trunc((p_request->>'crop_year')::numeric)
       or (p_request->>'crop_year')::numeric not between 1900 and 2200 then raise exception 'invalid harvest year'; end if;
     yr := (p_request->>'crop_year')::numeric::integer;
+    if p_request ? 'sale_date' then
+      if coalesce(p_request->>'sale_date','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then raise exception 'invalid sale date'; end if;
+      c.sale_date := (p_request->>'sale_date')::date;
+    end if;
+    if p_request ? 'futures_month' then
+      if c.futures_month is not null or c.contract_type <> 'hta' or not open_price
+        or coalesce(p_request->>'futures_month','') !~ '^[0-9]{4}-(0[1-9]|1[0-2])-01$' then raise exception 'invalid original futures month'; end if;
+      c.futures_month := (p_request->>'futures_month')::date;
+    end if;
     if yr <> c.crop_year then
       if exists(select 1 from public.grain_loads where farm_id=c.farm_id and destination_grain_contract_id=c.id)
          or c.firm_offer_id is not null or exists(select 1 from public.firm_offers where farm_id=c.farm_id and filled_contract_id=c.id)
@@ -123,7 +132,8 @@ begin
            and operating_entity_id is not distinct from c.operating_entity_id and enterprise_label is not distinct from c.enterprise_label)
          then raise exception 'check linked tickets, offers and destination crop first'; end if;
       c.crop_year := yr;
-    elsif val is null then raise exception 'no change requested'; end if;
+    elsif val is null and c.sale_date is not distinct from (original->>'sale_date')::date
+      and not (p_request ? 'futures_month') then raise exception 'no change requested'; end if;
     if val is not null then
       if open_price then raise exception 'finish pricing before replacing a whole price'; end if;
       if c.contract_type='hta' then c.basis := val-c.futures_price;
@@ -134,7 +144,7 @@ begin
   end if;
   perform set_config('farmrx.amending_contract_id',c.id::text,true);
   perform set_config('farmrx.finalizing_contract_id',c.id::text,true);
-  update public.grain_contracts set crop_year=c.crop_year,futures_price=c.futures_price,basis=c.basis,
+  update public.grain_contracts set crop_year=c.crop_year,sale_date=c.sale_date,futures_price=c.futures_price,basis=c.basis,
     cash_price=c.cash_price,fee_cents=c.fee_cents,futures_month=c.futures_month,updated_at=clock_timestamp(),
     marketing_history=c.marketing_history || jsonb_build_array(jsonb_build_object(
       'request',p_request,'at',clock_timestamp(),'by',auth.uid(),'before',original,'price',price))

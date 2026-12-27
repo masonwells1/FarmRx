@@ -3,13 +3,13 @@ import type { GrainContract } from './grain'
 export type Amendment = { id: string; reason: string } & (
   | { kind: 'price'; bushels: number; value: number }
   | { kind: 'roll'; month: string; spread: number; fee_cents: number }
-  | { kind: 'correct'; crop_year: number; value: number | null }
+  | { kind: 'correct'; crop_year: number; value: number | null; sale_date?: string; futures_month?: string }
 )
 export type HistoryEntry = {
   request: Amendment
   at: string
   by: string
-  before: Pick<GrainContract, 'crop_year' | 'cash_price' | 'basis' | 'futures_price'> & { futures_month?: string | null }
+  before: Pick<GrainContract, 'crop_year' | 'cash_price' | 'basis' | 'futures_price' | 'sale_date'> & { futures_month?: string | null }
   price: number | null
 }
 
@@ -62,7 +62,7 @@ export function amendPreview(contract: GrainContract, request: Amendment, by: st
   }
   if (!request.reason.trim() || request.reason.length > 400) throw new Error('Enter a reason or ticket reference up to 400 characters.')
   const { crop_year, futures_price, basis, cash_price, futures_month } = contract
-  const before = { crop_year, futures_price, basis, cash_price, futures_month }
+  const before = { crop_year, futures_price, basis, cash_price, futures_month, sale_date: contract.sale_date }
   const next = { ...contract, updated_at: at }
   const lots = priceLots(contract)
   const hta = contract.contract_type === 'hta'
@@ -90,6 +90,14 @@ export function amendPreview(contract: GrainContract, request: Amendment, by: st
     if (!Number.isInteger(request.crop_year) || request.crop_year < 1900 || request.crop_year > 2200)
       throw new Error('Enter a valid harvest year.')
     next.crop_year = request.crop_year
+    if (request.sale_date !== undefined) {
+      if (!/^\d{4}-\d\d-\d\d$/.test(request.sale_date) || !Number.isFinite(Date.parse(request.sale_date)) || new Date(request.sale_date).toISOString().slice(0,10) !== request.sale_date) throw new Error('Enter a valid sale date.')
+      next.sale_date = request.sale_date
+    }
+    if (request.futures_month !== undefined) {
+      if (futures_month || !hta || !open || !/^\d{4}-(0[1-9]|1[0-2])-01$/.test(request.futures_month)) throw new Error('Check the original futures month.')
+      next.futures_month = request.futures_month
+    }
     if (request.value !== null) {
       if (!precise(request.value, 1e6) || request.value <= 0) throw new Error('Enter a positive corrected price.')
       if (open) throw new Error('Price all remaining bushels before correcting the whole price.')
@@ -99,7 +107,7 @@ export function amendPreview(contract: GrainContract, request: Amendment, by: st
       if (!hta && !basisContract && futures_price !== null && basis !== null) next.basis = (net - micros(futures_price)) / 1e6
       if (next.futures_price !== null && next.futures_price < 0) throw new Error('Check the corrected futures price.')
       next.cash_price = (net + (hta || basisContract ? premium : 0)) / 1e6
-    } else if (request.crop_year === crop_year) throw new Error('Change the year or price before saving.')
+    } else if (request.crop_year === crop_year && next.sale_date === contract.sale_date && next.futures_month === futures_month) throw new Error('Make a change before saving.')
   }
   next.marketing_history = [...history, { by, at, request, before, price }]
   if (request.kind === 'price' && units(request.bushels) === units(lots.remaining)) {
