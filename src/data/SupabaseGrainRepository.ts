@@ -1,8 +1,9 @@
+import { readHistory, type Amendment } from './grainAmendments'
 import type { FieldsData, FieldsRepository, ReadOnlySnapshot } from './fields'
 import type { GrainDataGateway } from './GrainDataGateway'
 import type { UsdaMarketReport } from './grain'
 import type { BinLotOnHand } from './committedFree'
-import type { BinInventory, BinTransaction, CashBid, FirmOffer, GrainAlertSettings, GrainBin, GrainCarryGrid, GrainCarryMode, GrainCarrySettings, ContractDeleteResult, GrainContract, GrainContractCorrection, GrainContractDelivery, GrainData, GrainLoad, GrainLoadDraft, LoadTruck, GrainRepository, GrainSaleLimit, GrainStorageLocationType, GrainWorkspace, InsuranceUnit, LoadDestinationKind, LoadOriginKind, LoadVoidBlocker, LoadVoidResult, MarketingAlertRule, MarketingPlanTarget, PositionScope, ProductionEstimate, UsdaReportDate } from './grain'
+import type { GrainSettlement, GrainSettlementPayment, BinInventory, BinTransaction, CashBid, FirmOffer, GrainAlertSettings, GrainBin, GrainCarryGrid, GrainCarryMode, GrainCarrySettings, ContractDeleteResult, GrainContract, GrainContractAttachment, GrainContractCorrection, GrainContractDelivery, GrainData, GrainLoad, GrainLoadDraft, LoadTruck, GrainRepository, GrainSaleLimit, GrainStorageLocationType, GrainWorkspace, InsuranceUnit, LoadDestinationKind, LoadOriginKind, LoadVoidBlocker, LoadVoidResult, MarketingAlertRule, MarketingPlanTarget, PositionScope, ProductionEstimate, UsdaReportDate } from './grain'
 import { normalizeGrainCarryGrid, normalizeGrainCarrySettings, normalizeGrainSaleLimit, validateGrainCarryGrid, validateGrainCarrySettings, validateGrainSaleLimit } from './grainSettings'
 import { CONTRACT_REPAIR_PENDING, CROP_YEAR_RECONCILE_PENDING, LOAD_RECORD_PENDING, MARKETING_PLAN_PERCENT_TOLERANCE, sameScope, scopeKey, validateAssignedCropYear, validateTarget, validateContractCorrectionReason, validateGrainLoadShape, validateLoadVoidReason, validateGrainContract } from './grain'
 import { validateAlertEmails, validateMarketingAlertRule } from './marketingAlerts'
@@ -29,13 +30,45 @@ const nullableStamp = (value: unknown): string | null => value === null ? null :
 function scope(row: Record<string, unknown>): PositionScope { return { farm_id: id(required(row, 'farm_id')), crop_year: integer(required(row, 'crop_year')), commodity_id: text(required(row, 'commodity_id'), 160), operating_entity_id: required(row, 'operating_entity_id') === null ? null : id(required(row, 'operating_entity_id')), enterprise_label: nullableText(required(row, 'enterprise_label'), 160) } }
 function common(row: Record<string, unknown>) { return { id: id(required(row, 'id')), ...scope(row), created_at: stamp(required(row, 'created_at')), updated_at: stamp(required(row, 'updated_at')) } }
 function production(value: unknown): ProductionEstimate { const row = object(value); const base = common(row); const drives_math = text(required(row, 'drives_math')); if (drives_math !== 'projected' && drives_math !== 'actual') fail(); const result: ProductionEstimate = { ...base, planted_acres: nullableNumber(required(row, 'planted_acres')), aph_yield: number(required(row, 'aph_yield')), expected_bushels: number(required(row, 'expected_bushels')), actual_bushels: nullableNumber(required(row, 'actual_bushels')), drives_math: drives_math as ProductionEstimate['drives_math'], notes: nullableText(required(row, 'notes')) }; if (result.aph_yield <= 0 || result.expected_bushels < 0 || (result.planted_acres !== null && result.planted_acres < 0) || (result.actual_bushels !== null && result.actual_bushels < 0) || (result.drives_math === 'actual' && result.actual_bushels === null)) fail(); return result }
-function contract(value: unknown): GrainContract { const row = object(value); const result: GrainContract = { ...common(row), contract_type: text(required(row, 'contract_type')) as GrainContract['contract_type'], buyer: text(required(row, 'buyer'), 200), bushels: number(required(row, 'bushels')), futures_price: nullableNumber(required(row, 'futures_price')), basis: nullableNumber(required(row, 'basis')), cash_price: nullableNumber(required(row, 'cash_price')), delivery_start: nullableDate(required(row, 'delivery_start')), delivery_end: nullableDate(required(row, 'delivery_end')), contract_number: nullableText(required(row, 'contract_number')), premium_cents_per_bu: number(required(row, 'premium_cents_per_bu')), notes: nullableText(required(row, 'notes')) }; if (validateGrainContract(result, new Set([result.commodity_id])).length) fail('Farm Rx found an invalid grain contract.') ; return result }
+function contract(value: unknown): GrainContract {
+  const row = object(value)
+  const result: GrainContract = {
+    ...common(row), marketing_history: readHistory(row.marketing_history), contract_type: text(required(row, 'contract_type')) as GrainContract['contract_type'], buyer: text(required(row, 'buyer'), 200), bushels: number(required(row, 'bushels')),
+    futures_price: nullableNumber(required(row, 'futures_price')), basis: nullableNumber(required(row, 'basis')), cash_price: nullableNumber(required(row, 'cash_price')),
+    delivery_start: nullableDate(required(row, 'delivery_start')), delivery_end: nullableDate(required(row, 'delivery_end')), contract_number: nullableText(required(row, 'contract_number')),
+    premium_cents_per_bu: number(required(row, 'premium_cents_per_bu')), sale_date: nullableDate(row.sale_date ?? null),
+    futures_month: nullableDate(row.futures_month ?? null), pricing_deadline: nullableDate(row.pricing_deadline ?? null),
+    delivery_location: nullableText(row.delivery_location ?? null, 200), fee_cents: row.fee_cents === undefined ? 0 : integer(row.fee_cents, 0, Number.MAX_SAFE_INTEGER),
+    marketing_type: row.marketing_type === undefined ? null : row.marketing_type as GrainContract['marketing_type'],
+    minimum_price: nullableNumber(row.minimum_price ?? null), deferred_payment_date: nullableDate(row.deferred_payment_date ?? null),
+    landlord_name: nullableText(row.landlord_name ?? null, 200), landlord_share_pct: nullableNumber(row.landlord_share_pct ?? null),
+    notes: nullableText(required(row, 'notes')),
+  }
+  if (validateGrainContract(result, new Set([result.commodity_id])).length) fail('Farm Rx found an invalid grain contract.')
+  return result
+}
+function contractAttachment(value: unknown): GrainContractAttachment {
+  const row = object(value)
+  const content_type = text(required(row, 'content_type'))
+  if (content_type !== 'application/pdf' && content_type !== 'image/jpeg' && content_type !== 'image/png') fail()
+  const upload_state = text(row.upload_state ?? 'ready') as GrainContractAttachment['upload_state']
+  if (upload_state !== 'uploading' && upload_state !== 'ready' && upload_state !== 'removing') fail()
+  const result: GrainContractAttachment = {
+    id: id(required(row, 'id')), farm_id: id(required(row, 'farm_id')), grain_contract_id: id(required(row, 'grain_contract_id')),
+    object_path: text(required(row, 'object_path'), 500), file_name: text(required(row, 'file_name'), 255),
+    content_type: content_type as GrainContractAttachment['content_type'], size_bytes: integer(required(row, 'size_bytes'), 1, 15 * 1024 * 1024), upload_state, created_at: stamp(required(row, 'created_at')),
+  }
+  if (!result.file_name.trim() || !result.object_path.startsWith(`${result.farm_id}/${result.grain_contract_id}/`)) fail()
+  return result
+}
+function settlement(value: unknown): GrainSettlement { const row=object(value); const result: GrainSettlement={ id:id(required(row,'id')), farm_id:id(required(row,'farm_id')), grain_load_id:required(row,'grain_load_id')===null?null:id(row.grain_load_id), grain_contract_delivery_id:required(row,'grain_contract_delivery_id')===null?null:id(row.grain_contract_delivery_id), settled_on:date(required(row,'settled_on')), wet_bushels:number(required(row,'wet_bushels')), dry_bushels:number(required(row,'dry_bushels')), paid_bushels:number(required(row,'paid_bushels')), shrink_bushels:number(required(row,'shrink_bushels')), price_dollars_per_bu:number(required(row,'price_dollars_per_bu')), gross_cents:number(required(row,'gross_cents')), checkoff_cents:number(required(row,'checkoff_cents')), discounts_cents:number(required(row,'discounts_cents')), net_cents:number(required(row,'net_cents')), payment_due_on:nullableDate(required(row,'payment_due_on')), note:nullableText(required(row,'note'),4000), created_at:stamp(required(row,'created_at')) }; if ((result.grain_load_id===null)===(result.grain_contract_delivery_id===null) || result.wet_bushels<=0 || result.dry_bushels<=0 || result.dry_bushels>result.wet_bushels || result.paid_bushels<0 || result.paid_bushels>result.dry_bushels || [result.gross_cents,result.checkoff_cents,result.discounts_cents,result.net_cents].some((n)=>!Number.isSafeInteger(n)) || result.net_cents!==result.gross_cents-result.checkoff_cents-result.discounts_cents || result.price_dollars_per_bu<0) fail('Farm Rx found an invalid settlement.'); return result }
+function settlementPayment(value: unknown): GrainSettlementPayment { const row=object(value); const kindValue=Object.hasOwn(row,'payment_kind')?text(row.payment_kind):'payment'; if(kindValue!=='advance'&&kindValue!=='payment') fail(); const kind=kindValue as 'advance'|'payment'; const result: GrainSettlementPayment={ id:id(required(row,'id')), farm_id:id(required(row,'farm_id')), grain_settlement_id:id(required(row,'grain_settlement_id')), paid_on:date(required(row,'paid_on')), amount_cents:number(required(row,'amount_cents')), payment_kind:kind, note:nullableText(required(row,'note'),4000), created_at:stamp(required(row,'created_at')) }; if (!Number.isSafeInteger(result.amount_cents) || result.amount_cents<=0) fail('Farm Rx found an invalid payment.'); return result }
 function target(value: unknown): MarketingPlanTarget { const row = object(value); const result: MarketingPlanTarget = { ...common(row), target_month: date(required(row, 'target_month')), target_pct_of_production: number(required(row, 'target_pct_of_production')), target_price: nullableNumber(required(row, 'target_price')), breakeven_relative_pct: nullableNumber(required(row, 'breakeven_relative_pct')), deadline: nullableDate(required(row, 'deadline')), notes: nullableText(required(row, 'notes')) }; validateTarget(result); return result }
 function insurance(value: unknown): InsuranceUnit { const row = object(value); const result: InsuranceUnit = { ...common(row), unit_name: text(required(row, 'unit_name'), 160), insured_acres: number(required(row, 'insured_acres')), aph: number(required(row, 'aph')), coverage_level_pct: number(required(row, 'coverage_level_pct')), revenue_guarantee_per_acre: number(required(row, 'revenue_guarantee_per_acre')), guarantee_per_bu: number(required(row, 'guarantee_per_bu')), notes: nullableText(required(row, 'notes')) }; if (!result.unit_name.trim() || result.insured_acres <= 0 || result.aph <= 0 || result.coverage_level_pct <= 0 || result.coverage_level_pct > 100 || result.revenue_guarantee_per_acre < 0 || result.guarantee_per_bu < 0) fail(); return result }
 function bin(value: unknown): GrainBin { const row = object(value); const location_type = text(required(row, 'location_type')); if (location_type !== 'on_farm' && location_type !== 'commercial') fail(); const result: GrainBin = { id: id(required(row, 'id')), farm_id: id(required(row, 'farm_id')), name: text(required(row, 'name'), 160), capacity_bu: number(required(row, 'capacity_bu')), location_type: location_type as GrainStorageLocationType, location_name: nullableText(required(row, 'location_name')), notes: nullableText(required(row, 'notes')), moisture_pct: nullableNumber(required(row, 'moisture_pct')), moisture_checked_on: nullableDate(required(row, 'moisture_checked_on')), created_at: stamp(required(row, 'created_at')), updated_at: stamp(required(row, 'updated_at')) }; if (validateGrainBin(result).length) fail(); return result }
 function inventory(value: unknown): BinInventory { const row = object(value); const result: BinInventory = { id: id(required(row, 'id')), farm_id: id(required(row, 'farm_id')), grain_bin_id: id(required(row, 'grain_bin_id')), crop_year: integer(required(row, 'crop_year')), commodity_id: text(required(row, 'commodity_id'), 160), bushels: number(required(row, 'bushels')), committed_bushels: number(required(row, 'committed_bushels')), measured_at: stamp(required(row, 'measured_at')), notes: nullableText(required(row, 'notes')), created_at: stamp(required(row, 'created_at')), updated_at: stamp(required(row, 'updated_at')) }; if (result.bushels < 0 || result.committed_bushels < 0 || result.committed_bushels > result.bushels) fail(); return result }
 function binTransaction(value: unknown): BinTransaction { const row = object(value); const direction = text(required(row, 'direction')); const result: BinTransaction = { id: id(required(row, 'id')), farm_id: id(required(row, 'farm_id')), grain_bin_id: id(required(row, 'grain_bin_id')), direction: direction as BinTransaction['direction'], bushels: number(required(row, 'bushels')), commodity_id: text(required(row, 'commodity_id'), 160), crop_year: typeof row.crop_year === 'number' ? row.crop_year : null, grain_load_id: typeof row.grain_load_id === 'string' ? row.grain_load_id : null, occurred_on: date(required(row, 'occurred_on')), note: nullableText(required(row, 'note'), 4000), source_kind: nullableText(required(row, 'source_kind'), 80), created_at: stamp(required(row, 'created_at')) }; if (validateBinTransaction(result).length) fail(); return result }
-function contractDelivery(value: unknown): GrainContractDelivery { const row = object(value); const result = { id: id(required(row, 'id')), farm_id: id(required(row, 'farm_id')), grain_contract_id: id(required(row, 'grain_contract_id')), bushels: number(required(row, 'bushels')), delivered_on: date(required(row, 'delivered_on')), note: nullableText(required(row, 'note'), 4000), created_at: stamp(required(row, 'created_at')) }; if (result.bushels <= 0) fail(); return result }
+function contractDelivery(value: unknown): GrainContractDelivery { const row = object(value); const result = { id: id(required(row, 'id')), farm_id: id(required(row, 'farm_id')), grain_contract_id: id(required(row, 'grain_contract_id')), grain_load_id: row.grain_load_id == null ? null : id(row.grain_load_id), bushels: number(required(row, 'bushels')), delivered_on: date(required(row, 'delivered_on')), note: nullableText(required(row, 'note'), 4000), created_at: stamp(required(row, 'created_at')) }; if (result.bushels <= 0) fail(); return result }
 function bid(value: unknown): CashBid { const row = object(value); const result: CashBid = { id: id(required(row, 'id')), farm_id: id(required(row, 'farm_id')), elevator: text(required(row, 'elevator'), 200), commodity_id: text(required(row, 'commodity_id'), 160), bid_date: date(required(row, 'bid_date')), basis: number(required(row, 'basis')), cash_price: nullableNumber(required(row, 'cash_price')), delivery_start: nullableDate(required(row, 'delivery_start')), delivery_end: nullableDate(required(row, 'delivery_end')), notes: nullableText(required(row, 'notes')), feed_source: Object.hasOwn(row, 'feed_source') ? nullableText(row.feed_source, 40) : null, feed_report_id: Object.hasOwn(row, 'feed_report_id') ? nullableText(row.feed_report_id, 20) : null, feed_geography: Object.hasOwn(row, 'feed_geography') ? nullableText(row.feed_geography, 2) : null, created_at: stamp(required(row, 'created_at')), updated_at: stamp(required(row, 'updated_at')) }; if (!result.elevator.trim() || (result.feed_source !== null && result.feed_source !== 'usda_mars') || (result.cash_price !== null && result.cash_price < 0) || (result.delivery_start && result.delivery_end && result.delivery_end < result.delivery_start)) fail(); return result }
 function alertRule(value: unknown): MarketingAlertRule { const row = object(value); const rule_type = text(required(row, 'rule_type')); const directionValue = required(row, 'direction'); const direction = directionValue === null ? null : text(directionValue); const result: MarketingAlertRule = { ...common(row), rule_type: rule_type as MarketingAlertRule['rule_type'], direction: direction as MarketingAlertRule['direction'], threshold: nullableNumber(required(row, 'threshold')), remind_on: nullableDate(required(row, 'remind_on')), message: nullableText(required(row, 'message'), 1000), active: required(row, 'active') === true, last_triggered_at: nullableStamp(required(row, 'last_triggered_at')) }; if (required(row, 'active') !== true && required(row, 'active') !== false) fail(); const errors = validateMarketingAlertRule(result); if (errors.length) fail('Farm Rx found an invalid marketing alert rule.'); return result }
 function offer(value: unknown): FirmOffer { const row = object(value); const offer_type = text(required(row, 'offer_type')); const status = text(required(row, 'status')); const result: FirmOffer = { ...common(row), buyer: text(required(row, 'buyer'), 200), offer_type: offer_type as FirmOffer['offer_type'], bushels: number(required(row, 'bushels')), price: nullableNumber(required(row, 'price')), basis: nullableNumber(required(row, 'basis')), contract_month: nullableText(required(row, 'contract_month'), 80), expires_on: nullableDate(required(row, 'expires_on')), delivery_location: nullableText(required(row, 'delivery_location'), 200), notes: nullableText(required(row, 'notes'), 4000), status: status as FirmOffer['status'], filled_contract_id: required(row, 'filled_contract_id') === null ? null : id(required(row, 'filled_contract_id')) }; if (validateFirmOffer(result).length) fail('Farm Rx found an invalid firm offer.'); return result }
@@ -64,6 +97,7 @@ function grainLoad(value: unknown): GrainLoad {
     origin_grain_bin_id: nullableId(required(row, 'origin_grain_bin_id')),
     origin_crop_assignment_id: nullableId(required(row, 'origin_crop_assignment_id')),
     destination_kind: destinationKind as LoadDestinationKind,
+    sale_kind: row.sale_kind === 'sale' || row.sale_kind === 'contract' || row.sale_kind === 'storage' || row.sale_kind === 'delayed_pricing' ? row.sale_kind : null,
     destination_buyer: nullableText(required(row, 'destination_buyer'), 200),
     destination_grain_contract_id: nullableId(required(row, 'destination_grain_contract_id')),
     destination_grain_bin_id: nullableId(required(row, 'destination_grain_bin_id')),
@@ -145,7 +179,11 @@ function loadRecordError(error: unknown): Error {
 export interface GrainOperationWriter { editContractOperation(contractId: string, reason: string, changes: GrainContractCorrection, expectedUpdatedAt: string, operationId: string, context: FarmOperationContext): Promise<GrainContract>; deleteContractOperation(contractId: string, reason: string, expectedUpdatedAt: string, operationId: string, context: FarmOperationContext): Promise<ContractDeleteResult> }
 export interface GrainOperationWriter { saveProductionEstimateOperation(value: ProductionEstimate, context: FarmOperationContext): Promise<ProductionEstimate>; saveContractOperation(value: GrainContract, context: FarmOperationContext): Promise<GrainContract>; recordContractDeliveryOperation(value: GrainContractDelivery, context: FarmOperationContext): Promise<GrainContractDelivery>; finalizeContractPriceLegOperation(contractId: string, leg: 'futures_price' | 'basis', value: number, context: FarmOperationContext): Promise<GrainContract>; replaceMarketingPlanOperation(scope: PositionScope, targets: MarketingPlanTarget[], context: FarmOperationContext): Promise<MarketingPlanTarget[]>; saveCashBidOperation(value: CashBid, context: FarmOperationContext): Promise<CashBid>; saveMarketingAlertRuleOperation(value: MarketingAlertRule, context: FarmOperationContext): Promise<MarketingAlertRule>; deleteMarketingAlertRuleOperation(id: string, context: FarmOperationContext): Promise<void>; saveFirmOfferOperation(value: FirmOffer, context: FarmOperationContext): Promise<FirmOffer>; fillFirmOfferOperation(value: FirmOffer, proposedContract: GrainContract, context: FarmOperationContext): Promise<{ contract: GrainContract; offer: FirmOffer }>; deleteFirmOfferOperation(id: string, context: FarmOperationContext): Promise<void>; upsertGrainBinOperation(value: GrainBin, context: FarmOperationContext): Promise<GrainBin>; appendBinTransactionOperation(value: BinTransaction, context: FarmOperationContext): Promise<BinTransaction>; getBinTransactionOperation(id: string, context: FarmOperationContext): Promise<BinTransaction | null>; saveGrainAlertSettingsOperation(value: GrainAlertSettings, context: FarmOperationContext): Promise<GrainAlertSettings>; saveGrainSaleLimitOperation(value: GrainSaleLimit, context: FarmOperationContext): Promise<GrainSaleLimit>; saveGrainCarrySettingsOperation(value: GrainCarrySettings, context: FarmOperationContext): Promise<GrainCarrySettings>; saveGrainCarryGridOperation(value: GrainCarryGrid, context: FarmOperationContext): Promise<GrainCarryGrid> }
 export interface GrainOperationWriter { reconcileHarvestActualOperation(value: ProductionEstimate, harvestActual: number, context: FarmOperationContext): Promise<ProductionEstimate> }
-export interface GrainOperationWriter { saveLoadOperation(id: string, draft: GrainLoadDraft, context: FarmOperationContext): Promise<GrainLoad>; voidLoadOperation(loadId: string, reason: string, context: FarmOperationContext): Promise<LoadVoidResult> }
+export interface GrainOperationWriter {
+  saveSettlementOperation?(value: GrainSettlement, context: FarmOperationContext): Promise<GrainSettlement>
+  saveSettlementPaymentOperation?(value: GrainSettlementPayment, context: FarmOperationContext): Promise<GrainSettlementPayment>
+  amendContractOperation?(current: GrainContract, request: Amendment, context: FarmOperationContext): Promise<void>
+  saveLoadOperation(id: string, draft: GrainLoadDraft, context: FarmOperationContext): Promise<GrainLoad>; voidLoadOperation(loadId: string, reason: string, context: FarmOperationContext): Promise<LoadVoidResult> }
 export class SupabaseGrainRepository implements GrainRepository, GrainOperationWriter {
   constructor(private readonly dependencies: { gateway: GrainDataGateway; fieldsRepository: FieldsRepository; getFarmId: () => Promise<string>; getOperationContext: () => Promise<FarmOperationContext>; verifyOperationContext: (expected: FarmOperationContext) => Promise<void>; verifySnapshotContext?: (expected: FarmOperationContext) => void; createId: () => string; clock: () => string }) {}
   private async operationFarmId(expected: FarmOperationContext) { await this.dependencies.verifyOperationContext(expected); return expected.farmId }
@@ -163,8 +201,11 @@ export class SupabaseGrainRepository implements GrainRepository, GrainOperationW
   private async loadWorkspace(farmId: string, fields: FieldsData): Promise<GrainWorkspace> {
     const rows = await this.dependencies.gateway.loadWorkspace(farmId)
     if (fields.farm.id !== farmId) fail('Farm Rx could not verify the selected farm.')
-    const data = ordered({ production_estimates: rows.production_estimates.map(production), grain_contracts: rows.grain_contracts.map(contract), grain_contract_deliveries: rows.grain_contract_deliveries.map(contractDelivery), grain_loads: rows.grain_loads.map(grainLoad), marketing_plan_targets: rows.marketing_plan_targets.map(target), insurance_units: rows.insurance_units.map(insurance), grain_bins: rows.grain_bins.map(bin), bin_inventory: rows.bin_inventory.map(inventory), bin_transactions: rows.bin_transactions.map(binTransaction), cash_bids: rows.cash_bids.map(bid), usda_report_dates: rows.usda_report_dates.map(report), usda_market_reports: rows.usda_market_reports.map(marketReport), marketing_alert_rules: rows.marketing_alert_rules.map(alertRule), firm_offers: rows.firm_offers.map(offer), grain_alert_settings: alertSettings(rows.grain_alert_settings, farmId), grain_sale_limits: rows.grain_sale_limits.map(saleLimit), grain_carry_settings: carrySettings(rows.grain_carry_settings, farmId), grain_carry_grids: rows.grain_carry_grids.map(carryGrid), capabilities: rows.capabilities ?? { bin_movements: false, contract_price_finalization: false, contract_deliveries: false } })
+    const data = ordered({ production_estimates: rows.production_estimates.map(production), grain_contracts: rows.grain_contracts.map(contract), grain_contract_deliveries: rows.grain_contract_deliveries.map(contractDelivery), grain_settlements: (rows.grain_settlements ?? []).map(settlement), grain_settlement_payments: (rows.grain_settlement_payments ?? []).map(settlementPayment), grain_contract_attachments: (rows.grain_contract_attachments ?? []).map(contractAttachment), grain_loads: rows.grain_loads.map(grainLoad), marketing_plan_targets: rows.marketing_plan_targets.map(target), insurance_units: rows.insurance_units.map(insurance), grain_bins: rows.grain_bins.map(bin), bin_inventory: rows.bin_inventory.map(inventory), bin_transactions: rows.bin_transactions.map(binTransaction), cash_bids: rows.cash_bids.map(bid), usda_report_dates: rows.usda_report_dates.map(report), usda_market_reports: rows.usda_market_reports.map(marketReport), marketing_alert_rules: rows.marketing_alert_rules.map(alertRule), firm_offers: rows.firm_offers.map(offer), grain_alert_settings: alertSettings(rows.grain_alert_settings, farmId), grain_sale_limits: rows.grain_sale_limits.map(saleLimit), grain_carry_settings: carrySettings(rows.grain_carry_settings, farmId), grain_carry_grids: rows.grain_carry_grids.map(carryGrid), capabilities: rows.capabilities ?? { bin_movements: false, contract_price_finalization: false, contract_deliveries: false } })
     for (const row of [...data.production_estimates, ...data.grain_contracts, ...data.marketing_plan_targets, ...data.insurance_units, ...data.cash_bids, ...data.marketing_alert_rules, ...data.firm_offers]) privateRow(row, farmId, fields)
+    for (const row of data.grain_contract_attachments ?? []) if (row.farm_id !== farmId || !data.grain_contracts.some((item) => item.id === row.grain_contract_id)) fail('Farm Rx could not verify contract document access.')
+    for (const row of data.grain_settlements ?? []) if (row.farm_id !== farmId) fail()
+    for (const row of data.grain_settlement_payments ?? []) if (row.farm_id !== farmId || !(data.grain_settlements ?? []).some((settlement) => settlement.id === row.grain_settlement_id)) fail()
     for (const row of data.grain_bins) privateRow(row, farmId, fields)
     for (const row of data.grain_sale_limits) privateRow(row, farmId, fields)
     for (const row of data.grain_carry_grids) { privateRow(row, farmId, fields); if (!data.production_estimates.some((estimate) => estimate.id === row.production_estimate_id)) fail('Farm Rx found a carry grid for an unknown production estimate.') }
@@ -197,6 +238,57 @@ export class SupabaseGrainRepository implements GrainRepository, GrainOperationW
   async reconcileHarvestActual(value: ProductionEstimate, harvestActual: number) { await this.reconcileHarvestActualOperation(value, harvestActual, await this.dependencies.getOperationContext()) }
   async reconcileHarvestActualOperation(value: ProductionEstimate, harvestActual: number, context: FarmOperationContext): Promise<ProductionEstimate> { const farmId = await this.operationFarmId(context); const fields = await this.operationFields(context); this.validateScope(value, farmId, fields); if (!uuid.test(value.id) || !Number.isFinite(harvestActual) || harvestActual < 0) fail('Farm Rx could not reconcile this harvest total.'); const saved = production(await this.dependencies.gateway.updateProductionActual(farmId, value.id, harvestActual, value.updated_at, context)); await this.dependencies.verifyOperationContext(context); privateRow(saved, farmId, fields); if (saved.id !== value.id || !sameScope(saved, value) || saved.actual_bushels !== harvestActual || saved.drives_math !== 'actual') fail('Farm Rx could not confirm the harvest total saved.'); return saved }
   async saveContract(value: GrainContract) { await this.saveContractOperation(value, await this.dependencies.getOperationContext()) }
+  async attachContractDocument(contractId: string, file: File) {
+    const context = await this.dependencies.getOperationContext()
+    const farmId = await this.operationFarmId(context)
+    const fields = await this.operationFields(context)
+    const workspace = await this.operationWorkspace(context, fields)
+    const current = workspace.grain_contracts.find((item) => item.id === contractId)
+    if (!current) fail('Farm Rx could not find this contract in the selected farm.')
+    if (!workspace.capabilities?.contract_documents) throw new Error('Contract documents arrive with the next database update.')
+    const upload = this.dependencies.gateway.uploadContractAttachment
+    if (!upload) throw new Error('Contract documents arrive with the next database update.')
+    const saved = contractAttachment(await upload.call(this.dependencies.gateway, farmId, contractId, file, context))
+    await this.dependencies.verifyOperationContext(context)
+    if (saved.farm_id !== farmId || saved.grain_contract_id !== contractId) fail('Farm Rx could not confirm the contract document saved.')
+  }
+  async getContractDocumentUrl(contractId: string) {
+    const context = await this.dependencies.getOperationContext()
+    const farmId = await this.operationFarmId(context)
+    const fields = await this.operationFields(context)
+    const workspace = await this.operationWorkspace(context, fields)
+    if (!workspace.grain_contracts.some((item) => item.id === contractId)) fail('Farm Rx could not find this contract in the selected farm.')
+    if (!workspace.capabilities?.contract_documents) throw new Error('Contract documents arrive with the next database update.')
+    const read = this.dependencies.gateway.getContractAttachmentUrl
+    if (!read) throw new Error('Contract documents arrive with the next database update.')
+    const url = await read.call(this.dependencies.gateway, farmId, contractId, context)
+    await this.dependencies.verifyOperationContext(context)
+    return url
+  }
+  async deleteContractDocument(contractId: string) {
+    const context = await this.dependencies.getOperationContext()
+    const farmId = await this.operationFarmId(context)
+    const fields = await this.operationFields(context)
+    const workspace = await this.operationWorkspace(context, fields)
+    if (!workspace.grain_contracts.some((item) => item.id === contractId)) fail('Farm Rx could not find this contract in the selected farm.')
+    if (!workspace.capabilities?.contract_documents) throw new Error('Contract documents arrive with the next database update.')
+    const remove = this.dependencies.gateway.deleteContractAttachment
+    if (!remove) throw new Error('Contract documents arrive with the next database update.')
+    await remove.call(this.dependencies.gateway, farmId, contractId, context)
+    await this.dependencies.verifyOperationContext(context)
+  }
+  async cancelContractDocumentUpload(contractId: string) {
+    const context = await this.dependencies.getOperationContext()
+    const farmId = await this.operationFarmId(context)
+    const fields = await this.operationFields(context)
+    const workspace = await this.operationWorkspace(context, fields)
+    if (!workspace.grain_contracts.some((item) => item.id === contractId)) fail('Farm Rx could not find this contract in the selected farm.')
+    if (!workspace.capabilities?.contract_documents) throw new Error('Contract documents arrive with the next database update.')
+    const cancel = this.dependencies.gateway.cancelContractAttachmentUpload
+    if (!cancel) throw new Error('Contract documents arrive with the next database update.')
+    await cancel.call(this.dependencies.gateway, farmId, contractId, context)
+    await this.dependencies.verifyOperationContext(context)
+  }
   async listBinLots(binId: string): Promise<BinLotOnHand[] | null> {
     const context = await this.dependencies.getOperationContext()
     const read = this.dependencies.gateway.listBinLots
@@ -253,6 +345,19 @@ export class SupabaseGrainRepository implements GrainRepository, GrainOperationW
   /** LD-2: name the crop year of a movement that predates the column. The server is the only place
    * that decides whether the answer is allowed -- it is owner-only, one-way, and refused when the
    * year would be left short -- so this sends it and reports back what came home. */
+  async amendContract(current: GrainContract, request: Amendment) {
+    return this.amendContractOperation(current, request, await this.dependencies.getOperationContext())
+  }
+  async amendContractOperation(current: GrainContract, request: Amendment, context: FarmOperationContext) {
+    const farmId = await this.operationFarmId(context)
+    const gateway = this.dependencies.gateway
+    if (farmId !== current.farm_id || !gateway.amendContractRpc) throw new Error('Reload this farm before saving a change.')
+    const raw = await gateway.amendContractRpc(farmId, current.id, current.updated_at, request, context)
+    await this.dependencies.verifyOperationContext(context)
+    const saved = contract(raw)
+    if (saved.id !== current.id || saved.farm_id !== farmId || !saved.marketing_history?.some(entry => entry.request.id === request.id))
+      fail('Could not confirm this amendment. Reload before trying again.')
+  }
   async assignBinMovementCropYear(transactionId: string, cropYear: number): Promise<BinTransaction> {
     const context = await this.dependencies.getOperationContext()
     const farmId = await this.operationFarmId(context)
@@ -298,6 +403,20 @@ export class SupabaseGrainRepository implements GrainRepository, GrainOperationW
     privateRow(saved, farmId, fields)
     if (saved.id !== loadId) fail('Farm Rx could not confirm the load was recorded.')
     return saved
+  }
+  async saveSettlement(value: GrainSettlement) { return this.saveSettlementOperation(value, await this.dependencies.getOperationContext()) }
+  async saveSettlementOperation(value: GrainSettlement, context: FarmOperationContext): Promise<GrainSettlement> {
+    const farmId = await this.operationFarmId(context)
+    if (!this.dependencies.gateway.saveGrainSettlementRpc) throw new Error('Grain settlements arrive with the next database update.')
+    if (!uuid.test(value.id) || !uuid.test(value.farm_id) || value.farm_id !== farmId || ((value.grain_load_id === null) === (value.grain_contract_delivery_id === null)) || !Number.isFinite(value.wet_bushels) || value.wet_bushels <= 0 || !Number.isFinite(value.dry_bushels) || value.dry_bushels <= 0 || value.dry_bushels > value.wet_bushels || !Number.isFinite(value.paid_bushels) || value.paid_bushels < 0 || value.paid_bushels > value.dry_bushels || !Number.isFinite(value.price_dollars_per_bu) || value.price_dollars_per_bu < 0) fail('Check the settlement values.')
+    const saved = settlement(await this.dependencies.gateway.saveGrainSettlementRpc(farmId, value, context)); await this.dependencies.verifyOperationContext(context); if (saved.id !== value.id || saved.farm_id !== farmId) fail('Farm Rx could not confirm the settlement.'); return saved
+  }
+  async saveSettlementPayment(value: GrainSettlementPayment) { return this.saveSettlementPaymentOperation(value, await this.dependencies.getOperationContext()) }
+  async saveSettlementPaymentOperation(value: GrainSettlementPayment, context: FarmOperationContext): Promise<GrainSettlementPayment> {
+    const farmId = await this.operationFarmId(context)
+    if (!this.dependencies.gateway.saveGrainSettlementPaymentRpc) throw new Error('Grain payments arrive with the next database update.')
+    if (!uuid.test(value.id) || !uuid.test(value.farm_id) || value.farm_id !== farmId || !uuid.test(value.grain_settlement_id) || !Number.isSafeInteger(value.amount_cents) || value.amount_cents <= 0) fail('Check the payment values.')
+    const saved = settlementPayment(await this.dependencies.gateway.saveGrainSettlementPaymentRpc(farmId, value, context)); await this.dependencies.verifyOperationContext(context); if (saved.id !== value.id || saved.farm_id !== farmId) fail('Farm Rx could not confirm the payment.'); return saved
   }
   async voidLoad(loadId: string, reason: string) { return this.voidLoadOperation(loadId, reason, await this.dependencies.getOperationContext()) }
   async voidLoadOperation(loadId: string, reason: string, context: FarmOperationContext): Promise<LoadVoidResult> {
@@ -369,7 +488,7 @@ export class SupabaseGrainRepository implements GrainRepository, GrainOperationW
     this.validateScope(offerValue, farmId, fields); this.validateScope(contractValue, farmId, fields)
     if (!uuid.test(offerValue.id) || !uuid.test(contractValue.id) || validateFirmOffer(offerValue).length || validateGrainContract(contractValue, new Set(fields.commodities.map((item) => item.id))).length) fail('Farm Rx could not record this firm-offer sale.')
     try {
-      const raw = await this.dependencies.gateway.fillFirmOffer(farmId, offerValue.id, contractValue, context, farmCalendarDate(new Date(), fields.farm.time_zone)); await this.dependencies.verifyOperationContext(context); const response = object(raw); const savedContract = contract(required(response, 'contract')); const savedOffer = offer(required(response, 'offer'))
+      const raw = await this.dependencies.gateway.fillFirmOffer(farmId, offerValue.id, contractValue, context, farmCalendarDate(new Date(), fields.farm.time_zone), offerValue); await this.dependencies.verifyOperationContext(context); const response = object(raw); const savedContract = contract(required(response, 'contract')); const savedOffer = offer(required(response, 'offer'))
       if (!sameScope(savedContract, offerValue) || savedOffer.id !== offerValue.id || savedOffer.status !== 'filled' || savedOffer.filled_contract_id !== savedContract.id) fail('Farm Rx could not confirm the firm offer was filled.')
       return { contract: savedContract, offer: savedOffer }
     } catch (error) {

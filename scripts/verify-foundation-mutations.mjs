@@ -5,7 +5,7 @@ import { foundationStaticGuard } from './foundation-static-guards.mjs'
 
 const root = resolve(process.cwd())
 const temporary = mkdtempSync(join(tmpdir(), 'farmrx-foundation-mutations-'))
-const expectedMutationCount = 406
+const expectedMutationCount = 409
 let mutationCount = 0
 const artifactStaticBegin = '// SOIL_' + 'ARTIFACT_STATIC_GUARD_BEGIN'
 const artifactStaticEnd = '// SOIL_' + 'ARTIFACT_STATIC_GUARD_END'
@@ -593,6 +593,9 @@ try {
   mutate('supabase/functions/deliver-grain-alert/index.ts', (source) => source.replace(".eq('farm_id',farmId).is('feed_source',null).maybeSingle()", ".eq('farm_id',farmId).maybeSingle()"))
   detected('MARS feed row can confirm a plan-target alert on the server', 'mars-feed:alert-recheck-ignores-feed')
   reset()
+  mutate('supabase/functions/deliver-grain-alert/index.ts', (source) => source.replace("p_crop_year:target.crop_year", "p_crop_year:target.crop_year-1"))
+  detected('Legacy plan-target alerts can be checked against the wrong crop year', 'grain:legacy-target-crop-year-check')
+  reset()
   // GL-2: crop-year eligibility, its two mirrored copies, and the split between valuation and alerting.
   mutate('supabase/migrations/20260920160000_gl2_alert_crop_year_eligibility.sql', (source) => source.replace("where crop_family = 'wheat'", "where crop_family = 'barley'"))
   detected("wheat's June marketing year is never seeded", 'gl2:wheat-marketing-year-seeded')
@@ -942,10 +945,10 @@ try {
   mutate('src/data/SupabaseGrainDataGateway.ts', (source) => source.replace("select('id,effect_harvest')", "select('id')"))
   detected('the capability probe stops naming a column only the migration adds', 'ld2:the-effects-wait-for-the-migration')
   reset()
-  mutate('src/GrainModule.tsx', (source) => source.replace('<CommittedFreeLine workspace={workspace} />', '<CommittedFreeLine workspace={workspace} /><CommittedFreeLine workspace={workspace} />'))
+  mutate('src/GrainModule.tsx', (source) => source.replace('<CommittedFreeLine workspace={workspace} year={year} />', (line) => line + line))
   detected('the farm-level committed figure is shown more than once', 'ld3:committed-is-one-farm-level-figure')
   reset()
-  mutate('src/GrainModule.tsx', (source) => source.replace('const lots = deriveCommittedFree(workspace);', 'const lots = deriveCommittedFree(workspace); void workspace.bin_inventory[0]?.committed_bushels;'))
+  mutate('src/GrainModule.tsx', (source) => source.replace('const lots = deriveCommittedFree(workspace)', 'void workspace.bin_inventory[0]?.committed_bushels; const lots = deriveCommittedFree(workspace)'))
   detected('a screen reads the per-bin committed column again', 'ld3:committed-is-one-farm-level-figure')
   reset()
   mutate('src/data/committedFree.ts', (source) => source.replace('contract.commodity_id === commodityId && contract.crop_year === cropYear', 'contract.commodity_id === commodityId'))
@@ -978,7 +981,13 @@ try {
   mutate('src/data/SupabaseGrainDataGateway.ts', (source) => source.replace('grain_loads: !loadsUnavailable', 'grain_loads: true'))
   detected('the capability reports a loads table that is not there', 'ld1:the-tab-waits-for-the-migration')
   reset()
-  mutate('src/data/SupabaseGrainDataGateway.ts', (source) => source.replace('.limit(RECENT_GRAIN_LOAD_LIMIT)', ''))
+  mutate('src/data/SupabaseGrainDataGateway.ts', (source) => source.replace("readAllPages((afterId) => afterIdPage(supabase.from('grain_loads')", "readFirstPage((afterId) => afterIdPage(supabase.from('grain_loads')"))
+  detected('older settlement tickets disappear beyond the first page', 'ld1:the-newest-tickets-are-the-ones-loaded')
+  reset()
+  mutate('src/data/SupabaseGrainDataGateway.ts', (source) => source.replace("['load_date', 'desc']", "['load_date', 'asc']"))
+  detected('loads sorted oldest first hide recent tickets past the display cap', 'ld1:the-newest-tickets-are-the-ones-loaded')
+  reset()
+  mutate('src/GrainModule.tsx', (source) => source.replace('.slice(0, 500)', ''))
   detected('the loads read loses its bound and a hauling season pushes the current tickets past the cap', 'ld1:the-newest-tickets-are-the-ones-loaded')
   reset()
   mutate('src/data/SupabaseGrainDataGateway.ts', (source) => source.replace('all.length > stopAfter', 'all.length >= stopAfter'))

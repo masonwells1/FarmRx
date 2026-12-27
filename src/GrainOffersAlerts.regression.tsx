@@ -312,6 +312,12 @@ assert(offerMonthText('Dec 2026') === 'Dec 2026' && offerMonthText('December') =
     await change(control(fillForm(), 'Bushels'), '10000.5')
     assert(fillEntry()?.textContent?.includes('This is 0.50 bu more than the offer.'), 'Half a bushel over the offer is still named.')
     await change(control(fillForm(), 'Bushels'), '6000')
+    const fillBuyer = control(fillForm(), 'Buyer') as HTMLInputElement
+    const agreedBuyer = fillBuyer.value
+    await change(fillBuyer, 'Different Elevator')
+    await submit(fillForm())
+    assert(!Number(fills.length) && fillEntry()?.textContent?.includes('must match the firm offer'), 'Reject a mismatched buyer before saving a partial fill.')
+    await change(fillBuyer, agreedBuyer)
     await submit(fillForm())
     const sectionErrors = () => [...section().children].filter((item) => item.classList.contains('form-error'))
     assert(fills.length === 1 && fillEntry()?.querySelector('.form-error')?.textContent && sectionErrors().length === 0, `A13: a failed fill must keep the fill form open and show its error inside it. ${fillEntry()?.textContent}`)

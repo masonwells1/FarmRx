@@ -1,0 +1,44 @@
+.grain-year, .grain-marketing-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 1rem;
+  margin-block: 1rem;
+}
+.grain-year label, .grain-marketing-form label {
+  display: grid;
+  gap: .35rem;
+  min-width: 0;
+  font-weight: 600;
+}
+.grain-marketing-form > * { flex: 1 1 12rem; max-width: 100%; }
+.grain-marketing-form :is(input, select), .grain-year select {
+  max-width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  padding: 9px 10px;
+  border: 2px solid var(--hairline);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--charcoal);
+  font-size: 1rem;
+}
+.grain-opening summary, .grain-history summary, .grain-amend summary {
+  line-height: 1.4;
+  min-height: 48px;
+  padding: .75rem 0;
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 1rem;
+  white-space: normal;
+}
+.grain-history { max-width: 23rem; white-space: normal; overflow-wrap: anywhere; }
+.grain-history ol { padding-inline-start: 1.35rem; }
+.grain-history li { margin-block-end: .6rem; }
+.grain-amend { min-width: 0; width: 100%; text-align: left; }
+.grain-amend small { font-size: 1rem; white-space: normal; }
+.grain-marketing-form > fieldset { flex-basis: 100%; min-width: 0; padding: 0; border: 0; margin: 0; }
+.grain-marketing-form button { min-height: 48px; }
+@media(max-width: 560px) {
+  .grain-marketing-form > *, .grain-year label { flex-basis: 100%; }
+}

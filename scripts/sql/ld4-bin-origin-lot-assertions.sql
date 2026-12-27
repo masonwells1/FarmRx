@@ -155,7 +155,7 @@ begin
     'id','00000000-0000-4000-8000-000000000450','load_date','2026-11-01',
     'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000420',
     'crop_year',2026,
-    'destination_kind','buyer','destination_buyer','LD4 Elevator','net_bushels',1000,
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','LD4 Elevator','net_bushels',1000,
     'effect_bin_out',true));
 
   select * into v_load from public.grain_loads where id = '00000000-0000-4000-8000-000000000450';
@@ -182,7 +182,7 @@ begin
     'id','00000000-0000-4000-8000-000000000451','load_date','2026-11-02',
     'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000420',
     'crop_year',2025,
-    'destination_kind','buyer','destination_buyer','LD4 Elevator','net_bushels',500,
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','LD4 Elevator','net_bushels',500,
     'effect_bin_out',true));
   select * into v_movement from public.bin_transactions where grain_load_id = '00000000-0000-4000-8000-000000000451';
   if v_movement.crop_year is distinct from 2025 then
@@ -200,7 +200,7 @@ begin
     perform public.save_grain_load('00000000-0000-4000-8000-000000000410', jsonb_build_object(
       'id',gen_random_uuid(),'load_date','2026-11-03',
       'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000420',
-      'destination_kind','buyer','destination_buyer','LD4 Elevator','net_bushels',100,
+      'destination_kind','buyer','sale_kind','storage','destination_buyer','LD4 Elevator','net_bushels',100,
       'effect_bin_out',true));
   exception when others then
     v_failed := true;
@@ -221,7 +221,7 @@ begin
   perform public.save_grain_load('00000000-0000-4000-8000-000000000410', jsonb_build_object(
     'id','00000000-0000-4000-8000-000000000452','load_date','2026-11-04',
     'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000422',
-    'destination_kind','buyer','destination_buyer','LD4 Elevator','net_bushels',300,
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','LD4 Elevator','net_bushels',300,
     'effect_bin_out',true));
   select * into v_load from public.grain_loads where id = '00000000-0000-4000-8000-000000000452';
   if v_load.crop_year <> 2024 then
@@ -238,7 +238,7 @@ begin
   perform public.save_grain_load('00000000-0000-4000-8000-000000000410', jsonb_build_object(
     'id','00000000-0000-4000-8000-000000000453','load_date','2026-11-05',
     'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000421',
-    'destination_kind','buyer','destination_buyer','LD4 Elevator','net_bushels',700,
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','LD4 Elevator','net_bushels',700,
     'effect_bin_out',true));
   select * into v_load from public.grain_loads where id = '00000000-0000-4000-8000-000000000453';
   if v_load.crop_year <> 2026 or v_load.commodity_id <> 'corn_yellow' then
@@ -255,7 +255,7 @@ begin
       'id',gen_random_uuid(),'load_date','2026-11-06',
       'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000420',
       'crop_year',2019,
-      'destination_kind','buyer','destination_buyer','LD4 Elevator','net_bushels',100,
+      'destination_kind','buyer','sale_kind','storage','destination_buyer','LD4 Elevator','net_bushels',100,
       'effect_bin_out',true));
   exception when others then
     v_failed := true;
@@ -281,7 +281,7 @@ begin
       'id','00000000-0000-4000-8000-000000000454','load_date','2026-11-07',
       'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000420',
       'crop_year',2026,
-      'destination_kind','buyer','destination_buyer','LD4 Elevator','net_bushels',3001,
+      'destination_kind','buyer','sale_kind','storage','destination_buyer','LD4 Elevator','net_bushels',3001,
       'effect_bin_out',true));
   exception when sqlstate 'FR001' then
     v_failed := true;
@@ -317,7 +317,7 @@ begin
     'id','00000000-0000-4000-8000-000000000455','load_date','2026-11-08',
     'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000420',
     'crop_year',2026,
-    'destination_kind','buyer','destination_buyer','LD4 Elevator','net_bushels',3000,
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','LD4 Elevator','net_bushels',3000,
     'effect_bin_out',true));
 
   select bushels into v_bushels from public.bin_lots('00000000-0000-4000-8000-000000000410','00000000-0000-4000-8000-000000000420') where crop_year = 2026;
@@ -338,7 +338,7 @@ begin
       'id',gen_random_uuid(),'load_date','2026-11-09',
       'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000420',
       'crop_year',2026,
-      'destination_kind','buyer','destination_buyer','LD4 Elevator','net_bushels',1,
+      'destination_kind','buyer','sale_kind','storage','destination_buyer','LD4 Elevator','net_bushels',1,
       'effect_bin_out',true));
   exception when sqlstate 'FR001' then
     v_failed := true;
@@ -361,14 +361,14 @@ begin
     'id','00000000-0000-4000-8000-000000000458','load_date','2026-11-08',
     'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000422',
     'crop_year',2024,
-    'destination_kind','buyer','destination_buyer','LD4 Elevator','net_bushels',2700,
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','LD4 Elevator','net_bushels',2700,
     'effect_bin_out',true));
 
   begin
     perform public.save_grain_load('00000000-0000-4000-8000-000000000410', jsonb_build_object(
       'id',gen_random_uuid(),'load_date','2026-11-10',
       'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000422',
-      'destination_kind','buyer','destination_buyer','LD4 Elevator','net_bushels',1,
+      'destination_kind','buyer','sale_kind','storage','destination_buyer','LD4 Elevator','net_bushels',1,
       'effect_bin_out',true));
   exception when others then
     v_failed := true;
@@ -408,7 +408,7 @@ begin
   perform public.save_grain_load('00000000-0000-4000-8000-000000000410', jsonb_build_object(
     'id','00000000-0000-4000-8000-000000000457','load_date','2026-11-12',
     'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000421',
-    'destination_kind','buyer','destination_buyer','LD4 Elevator','net_bushels',100,
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','LD4 Elevator','net_bushels',100,
     'effect_bin_out',true));
   if (select crop_year from public.grain_loads where id = '00000000-0000-4000-8000-000000000457') <> 2026 then
     raise exception 'an unstamped pile changed which lot a one-lot bin defaults to';
@@ -430,7 +430,7 @@ begin
   perform public.save_grain_load('00000000-0000-4000-8000-000000000410', jsonb_build_object(
     'id','00000000-0000-4000-8000-000000000459','load_date','2026-11-14',
     'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000421',
-    'destination_kind','buyer','destination_buyer','LD4 Elevator','net_bushels',1200,
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','LD4 Elevator','net_bushels',1200,
     'effect_bin_out',true));
   select * into v_first from public.grain_loads where id = '00000000-0000-4000-8000-000000000459';
   if v_first.crop_year <> 2026 then
@@ -445,7 +445,7 @@ begin
   v_again := public.save_grain_load('00000000-0000-4000-8000-000000000410', jsonb_build_object(
     'id','00000000-0000-4000-8000-000000000459','load_date','2026-11-14',
     'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000421',
-    'destination_kind','buyer','destination_buyer','LD4 Elevator','net_bushels',1200,
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','LD4 Elevator','net_bushels',1200,
     'effect_bin_out',true));
   if (v_again->>'id') <> '00000000-0000-4000-8000-000000000459' then
     raise exception 'the retry returned a different ticket';
@@ -471,7 +471,7 @@ begin
     perform public.save_grain_load('00000000-0000-4000-8000-000000000410', jsonb_build_object(
       'id','00000000-0000-4000-8000-000000000459','load_date','2026-11-15',
       'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000421',
-      'destination_kind','buyer','destination_buyer','LD4 Elevator','net_bushels',42,
+      'destination_kind','buyer','sale_kind','storage','destination_buyer','LD4 Elevator','net_bushels',42,
       'effect_bin_out',false));
   exception when others then
     v_failed := true;
@@ -502,7 +502,7 @@ begin
     'id','00000000-0000-4000-8000-00000000045b','load_date','2026-11-17',
     'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000422',
     'crop_year',2024,
-    'destination_kind','buyer','destination_buyer','LD4 Elevator','net_bushels',500,
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','LD4 Elevator','net_bushels',500,
     'effect_bin_out',false));
   select * into v_load from public.grain_loads where id = '00000000-0000-4000-8000-00000000045b';
   if v_load.crop_year <> 2024 then
@@ -520,7 +520,7 @@ begin
       'id',gen_random_uuid(),'load_date','2026-11-18',
       'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000422',
       'crop_year',2024,
-      'destination_kind','buyer','destination_buyer','LD4 Elevator','net_bushels',1,
+      'destination_kind','buyer','sale_kind','storage','destination_buyer','LD4 Elevator','net_bushels',1,
       'effect_bin_out',true));
   exception when sqlstate 'FR001' then
     v_failed := true;
@@ -543,7 +543,7 @@ begin
     'id','00000000-0000-4000-8000-00000000045a','load_date','2026-11-16',
     'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000420',
     'crop_year',2025,
-    'destination_kind','buyer','destination_buyer','LD4 Elevator','net_bushels',100,
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','LD4 Elevator','net_bushels',100,
     'effect_bin_out',true));
 
   begin
@@ -551,7 +551,7 @@ begin
       'id','00000000-0000-4000-8000-00000000045a','load_date','2026-11-16',
       'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000420',
       'crop_year',2026,
-      'destination_kind','buyer','destination_buyer','LD4 Elevator','net_bushels',100,
+      'destination_kind','buyer','sale_kind','storage','destination_buyer','LD4 Elevator','net_bushels',100,
       'effect_bin_out',true));
   exception when others then
     v_failed := true;
@@ -579,7 +579,7 @@ begin
     'id','00000000-0000-4000-8000-00000000045c','load_date','2026-11-19',
     'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000423',
     'crop_year',2023,'commodity_id','corn_yellow',
-    'destination_kind','buyer','destination_buyer','LD4 Elevator','net_bushels',5000,
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','LD4 Elevator','net_bushels',5000,
     'effect_bin_out',true));
   perform public.append_bin_movement('00000000-0000-4000-8000-000000000410', jsonb_build_object(
     'id','00000000-0000-4000-8000-00000000045d','grain_bin_id','00000000-0000-4000-8000-000000000423',
@@ -592,7 +592,7 @@ begin
       'id',gen_random_uuid(),'load_date','2026-11-21',
       'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000423',
       'crop_year',2023,
-      'destination_kind','buyer','destination_buyer','LD4 Elevator','net_bushels',100,
+      'destination_kind','buyer','sale_kind','storage','destination_buyer','LD4 Elevator','net_bushels',100,
       'effect_bin_out',false));
   exception when others then
     v_failed := true;
@@ -610,7 +610,7 @@ begin
     'id','00000000-0000-4000-8000-00000000045e','load_date','2026-11-21',
     'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000423',
     'crop_year',2023,'commodity_id','corn_yellow',
-    'destination_kind','buyer','destination_buyer','LD4 Elevator','net_bushels',100,
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','LD4 Elevator','net_bushels',100,
     'effect_bin_out',false));
   select * into v_load from public.grain_loads where id = '00000000-0000-4000-8000-00000000045e';
   if v_load.commodity_id <> 'corn_yellow' then
@@ -641,7 +641,7 @@ begin
     'id','00000000-0000-4000-8000-00000000045f','load_date','2026-11-22',
     'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000422',
     'crop_year',2024,'commodity_id','corn_yellow',
-    'destination_kind','buyer','destination_buyer','LD4 Elevator','net_bushels',250,
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','LD4 Elevator','net_bushels',250,
     'effect_bin_out',false));
   select * into v_load from public.grain_loads where id = '00000000-0000-4000-8000-00000000045f';
   if v_load.crop_year <> 2024 then
@@ -811,7 +811,7 @@ begin
       'id',gen_random_uuid(),'load_date','2026-11-13',
       'origin_kind','field','origin_crop_assignment_id','00000000-0000-4000-8000-000000000461',
       'crop_year',2025,
-      'destination_kind','buyer','destination_buyer','LD4 Elevator','net_bushels',100,
+      'destination_kind','buyer','sale_kind','storage','destination_buyer','LD4 Elevator','net_bushels',100,
       'effect_harvest',true));
   exception when others then
     v_failed := true;

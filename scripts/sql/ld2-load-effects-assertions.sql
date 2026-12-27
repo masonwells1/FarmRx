@@ -67,7 +67,7 @@ begin
   perform public.save_grain_load('00000000-0000-4000-8000-000000000210', jsonb_build_object(
     'id','00000000-0000-4000-8000-000000000250','load_date','2026-10-01',
     'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000220',
-    'destination_kind','buyer','destination_buyer','LD2 Elevator','net_bushels',500,
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','LD2 Elevator','net_bushels',500,
     'effect_bin_out',false));
   select count(*) into v_count from public.bin_transactions
     where grain_load_id = '00000000-0000-4000-8000-000000000250';
@@ -78,7 +78,7 @@ begin
   perform public.save_grain_load('00000000-0000-4000-8000-000000000210', jsonb_build_object(
     'id','00000000-0000-4000-8000-000000000251','load_date','2026-10-02',
     'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000220',
-    'destination_kind','buyer','destination_buyer','LD2 Elevator','net_bushels',500,
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','LD2 Elevator','net_bushels',500,
     'ticket_number','T-251','effect_bin_out',true));
   select count(*) into v_count from public.bin_transactions
     where grain_load_id = '00000000-0000-4000-8000-000000000251';
@@ -108,7 +108,7 @@ begin
     perform public.save_grain_load('00000000-0000-4000-8000-000000000210', jsonb_build_object(
       'id',gen_random_uuid(),'load_date','2026-10-03',
       'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000220',
-      'destination_kind','buyer','destination_buyer','LD2 Elevator','net_bushels',100,
+      'destination_kind','buyer','sale_kind','storage','destination_buyer','LD2 Elevator','net_bushels',100,
       'effect_contract_delivery',true));
   exception when others then
     v_failed := true;
@@ -121,7 +121,7 @@ begin
     perform public.save_grain_load('00000000-0000-4000-8000-000000000210', jsonb_build_object(
       'id',gen_random_uuid(),'load_date','2026-10-03',
       'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000220',
-      'destination_kind','buyer','destination_buyer','LD2 Elevator','net_bushels',100,
+      'destination_kind','buyer','sale_kind','storage','destination_buyer','LD2 Elevator','net_bushels',100,
       'effect_harvest',true));
   exception when others then
     v_failed := true;
@@ -141,7 +141,7 @@ begin
     perform public.save_grain_load('00000000-0000-4000-8000-000000000210', jsonb_build_object(
       'id','00000000-0000-4000-8000-000000000252','load_date','2026-10-04',
       'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000220',
-      'destination_kind','buyer','destination_buyer','LD2 Elevator','net_bushels',30000,
+      'destination_kind','buyer','sale_kind','storage','destination_buyer','LD2 Elevator','net_bushels',30000,
       'effect_bin_out',true));
   exception when others then
     v_failed := true;
@@ -165,7 +165,7 @@ begin
   v_again := public.save_grain_load('00000000-0000-4000-8000-000000000210', jsonb_build_object(
     'id','00000000-0000-4000-8000-000000000251','load_date','2026-10-02',
     'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000220',
-    'destination_kind','buyer','destination_buyer','LD2 Elevator','net_bushels',500,
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','LD2 Elevator','net_bushels',500,
     'ticket_number','T-251','effect_bin_out',true));
   if v_again->>'id' is distinct from '00000000-0000-4000-8000-000000000251' then
     raise exception 'a replayed load did not return the saved ticket';
@@ -188,7 +188,7 @@ begin
     perform public.save_grain_load('00000000-0000-4000-8000-000000000210', jsonb_build_object(
       'id','00000000-0000-4000-8000-000000000251','load_date','2026-10-02',
       'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000220',
-      'destination_kind','buyer','destination_buyer','LD2 Elevator','net_bushels',500,
+      'destination_kind','buyer','sale_kind','storage','destination_buyer','LD2 Elevator','net_bushels',500,
       'ticket_number','T-251','effect_bin_out',false));
   exception when others then
     v_failed := true;
@@ -323,7 +323,7 @@ begin
   perform public.save_grain_load('00000000-0000-4000-8000-000000000210', jsonb_build_object(
     'id','00000000-0000-4000-8000-000000000255','load_date','2026-10-06',
     'origin_kind','field','origin_crop_assignment_id','00000000-0000-4000-8000-000000000213',
-    'destination_kind','buyer','destination_buyer','LD2 Elevator','net_bushels',900,
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','LD2 Elevator','net_bushels',900,
     'effect_harvest',false));
 
   select coalesce(sum(net_bushels),0) into v_derived from public.grain_loads
@@ -530,7 +530,7 @@ begin
   perform public.save_grain_load('00000000-0000-4000-8000-000000000290', jsonb_build_object(
     'id','00000000-0000-4000-8000-000000000294','load_date','2026-10-09',
     'origin_kind','bin','origin_grain_bin_id','00000000-0000-4000-8000-000000000292',
-    'destination_kind','buyer','destination_buyer','Disposable Elevator','net_bushels',200,
+    'destination_kind','buyer','sale_kind','storage','destination_buyer','Disposable Elevator','net_bushels',200,
     'effect_bin_out',true));
   select count(*) into v_count from public.bin_transactions
     where grain_load_id = '00000000-0000-4000-8000-000000000294';

@@ -31,8 +31,10 @@ Deno.serve(async(request)=>{
     // may satisfy a saved rule, and that re-check goes through latest_eligible_cash_bid.
     if(kind==='price_target'){
       const targetId=clean(body.targetId,36); const observationId=clean(body.observationId,36)
-      const [{data:target},{data:bid}]=await Promise.all([admin.from('marketing_plan_targets').select('id,target_price,commodity_id,farm_id').eq('id',targetId).eq('farm_id',farmId).maybeSingle(),admin.from('cash_bids').select('id,cash_price,commodity_id,farm_id,bid_date').eq('id',observationId).eq('farm_id',farmId).is('feed_source',null).maybeSingle()])
-      if(!target||!bid||bid.cash_price===null||bid.cash_price<target.target_price||bid.commodity_id!==target.commodity_id||bid.bid_date<dateDaysBefore(today,2)||bid.bid_date>today) return json({error:'Alert is no longer current.'},409)
+      const [{data:target},{data:bid}]=await Promise.all([admin.from('marketing_plan_targets').select('id,target_price,commodity_id,farm_id,crop_year').eq('id',targetId).eq('farm_id',farmId).maybeSingle(),admin.from('cash_bids').select('id,cash_price,commodity_id,farm_id,bid_date,delivery_start,delivery_end').eq('id',observationId).eq('farm_id',farmId).is('feed_source',null).maybeSingle()])
+      let eligible=false
+      if(target&&bid){const {data,error}=await admin.rpc('cash_bid_eligible_for_crop_year',{p_commodity_id:target.commodity_id,p_crop_year:target.crop_year,p_bid_date:bid.bid_date,p_delivery_start:bid.delivery_start,p_delivery_end:bid.delivery_end});if(error)throw error;eligible=data===true}
+      if(!target||!bid||!eligible||bid.cash_price===null||bid.cash_price<target.target_price||bid.commodity_id!==target.commodity_id||bid.bid_date<dateDaysBefore(today,2)||bid.bid_date>today) return json({error:'Alert is no longer current.'},409)
       subject='Farm Rx price target reached'; message=`A saved cash-price target was reached for ${clean(target.commodity_id,80)}.`
     }
     if(kind==='target_deadline'){ const targetId=clean(body.targetId,36); const {data:target}=await admin.from('marketing_plan_targets').select('id,deadline,commodity_id').eq('id',targetId).eq('farm_id',farmId).maybeSingle(); if(!target?.deadline) return json({error:'Alert is no longer current.'},409); subject='Farm Rx marketing deadline'; message=`A saved marketing deadline is coming up for ${clean(target.commodity_id,80)}.` }

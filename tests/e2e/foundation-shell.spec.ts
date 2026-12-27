@@ -212,7 +212,11 @@ const grainReadQueries: Record<string, (farm: FarmFixture) => Record<string, str
   production_estimates: (farm) => ({ select: '*', farm_id: `eq.${farm.id}`, order: 'crop_year.asc,commodity_id.asc,id.asc' }),
   // Summed reads page by id (readAllPages): the first page of each is the first 1,000 rows in id order, with the exact
   // count asked for, so a capped reply is never a short total. The repository restores the display order.
-  grain_contracts: (farm) => ({ select: '*', farm_id: `eq.${farm.id}`, order: 'id.asc', limit: '1000' }),
+  grain_contracts: (farm) => [
+    { select: '*', farm_id: 'eq.' + farm.id, order: 'id.asc', limit: '1000' },
+    { select: 'sale_date,futures_month,pricing_deadline,delivery_location,fee_cents,marketing_type,minimum_price,deferred_payment_date,landlord_name,landlord_share_pct', farm_id: 'eq.' + farm.id, limit: '1' },
+  ],
+  grain_contract_attachments: (farm) => ({ select: '*', farm_id: 'eq.' + farm.id }),
   grain_contract_deliveries: (farm) => ({ select: '*', farm_id: `eq.${farm.id}`, order: 'id.asc', limit: '1000' }),
   marketing_plan_targets: (farm) => ({ select: '*', farm_id: `eq.${farm.id}`, order: 'crop_year.asc,commodity_id.asc,target_month.asc,id.asc' }),
   insurance_units: (farm) => ({ select: '*', farm_id: `eq.${farm.id}`, order: 'crop_year.asc,commodity_id.asc,unit_name.asc,id.asc' }),
@@ -227,12 +231,15 @@ const grainReadQueries: Record<string, (farm: FarmFixture) => Record<string, str
   ],
   // GL-3b capability probe: one indexed read of at most one row, whose contents are not used.
   grain_contract_audit: (farm) => ({ select: 'id', farm_id: `eq.${farm.id}`, limit: '1' }),
+  grain_settlements: (farm) => ({ select: '*', farm_id: `eq.${farm.id}`, order: 'id.asc', limit: '1000' }),
+  grain_settlement_payments: (farm) => ({ select: '*', farm_id: `eq.${farm.id}`, order: 'id.asc', limit: '1000' }),
   // LD-1: newest first and bounded, and its own capability probe -- the table's absence is the one
   // truthful signal that the Loads tab cannot save anything.
   // LD-2 adds a second, narrower read for the "from loads" harvest figure. Both shapes are listed
   // rather than the table being claimed by name: matching by name would let any future grain_loads
   // query pass unexamined, which is the mock defect LD-1 recorded against `equipment`.
   grain_loads: (farm) => [
+    { select: '*', farm_id: `eq.${farm.id}`, order: 'id.asc', limit: '1000' },
     { select: '*', farm_id: `eq.${farm.id}`, order: 'load_date.desc,created_at.desc,id.desc', limit: '500' },
     { select: '*', farm_id: `eq.${farm.id}`, effect_harvest: 'eq.true', voided_at: 'is.null', order: 'id.asc', limit: '1000' },
     // LD-2's capability probe: it has to name a column the migration adds, because select('*') on
@@ -262,6 +269,7 @@ const contractRepairCalls: Array<{ rpc: string; body: Record<string, unknown> }>
 // LD-1: what the browser actually asked the server to record, so a journey can prove the payload --
 // in particular that it sends no commodity and no crop year, because the origin decides both.
 const loadRecordCalls: Array<{ rpc: string; body: Record<string, unknown> }> = []
+const settlementRecordCalls: Array<{ rpc: string; body: Record<string, unknown> }> = []
 
 function grainRows(table: string, farm: FarmFixture) {
   if (table === 'production_estimates') return [{ id: '00000000-0000-4000-8000-000000000051', farm_id: farm.id, crop_year: 2026, commodity_id: commodityId, operating_entity_id: null, enterprise_label: null, planted_acres: 80, aph_yield: 190, expected_bushels: 15_200, actual_bushels: null, drives_math: 'projected', notes: null, created_at: now, updated_at: now }]
@@ -430,6 +438,29 @@ async function mockSupabase(page: Page, accessible = farms, notifications: unkno
         target.voided_at = now; target.void_reason = value.p_reason as string
         await fulfillJson(route, { status: 'voided', load: target, blocked_by: [] }); return
       }
+    }
+    if (url.pathname === '/rest/v1/rpc/save_grain_settlement' || url.pathname === '/rest/v1/rpc/save_grain_settlement_payment') {
+      let body: unknown = null; try { body = route.request().postDataJSON() } catch { /* rejected below */ }
+      const value = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null
+      const isSettlement = url.pathname.endsWith('save_grain_settlement')
+      const key = isSettlement ? 'p_settlement' : 'p_payment'
+      const row = value?.[key] && typeof value[key] === 'object' && !Array.isArray(value[key]) ? value[key] as Record<string, unknown> : null
+      if (route.request().method() !== 'POST' || !value || value.p_farm_id !== farmA || !row || typeof row.id !== 'string') { await rejectShape(`${url.pathname.split('/').pop()} body`); return }
+      settlementRecordCalls.push({ rpc: url.pathname.split('/').pop()!, body: value })
+      if (isSettlement) {
+        const expected = ['checkoff_cents','discounts_cents','dry_bushels','grain_contract_delivery_id','grain_load_id','id','note','paid_bushels','payment_due_on','price_dollars_per_bu','settled_on','wet_bushels'].sort()
+        if (JSON.stringify(Object.keys(row).sort()) !== JSON.stringify(expected) || row.grain_load_id !== null || typeof row.grain_contract_delivery_id !== 'string') { await rejectShape('save_grain_settlement payload'); return }
+        const gross = Math.round(Number(row.paid_bushels) * Number(row.price_dollars_per_bu) * 100)
+        const saved = { ...row, farm_id: value.p_farm_id, gross_cents: gross, shrink_bushels: Number(row.wet_bushels) - Number(row.dry_bushels), net_cents: gross - Number(row.checkoff_cents) - Number(row.discounts_cents), created_at: now }
+        const rows = (moduleRows.grain_settlements ?? []) as Record<string, unknown>[]; rows.push(saved); moduleRows.grain_settlements = rows
+        await new Promise((resolve) => setTimeout(resolve, 120))
+        await fulfillJson(route, saved); return
+      }
+      const expected = ['amount_cents','grain_settlement_id','id','note','paid_on','payment_kind'].sort()
+      if (JSON.stringify(Object.keys(row).sort()) !== JSON.stringify(expected)) { await rejectShape('save_grain_settlement_payment payload'); return }
+      const saved = { ...row, farm_id: value.p_farm_id, created_at: now }
+      const rows = (moduleRows.grain_settlement_payments ?? []) as Record<string, unknown>[]; rows.push(saved); moduleRows.grain_settlement_payments = rows
+      await fulfillJson(route, saved); return
     }
     // LD-4: the capability probe asking whether public.bin_lots is installed. Declared by shape
     // rather than matched by name, so a future call with a different body is still rejected.
@@ -1271,6 +1302,29 @@ test('a direct signed-in A to B replacement hides Farm A before B access validat
         target.voided_at = now; target.void_reason = value.p_reason as string
         await fulfillJson(route, { status: 'voided', load: target, blocked_by: [] }); return
       }
+    }
+    if (url.pathname === '/rest/v1/rpc/save_grain_settlement' || url.pathname === '/rest/v1/rpc/save_grain_settlement_payment') {
+      let body: unknown = null; try { body = route.request().postDataJSON() } catch { /* rejected below */ }
+      const value = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null
+      const isSettlement = url.pathname.endsWith('save_grain_settlement')
+      const key = isSettlement ? 'p_settlement' : 'p_payment'
+      const row = value?.[key] && typeof value[key] === 'object' && !Array.isArray(value[key]) ? value[key] as Record<string, unknown> : null
+      if (route.request().method() !== 'POST' || !value || value.p_farm_id !== farmA || !row || typeof row.id !== 'string') { await rejectShape(`${url.pathname.split('/').pop()} body`); return }
+      settlementRecordCalls.push({ rpc: url.pathname.split('/').pop()!, body: value })
+      if (isSettlement) {
+        const expected = ['checkoff_cents','discounts_cents','dry_bushels','grain_contract_delivery_id','grain_load_id','id','note','paid_bushels','payment_due_on','price_dollars_per_bu','settled_on','wet_bushels'].sort()
+        if (JSON.stringify(Object.keys(row).sort()) !== JSON.stringify(expected) || row.grain_load_id !== null || typeof row.grain_contract_delivery_id !== 'string') { await rejectShape('save_grain_settlement payload'); return }
+        const gross = Math.round(Number(row.paid_bushels) * Number(row.price_dollars_per_bu) * 100)
+        const saved = { ...row, farm_id: value.p_farm_id, gross_cents: gross, shrink_bushels: Number(row.wet_bushels) - Number(row.dry_bushels), net_cents: gross - Number(row.checkoff_cents) - Number(row.discounts_cents), created_at: now }
+        const rows = (moduleRows.grain_settlements ?? []) as Record<string, unknown>[]; rows.push(saved); moduleRows.grain_settlements = rows
+        await new Promise((resolve) => setTimeout(resolve, 120))
+        await fulfillJson(route, saved); return
+      }
+      const expected = ['amount_cents','grain_settlement_id','id','note','paid_on','payment_kind'].sort()
+      if (JSON.stringify(Object.keys(row).sort()) !== JSON.stringify(expected)) { await rejectShape('save_grain_settlement_payment payload'); return }
+      const saved = { ...row, farm_id: value.p_farm_id, created_at: now }
+      const rows = (moduleRows.grain_settlement_payments ?? []) as Record<string, unknown>[]; rows.push(saved); moduleRows.grain_settlement_payments = rows
+      await fulfillJson(route, saved); return
     }
     // LD-4: the capability probe asking whether public.bin_lots is installed. Declared by shape
     // rather than matched by name, so a future call with a different body is still rejected.
@@ -2238,12 +2292,14 @@ test('a load offers only the effects its shape can reach, and unticking one drop
   await effects.getByRole('checkbox').uncheck()
   await expect(effects.getByText('Saving this records the ticket and changes nothing else.')).toBeVisible()
 
+  await page.getByRole('combobox', { name: 'Classification' }).selectOption('sale')
   await page.getByRole('combobox', { name: 'Buyer or elevator' }).fill('Riverside Elevator')
   await page.getByRole('textbox', { name: 'Net bushels' }).fill('640')
   await page.getByRole('button', { name: 'Save load' }).click()
 
   await expect.poll(() => loadRecordCalls.length).toBe(1)
   const sent = loadRecordCalls[0]!.body.p_load as Record<string, unknown>
+  expect(sent.sale_kind).toBe('sale')
   expect(sent.effect_bin_out).toBe(false)
   expect(sent.effect_bin_in).toBe(false)
   expect(sent.effect_contract_delivery).toBe(false)
@@ -2334,6 +2390,7 @@ test('a bin holding two crop years asks which one a load came from, and hauls th
   // Saving without answering is refused in the farmer's own words, not the database's. Everything
   // else the form needs is filled first, so the unanswered crop year is the only thing left to
   // complain about and the message below is provably about it.
+  await page.getByRole('combobox', { name: 'Classification' }).selectOption('sale')
   await page.getByRole('combobox', { name: 'Buyer or elevator' }).fill('Riverside Elevator')
   await page.getByRole('textbox', { name: 'Net bushels' }).fill('4000')
   await page.getByRole('button', { name: 'Save load' }).click()
@@ -2471,6 +2528,7 @@ test('a bin whose lots cannot be read refuses to save and recovers on the next t
   // --- The lot read fails, and the form says so instead of guessing from the movement array.
   lotsFailing = true
   await page.getByRole('combobox', { name: 'Bin', exact: true }).selectOption(binId)
+  await page.getByRole('combobox', { name: 'Classification' }).selectOption('sale')
   await page.getByRole('combobox', { name: 'Buyer or elevator' }).fill('Riverside Elevator')
   await page.getByRole('textbox', { name: 'Net bushels' }).fill('1000')
   await page.getByRole('button', { name: 'Save load' }).click()
@@ -2538,6 +2596,7 @@ test('hauling a one-lot bin dry drops the year it emptied, rather than refusing 
   await expect(page.getByText('This bin holds one crop year')).toContainText('2026')
 
   // Haul the whole lot. The mock's own save empties it, rather than the test arranging an empty bin.
+  await page.getByRole('combobox', { name: 'Classification' }).selectOption('sale')
   await page.getByRole('combobox', { name: 'Buyer or elevator' }).fill('Riverside Elevator')
   await page.getByRole('textbox', { name: 'Net bushels' }).fill('4000')
   await page.getByRole('button', { name: 'Save load' }).click()
@@ -2728,5 +2787,384 @@ test('Today gives a named rep a view-only front door with grain alerts and no eq
   await expect(page.getByText('Program pass due')).toHaveCount(0)
   await expect(page.getByRole('link', { name: /spray window|Weather & Spray/ })).toHaveCount(0)
   expect(reads.filter((path) => /equipment|farm_tasks|farm_member_names/.test(path))).toEqual([])
+  expect(unexpected).toEqual([])
+})
+
+
+test('settlement records a contract delivery once, accepts an advance, and guards duplicate submits', async ({ page, context }) => {
+  await seedSession(context)
+  settlementRecordCalls.length = 0
+  const farm = farms[0]!
+  const contractId = '00000000-0000-4000-8000-000000000071'
+  const deliveryId = '00000000-0000-4000-8000-000000000072'
+  const contract = { id: contractId, farm_id: farm.id, crop_year: 2026, commodity_id: commodityId, operating_entity_id: null, enterprise_label: null, contract_type: 'forward_cash', buyer: 'Prairie Elevator', bushels: 1000, futures_price: null, basis: null, cash_price: 4.75, delivery_start: '2026-10-01', delivery_end: '2026-11-30', contract_number: 'PE-71', premium_cents_per_bu: 0, notes: null, created_at: now, updated_at: now, sale_date: null, futures_month: null, pricing_deadline: null, delivery_location: null, fee_cents: 0, marketing_type: null, minimum_price: null, deferred_payment_date: null, landlord_name: null, landlord_share_pct: null }
+  const ticket = { id:'00000000-0000-4000-8000-000000000074', farm_id:farm.id, load_date:'2026-10-05', origin_kind:'field',
+    origin_crop_assignment_id:'00000000-0000-4000-8000-000000000075', origin_grain_bin_id:null, destination_kind:'contract',
+    destination_grain_contract_id:contractId, destination_grain_bin_id:null, destination_buyer:null, sale_kind:'contract', effect_contract_delivery:true,
+    crop_year:2026, commodity_id:commodityId, truck_equipment_id:null, truck_name:null, gross_lbs:null, tare_lbs:null, net_bushels:605,
+    moisture_pct:null, ticket_number:null, photo_path:null, notes:null, voided_at:null, void_reason:null, created_at:now, updated_at:now }
+  const delivery = { id: deliveryId, farm_id: farm.id, grain_contract_id: contractId, bushels: 600, delivered_on: '2026-10-05', note: null, created_at: now, grain_load_id: ticket.id }
+  const other = { ...contract, id:'00000000-0000-4000-8000-000000000068', buyer:'River Mill', contract_number:'RM-68', bushels:100, cash_price:5 }
+  const earlier = { ...delivery, grain_load_id:null, id:'00000000-0000-4000-8000-000000000069', grain_contract_id:other.id, bushels:100, delivered_on:'2026-10-02' }
+  const otherBalance = { id:'00000000-0000-4000-8000-000000000070', farm_id:farm.id, grain_load_id:null, grain_contract_delivery_id:earlier.id,
+    settled_on:'2026-10-03', wet_bushels:100, dry_bushels:100, paid_bushels:100, shrink_bushels:0, price_dollars_per_bu:5, gross_cents:50000,
+    checkoff_cents:0, discounts_cents:0, net_cents:50000, payment_due_on:null, note:null, created_at:now }
+  const rows = { production_estimates: [grainRows('production_estimates', farm)![0]!], grain_contracts: [other, contract], grain_contract_deliveries: [earlier, delivery], grain_settlements: [otherBalance], grain_settlement_payments: [], grain_contract_attachments: [], grain_contract_audit: [], grain_loads: [ticket] }
+  const unexpected = await mockSupabase(page, [farm], [], false, 1, ownerProfile, userId, {}, rows)
+  await page.goto('/grain/contracts')
+  const panel = page.getByRole('region', { name: 'Settlements and delivery schedule' })
+  await expect(panel).toBeVisible()
+  await expect(panel.getByText('Check ticket mismatch: 605 load bu vs 600 contract bu')).toBeVisible()
+  await expect(panel.getByText(/load has no scale ticket number/)).toHaveCount(1)
+  const settleForm = page.getByRole('heading', { name: 'Record a settlement' }).locator('xpath=..').locator('form')
+  await settleForm.getByLabel('Delivered sale or contract delivery').selectOption(`delivery:${deliveryId}`)
+  await settleForm.getByLabel('Wet bushels').fill('600')
+  await settleForm.getByLabel('Dry bushels').fill('590')
+  await settleForm.getByLabel('Paid bushels').fill('580')
+  await settleForm.getByLabel(/Price per .* bu \(\$\)/).fill('4.7525')
+  await settleForm.getByLabel('Checkoff ($)').fill('1.25')
+  await settleForm.getByLabel('Other discounts ($)').fill('2.50')
+  await settleForm.getByLabel('Settlement date').fill('2026-10-06')
+  await settleForm.getByLabel('Payment due date').fill('2026-10-30')
+  const settleButton = settleForm.getByRole('button', { name: 'Save settlement' })
+  await settleForm.evaluate((form: HTMLFormElement) => { const button = form.querySelector('button[type="submit"]')!; form.requestSubmit(button); form.requestSubmit(button) })
+  await expect.poll(() => settlementRecordCalls.filter((call) => call.rpc === 'save_grain_settlement').length).toBe(1)
+  await expect(panel.locator('.grain-settlement-summary')).toContainText('$3,252.70')
+  await expect(page.locator('tfoot td[data-label="Value"]')).toContainText('$5,156.45')
+  expect((settlementRecordCalls.find((call) => call.rpc === 'save_grain_settlement')!.body.p_settlement as Record<string, unknown>).grain_contract_delivery_id).toBe(deliveryId)
+
+  const paymentForm = page.getByRole('heading', { name: 'Record a buyer payment' }).locator('xpath=..').locator('form')
+  const balances = paymentForm.getByLabel('Open settlement')
+  await expect(balances.locator('option').filter({ hasText:'$500.00' })).toContainText('River Mill · contract delivery · 2026-10-02')
+  await expect(balances.locator('option').filter({ hasText:'$2,752.70' })).toContainText('Prairie Elevator · contract delivery · 2026-10-05')
+  await balances.selectOption(rows.grain_settlements.find(row => row.grain_contract_delivery_id === deliveryId)!.id)
+  await paymentForm.getByLabel('Payment amount ($)').fill('1000.00')
+  await paymentForm.getByLabel('Payment date').fill('2026-10-10')
+  await paymentForm.getByLabel('Type').selectOption('advance')
+  await paymentForm.getByRole('button', { name: 'Save payment' }).click()
+  await expect.poll(() => settlementRecordCalls.filter((call) => call.rpc === 'save_grain_settlement_payment').length).toBe(1)
+  await expect(panel.locator('.grain-settlement-summary')).toContainText('$2,252.70')
+  await expect(panel.getByRole('row').filter({ hasText: 'Advance' })).toContainText('Prairie Elevator · contract delivery · 2026-10-05')
+  await expect(panel.getByRole('row').filter({ hasText: 'Advance' })).toContainText('$1,000.00')
+  expect(unexpected).toEqual([])
+})
+
+test('harvest years stay separate and a partial HTA retains its whole delivery obligation', async ({ page, context }) => {
+  await seedSession(context)
+  const farm = farms[0]!
+  const contract = {
+    id:'00000000-0000-4000-8000-000000000073', farm_id:farm.id, commodity_id:commodityId, crop_year:2026,
+    operating_entity_id:null, enterprise_label:null, contract_type:'hta', buyer:'Prairie Elevator',
+    bushels:10000, futures_price:5, basis:null, cash_price:null, delivery_start:null, delivery_end:null,
+    contract_number:'HTA-62', premium_cents_per_bu:10, notes:null, created_at:now, updated_at:now,
+    futures_month:'2026-12-01', fee_cents:0, marketing_history:[] as unknown[],
+  }
+  const estimate = grainRows('production_estimates', farm)![0]!
+  const rows = {
+    production_estimates:[estimate, { ...estimate, id:'00000000-0000-4000-8000-000000000052', crop_year:2025, actual_bushels:3000, drives_math:'actual' }],
+    grain_contracts:[contract],
+  }
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  const unexpected = await mockSupabase(page, [farm], [], false, 1, ownerProfile, userId, {}, rows)
+  await page.route('**/rest/v1/rpc/amend_grain_contract', async route => {
+    const body = route.request().postDataJSON()
+    expect(body.p_farm_id).toBe(farm.id)
+    expect(body.p_contract_id).toBe(contract.id)
+    expect(body.p_expected).toBe(now)
+    expect(body.p_request).toMatchObject({ kind:'price', bushels:2000, value:-0.3, reason:'Elevator confirmation' })
+    contract.marketing_history.push({ request:body.p_request, before:{crop_year:2026}, by:userId, at:now, price:4.8 })
+    contract.updated_at = '2026-07-16T12:00:00.000Z'
+    await fulfillJson(route, contract)
+  })
+  await page.goto('/grain/contracts')
+  const year = page.getByRole('combobox', { name:'Harvest year', exact:true })
+  await year.selectOption('2025')
+  await expect(page.locator('tr.contract-row')).toHaveCount(0)
+  await year.selectOption('2026')
+  await expect(page.locator('tr.contract-row')).toHaveCount(1)
+  const panel = page.locator('.grain-amend')
+  await panel.locator('summary').click()
+  await panel.getByLabel('Bushels').fill('2000')
+  await panel.getByLabel('Basis $/bu').fill('-0.30')
+  await panel.getByLabel('Reason or reference').fill('Elevator confirmation')
+  await panel.getByRole('button', { name:'Save amendment' }).click()
+  await expect(page.getByRole('dialog')).toContainText('2,000 bu at $4.80/bu')
+  await page.getByRole('button', { name:'Record amendment' }).click()
+  await expect(page.locator('.grain-history')).toContainText('2,000 bu priced')
+  await expect(page.locator('tfoot td[data-label="Bushels"]')).toHaveText('10,000')
+  await expect(page.locator('tfoot td[data-label="Value"]')).toContainText('9,600')
+  await page.locator('.grain-history summary').click()
+  await expect(page.locator('.grain-history li')).toContainText('Elevator confirmation')
+  expect(contract.marketing_history).toHaveLength(1)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true)
+  expect(errors).toEqual([])
+  expect(unexpected).toEqual([])
+})
+
+test('carryover without planted fields retains actual harvest and rejects a second opening', async ({ page, context }) => {
+  await seedSession(context)
+  const farm = farms[0]!
+  const rows: unknown[] = []
+  const unexpected = await mockSupabase(page, [farm], [], true, 1, ownerProfile, userId, {}, { production_estimates:rows })
+  await page.route('**/rest/v1/production_estimates?*', async route => {
+    const request = route.request()
+    if (request.method() === 'GET' && new URL(request.url()).searchParams.has('id')) return fulfillJson(route, [])
+    if (request.method() !== 'POST') return route.fallback()
+    const record = request.postDataJSON()
+    expect(record).toMatchObject({ farm_id:farm.id, crop_year:2025, commodity_id:commodityId, operating_entity_id:null,
+      planted_acres:0, expected_bushels:0, actual_bushels:3125.25, aph_yield:170, drives_math:'actual', notes:'Opening position as of 2025-12-31' })
+    const saved = { ...record, created_at:now, updated_at:now }
+    rows.push(saved)
+    await fulfillJson(route, [saved])
+  })
+  await page.goto('/grain')
+  const opening = page.locator('.grain-opening')
+  async function enter() {
+    if (!await opening.getByLabel('Harvest year').isVisible()) await opening.locator('summary').click()
+    await opening.getByLabel('Harvest year').fill('2025')
+    await opening.getByRole('combobox', { name:'Crop', exact:true }).selectOption(commodityId)
+    await opening.getByLabel('Historical yield').fill('170')
+    await opening.getByLabel('Harvested bushels').fill('3125.25')
+  }
+  await enter()
+  await opening.getByLabel('As of').fill('2024-12-31')
+  await opening.getByRole('button', { name:'Add opening position' }).click()
+  await expect(opening.getByRole('alert')).toContainText('before the harvest year')
+  await opening.getByLabel('As of').fill('2025-12-31')
+  await opening.getByRole('button', { name:'Add opening position' }).click()
+  await expect(page.getByText('Opening position as of 2025-12-31', { exact:true })).toBeVisible()
+  await expect(page.locator('.position-hero')).toContainText('3,125')
+  await enter()
+  await opening.getByLabel('As of').fill('2025-12-31')
+  await opening.getByRole('button', { name:'Add opening position' }).click()
+  await expect(opening.getByRole('alert')).toContainText('already has a position')
+  expect(rows).toHaveLength(1)
+  expect(unexpected).toEqual([])
+})
+
+test('lender report prints only the selected harvest and exports the sale month and partial price', async ({ page, context }) => {
+  await seedSession(context)
+  const farm = farms[0]!
+  const contract = {
+    id:'00000000-0000-4000-8000-000000000073', farm_id:farm.id, commodity_id:commodityId, crop_year:2026,
+    operating_entity_id:null, enterprise_label:null, contract_type:'hta', buyer:'Prairie Elevator',
+    bushels:10000, futures_price:5, basis:null, cash_price:null, delivery_start:null, delivery_end:null,
+    contract_number:'HTA-62', premium_cents_per_bu:10, notes:null, created_at:now, updated_at:now,
+    sale_date:'2025-10-20', futures_month:'2026-12-01', fee_cents:0,
+    marketing_history:[{ request:{ kind:'price', id:'00000000-0000-4000-8000-000000000072', reason:'October confirmation', value:-0.30, bushels:2000 }, before:{crop_year:2026}, by:userId, at:now, price:4.8 }],
+  }
+  const estimate = grainRows('production_estimates',farm)![0]
+  const unexpected = await mockSupabase(page,[farm],[],true,1,ownerProfile,userId,{}, {
+    production_estimates:[{ ...estimate, drives_math:'actual', actual_bushels:12000 }], grain_contracts:[contract],
+  })
+  await page.goto('/grain/plan')
+  await page.getByLabel('What if production drops').fill('25')
+  await expect(page.locator('.grain-plan-goals')).toContainText('1,000 bu short of commitments')
+  await page.getByRole('button',{ name:'Lender position report' }).click()
+  const report = page.locator('.grain-lender-report')
+  await expect(report).toContainText('$9,600.00')
+  await expect(report.locator('tbody tr')).toHaveCount(36)
+  const download = page.waitForEvent('download')
+  await report.getByRole('button',{ name:'Download CSV' }).click()
+  const file = await download
+  const csv = await (await import('node:fs/promises')).readFile(await file.path(),'utf8')
+  expect(csv.split('\r\n').find(line => line.startsWith('"2025-10"'))).toContain('"10000"')
+  expect(csv.split('\r\n').find(line => line.startsWith('"2025-10"'))).toContain('"9600"')
+  expect(csv.split('\r\n').find(line => line.startsWith('"2026-10"'))).not.toContain('"9600"')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true)
+  await page.emulateMedia({ media:'print' })
+  await expect(report).toBeVisible()
+  await expect(page.getByText('Monthly marketing plan',{exact:true})).toBeHidden()
+  await expect(report.locator('tbody tr').last()).toBeVisible()
+  expect(unexpected).toEqual([])
+})
+
+test('purchase contract entry persists sale terms and private contract documents', async ({ page, context }) => {
+  await seedSession(context)
+  const farm = farms[0]!
+  const contractRows: Record<string, unknown>[] = []
+  const attachmentRows: Record<string, unknown>[] = []
+  const unexpected = await mockSupabase(page, [farm], [], false, 1, ownerProfile, userId, {}, {
+    grain_contracts: contractRows,
+    grain_contract_attachments: attachmentRows,
+  })
+  const contractWrites: Record<string, unknown>[] = []
+  const storageCalls: Array<{ method: string; path: string; headers: Record<string, string>; body: unknown }> = []
+  let uploadAttempts = 0
+  let deleteAttempts = 0
+  let objectExists = false
+  await context.route('**/object/sign/farm-rx-grain-contracts/test.pdf?token=synthetic', route =>
+    route.fulfill({ status: 200, contentType: 'text/plain', body: 'Synthetic contract' }))
+  await page.route('https://*.supabase.co/rest/v1/grain_contracts*', async (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (request.method() === 'GET') {
+      if (url.searchParams.has('id')) { await fulfillJson(route, []); return }
+      await fulfillJson(route, contractRows)
+      return
+    }
+    if (request.method() !== 'POST') { await route.fallback(); return }
+    const body = request.postDataJSON() as Record<string, unknown>
+    contractWrites.push(body)
+    const saved = { ...body, created_at: now, updated_at: now }
+    contractRows.push(saved)
+    await fulfillJson(route, saved)
+  })
+  await page.route('https://*.supabase.co/rest/v1/grain_contract_attachments*', async (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (request.method() === 'GET') {
+      const contractFilter = url.searchParams.get('grain_contract_id')?.replace(/^eq\./, '')
+      await fulfillJson(route, attachmentRows.filter((row) => !contractFilter || row.grain_contract_id === contractFilter))
+      return
+    }
+    if (request.method() === 'POST') {
+      const body = request.postDataJSON() as Record<string, unknown>
+      const saved = { ...body, created_at: now }
+      attachmentRows.splice(0, attachmentRows.length, saved)
+      await fulfillJson(route, saved)
+      return
+    }
+    if (request.method() === 'PATCH') {
+      const id = url.searchParams.get('id')?.replace(/^eq\./, '')
+      const row = attachmentRows.find((item) => item.id === id)
+      if (row) Object.assign(row, request.postDataJSON() as Record<string, unknown>)
+      await fulfillJson(route, row ? [row] : [])
+      return
+    }
+    if (request.method() === 'DELETE') {
+      const id = url.searchParams.get('id')?.replace(/^eq\./, '')
+      const index = attachmentRows.findIndex((item) => item.id === id)
+      const removed = index < 0 ? [] : attachmentRows.splice(index, 1)
+      await fulfillJson(route, removed.map((row) => ({ id: row.id })))
+      return
+    }
+    await route.fallback()
+  })
+  await page.route('https://*.supabase.co/storage/v1/object/**', async (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    let body: unknown = null
+    try { body = request.postDataJSON() } catch { /* binary file upload */ }
+    storageCalls.push({ method: request.method(), path: url.pathname, headers: request.headers(), body })
+    if (request.method() === 'POST' && /\/storage\/v1\/object\/farm-rx-grain-contracts\//.test(url.pathname)) {
+      uploadAttempts += 1
+      objectExists = true
+      if (uploadAttempts === 1 || uploadAttempts === 3) { await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ message: 'Synthetic interrupted upload' }) }); return }
+      await fulfillJson(route, { Key: url.pathname }); return
+    }
+    if (request.method() === 'POST' && /\/storage\/v1\/object\/sign\/farm-rx-grain-contracts\//.test(url.pathname)) { await fulfillJson(route, { signedURL: '/storage/v1/object/sign/farm-rx-grain-contracts/test.pdf?token=synthetic' }); return }
+    if (request.method() === 'DELETE' && url.pathname.endsWith('/storage/v1/object/farm-rx-grain-contracts')) {
+      deleteAttempts += 1
+      objectExists = false
+      // Simulate a lost response after the object was removed. The metadata tombstone must remain
+      // and a later retry must treat missing storage as success.
+      if (deleteAttempts === 2) { await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ message: 'Synthetic lost removal response' }) }); return }
+      await fulfillJson(route, {})
+      return
+    }
+    unexpected.push(`UNEXPECTED storage ${request.method()} ${url.pathname}`)
+    await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ message: 'Unexpected storage request' }) })
+  })
+
+  await page.goto('/grain/contracts')
+  const entry = page.locator('form.contract-entry')
+  await entry.getByLabel('Buyer').fill('Browser Test Elevator')
+  await entry.getByRole('spinbutton', { name: 'Bushels', exact: true }).fill('2400')
+  await entry.getByRole('button', { name: 'Enter futures and basis' }).click()
+  await entry.getByLabel('Futures $/bu').fill('5.125')
+  await entry.getByLabel('Basis $/bu').fill('-0.375')
+  await expect(entry.locator('output')).toContainText('$4.75')
+  await entry.locator('summary').click()
+  await entry.getByLabel('Sale date').fill('2026-07-13')
+  await entry.getByLabel('Futures month').fill('2026-12')
+  await entry.getByLabel('Delivery location').fill('North scale')
+  await entry.getByLabel('Pricing deadline').fill('2026-11-15')
+  await entry.getByLabel('Fees, total dollars').fill('12.34')
+  await entry.getByLabel('Landlord name').fill('Landlord Test')
+  await entry.getByLabel('Landlord share of gross bushels, %').fill('25')
+  await entry.getByRole('button', { name: 'Add contract' }).click()
+  await expect.poll(() => contractWrites.length).toBe(1)
+  expect(contractWrites[0]).toMatchObject({ contract_type: 'forward_cash', buyer: 'Browser Test Elevator', bushels: 2400, cash_price: 4.75, futures_price: 5.125, basis: -0.375, sale_date: '2026-07-13', futures_month: '2026-12-01', delivery_location: 'North scale', pricing_deadline: '2026-11-15', fee_cents: 1234, landlord_name: 'Landlord Test', landlord_share_pct: 25 })
+  const contractId = String(contractWrites[0]!.id)
+  const row = page.locator('tr.contract-row').filter({ hasText: 'North scale' })
+  await expect(row).toContainText('Sold')
+  await expect(row).toContainText('Futures 2026-12')
+  await expect(row).toContainText('North scale')
+  await expect(row).toContainText('Fees $12.34')
+  await expect(row).toContainText('Landlord Test: 25%')
+
+  // Delayed-price is a real unpriced purchase contract: there is no price box to accidentally fill
+  // with a made-up value, but its bushels still show in the saved farm position.
+  await entry.getByRole('spinbutton', { name: 'Bushels', exact: true }).fill('3000')
+  await entry.getByLabel('Sales arrangement').selectOption('delayed_price')
+  await expect(entry.getByLabel('Cash $/bu')).toHaveCount(0)
+  await entry.getByRole('button', { name: 'Add contract' }).click()
+  await expect.poll(() => contractWrites.length).toBe(2)
+  expect(contractWrites[1]).toMatchObject({ contract_type: 'forward_cash', buyer: 'Browser Test Elevator', bushels: 3000, cash_price: null, marketing_type: 'delayed_price', minimum_price: null })
+
+  // A floor contract keeps its minimum while the cash price is open; it never enters the priced total.
+  await entry.getByRole('spinbutton', { name: 'Bushels', exact: true }).fill('1800')
+  await entry.getByLabel('Sales arrangement').selectOption('minimum_price')
+  await expect(entry.getByLabel('Cash $/bu')).toHaveCount(0)
+  await entry.getByLabel('Minimum cash price, $/bu').fill('3.80')
+  await entry.getByRole('button', { name: 'Add contract' }).click()
+  await expect.poll(() => contractWrites.length).toBe(3)
+  expect(contractWrites[2]).toMatchObject({ contract_type: 'forward_cash', buyer: 'Browser Test Elevator', bushels: 1800, cash_price: null, marketing_type: 'minimum_price', minimum_price: 3.8 })
+
+  const document = row.locator('xpath=following-sibling::tr[1]').locator('.contract-actions')
+  await document.getByLabel('Contract document').setInputFiles({ name: 'signed.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-synthetic') })
+  await expect(document.getByText('Upload is unfinished. Choose the same file to retry it, or cancel it.')).toBeVisible()
+  expect(attachmentRows[0]).toMatchObject({ upload_state: 'uploading', file_name: 'signed.pdf' })
+  // The first response is lost after Storage created the object. Retrying clears that exact path,
+  // reuploads the same file, and only then marks the reservation ready.
+  await document.getByLabel('Retry unfinished upload with the same file').setInputFiles({ name: 'signed.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-synthetic') })
+  await expect.poll(() => attachmentRows.length).toBe(1)
+  await expect(document.getByText('Document saved privately.')).toBeVisible()
+  const attachment = attachmentRows[0]!
+  expect(attachment).toMatchObject({ farm_id: farm.id, grain_contract_id: contractId, file_name: 'signed.pdf', content_type: 'application/pdf', size_bytes: Buffer.byteLength('%PDF-synthetic'), upload_state: 'ready' })
+  expect(attachment.object_path).toMatch(new RegExp(`^${farm.id}/${contractId}/${attachment.id}\\.pdf$`))
+  const uploadCall = storageCalls.find((call) => call.method === 'POST' && call.path.includes('/farm-rx-grain-contracts/'))
+  expect(uploadCall?.headers['x-farm-rx-expected-user-id']).toBe(userId)
+  expect(uploadCall?.headers['x-farm-rx-access-epochs']).toContain(farm.id)
+  expect(storageCalls.filter((call) => call.method === 'POST' && call.path.includes('/farm-rx-grain-contracts/'))).toHaveLength(2)
+  expect(storageCalls.some((call) => call.method === 'DELETE' && call.path.endsWith('/storage/v1/object/farm-rx-grain-contracts'))).toBe(true)
+
+  const opened = page.waitForEvent('popup')
+  await document.getByRole('button', { name: 'Open signed.pdf' }).click()
+  const tab = await opened
+  await expect(tab.locator('body')).toContainText('Synthetic contract')
+  expect(await tab.evaluate(() => window.opener === null)).toBe(true)
+  await tab.close()
+  const signCall = storageCalls.find((call) => call.method === 'POST' && call.path.includes('/object/sign/'))
+  expect(signCall?.headers['x-farm-rx-expected-user-id']).toBe(userId)
+  expect(signCall?.headers['x-farm-rx-access-epochs']).toContain(farm.id)
+
+  await document.getByRole('button', { name: 'Remove' }).click()
+  const removeDialog = page.getByRole('dialog')
+  await expect(removeDialog).toBeVisible()
+  await expect(removeDialog).toContainText('signed.pdf')
+  await removeDialog.getByRole('button', { name: 'Remove document' }).click()
+  await expect(document.getByText('Removal is unfinished. Finish removal to clear this document.')).toBeVisible()
+  expect(attachmentRows[0]).toMatchObject({ upload_state: 'removing' })
+  await document.getByRole('button', { name: 'Finish document removal' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Finish removal' }).click()
+  await expect.poll(() => attachmentRows.length).toBe(0)
+
+  // A failed upload keeps its reservation and can be explicitly canceled after its exact object is cleaned up.
+  await document.getByLabel('Contract document').setInputFiles({ name: 'cancel-me.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-cancel') })
+  await expect(document.getByText('Upload is unfinished. Choose the same file to retry it, or cancel it.')).toBeVisible()
+  expect(attachmentRows[0]).toMatchObject({ upload_state: 'uploading', file_name: 'cancel-me.pdf' })
+  await document.getByRole('button', { name: 'Cancel unfinished upload' }).click()
+  await expect.poll(() => attachmentRows.length).toBe(0)
+  expect(objectExists).toBe(false)
+  // The shared client must also add both headers on retries, removal and cancellation.
+  const removals = storageCalls.filter(call => call.method === 'DELETE')
+  expect(removals.length).toBeGreaterThanOrEqual(3)
+  for (const call of removals) {
+    expect(call.headers['x-farm-rx-expected-user-id']).toBe(userId)
+    expect(call.headers['x-farm-rx-access-epochs']).toContain(farm.id)
+  }
   expect(unexpected).toEqual([])
 })
