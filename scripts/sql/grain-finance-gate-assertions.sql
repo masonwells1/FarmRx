@@ -183,7 +183,11 @@ reset role;
 
 select set_config('request.headers','',false);
 select set_config('request.jwt.claims','',false);
-select 'GRAIN_FINANCE_GATE_DISPOSABLE_PASS' as result;
+-- The disposable Storage stand-in starts with no client grants. Model the API's baseline
+-- table access here, keeping the actual bucket policies and row security in force.
+alter table storage.objects add column if not exists metadata jsonb;
+grant usage on schema storage to authenticated;
+grant select, insert, delete on storage.objects to authenticated;
 
 -- ------------------------------------------------- 4. contract terms and price truth (20261227010000)
 \set DP '''00000000-0000-4000-8000-0000000fb020'''
@@ -310,3 +314,4 @@ reset role;
 select set_config('request.headers','',false);
 select set_config('request.jwt.claims','',false);
 select 'GRAIN_CONTRACT_DETAILS_DISPOSABLE_PASS' as result;
+select 'GRAIN_FINANCE_GATE_DISPOSABLE_PASS' as result;

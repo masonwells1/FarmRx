@@ -3864,6 +3864,7 @@ export function ContractEntry({
   const [number, setNumber] = useState("");
   const [premium, setPremium] = useState("");
   const detailsAvailable = workspace.capabilities?.contract_details === true;
+  const [splitPrice, setSplitPrice] = useState(false);
   const [saleDate, setSaleDate] = useState(preset?.sale_date ?? planDateFor(new Date(), workspace.fields.farm.time_zone));
   const [futuresMonth, setFuturesMonth] = useState(preset?.futures_month?.slice(0, 7) ?? initialOffer?.contract_month ?? "");
   const [pricingDeadline, setPricingDeadline] = useState(preset?.pricing_deadline ?? "");
@@ -3892,6 +3893,9 @@ export function ContractEntry({
     : 0;
   // Worked out and rounded the same way, and the note shows only when the ROUNDED figure is above zero, so
   // 1000.004 typed against a 1,000 bu offer never reads "This is 0 bu more than the offer".
+  const openCash = marketingType === "delayed_price" || marketingType === "minimum_price";
+  const split = type === "forward_cash" && splitPrice && !openCash;
+  const purchaseCash = split && price && basis ? (Math.round(Number(price) * 1e6) + Math.round(Number(basis) * 1e6)) / 1e6 : null;
   const offerOverage = initialOffer && Number.isFinite(proposedBushels) && proposedBushels > initialOffer.bushels
     ? Math.round((proposedBushels - initialOffer.bushels) * 100) / 100
     : 0;
@@ -3905,10 +3909,10 @@ export function ContractEntry({
       contract_type: type,
       buyer,
       bushels: Number(bushelCount),
-        cash_price:
+      cash_price: openCash ? null : split ? purchaseCash :
         type === "cash_spot" || type === "forward_cash" ? (price === "" ? null : Number(price)) : null,
-      futures_price: type === "hta" ? Number(price) : null,
-      basis: type === "basis" ? Number(basis) : null,
+      futures_price: type === "hta" || split ? Number(price) : null,
+      basis: type === "basis" || split ? Number(basis) : null,
       delivery_start: start || null,
       delivery_end: end || null,
       contract_number: number || null,
@@ -3919,8 +3923,8 @@ export function ContractEntry({
       delivery_location: detailsAvailable ? location.trim() || null : null,
       fee_cents: detailsAvailable && fee !== "" ? Math.round(Number(fee) * 100) : 0,
       marketing_type: detailsAvailable ? (marketingType || null) : null,
-      minimum_price: detailsAvailable && minimumPrice !== "" ? Number(minimumPrice) : null,
-      deferred_payment_date: detailsAvailable ? deferredPaymentDate || null : null,
+      minimum_price: detailsAvailable && marketingType === "minimum_price" && minimumPrice !== "" ? Number(minimumPrice) : null,
+      deferred_payment_date: detailsAvailable && marketingType === "deferred_payment" ? deferredPaymentDate || null : null,
       landlord_name: detailsAvailable ? landlordName.trim() || null : null,
       landlord_share_pct: detailsAvailable && landlordShare !== "" ? Number(landlordShare) : null,
       notes: null,
@@ -3970,6 +3974,17 @@ export function ContractEntry({
         setEnd("");
         setNumber("");
         setPremium("");
+        setSaleDate(planDateFor(new Date(), workspace.fields.farm.time_zone));
+        setMarketingType("");
+        setSplitPrice(false);
+        setFee("");
+        setFuturesMonth("");
+        setPricingDeadline("");
+        setLocation("");
+        setMinimumPrice("");
+        setDeferredPaymentDate("");
+        setLandlordName("");
+        setLandlordShare("");
       }
       setError("");
     } catch (exception) {
@@ -3979,8 +3994,8 @@ export function ContractEntry({
       setSubmitting(false);
     }
   };
-  const needsPrice = type !== "basis" && !(marketingType === "delayed_price" || marketingType === "minimum_price");
-  const priceLabel = type === "hta" ? "Futures $/bu" : "Cash $/bu";
+  const needsPrice = type !== "basis" && !openCash;
+  const priceLabel = type === "hta" || split ? "Futures $/bu" : "Cash $/bu";
   return (
     <form className="contract-entry" onSubmit={(event) => void submit(event)}>
       {/* The crop and year picker sits above this form, so the form names where the sale goes. */}
@@ -4010,7 +4025,12 @@ export function ContractEntry({
             const next = event.target.value as GrainContractType;
             // One box holds the cash price or, on an HTA, the futures price. Keeping a typed cash price
             // as the futures price (or back) would save a number under a meaning nobody gave it.
-            if ((next === "hta") !== (type === "hta")) setPrice("");
+            if (split || (next === "hta") !== (type === "hta")) setPrice("");
+            setSplitPrice(false);
+            setBasis("");
+            setMarketingType("");
+            setMinimumPrice("");
+            setDeferredPaymentDate("");
             setType(next);
           }}
         >
@@ -4048,7 +4068,10 @@ export function ContractEntry({
       )}
       {/* step="any": grain is priced to the quarter cent, and a 0.01 step makes the browser refuse
           $4.1275 without saying why. */}
-      {needsPrice ? (
+      {type === "forward_cash" && !openCash && !initialOffer && <button type="button" className="secondary-action" aria-pressed={split} onClick={() => {
+        setSplitPrice(!split); setPrice(""); setBasis("");
+      }}>{split ? "Enter cash price" : "Enter futures and basis"}</button>}
+      {needsPrice && (
         <label>
           <span>{priceLabel}</span>
           <input
@@ -4061,7 +4084,8 @@ export function ContractEntry({
             onChange={(event) => setPrice(event.target.value)}
           />
         </label>
-      ) : (
+      )}
+      {(split || type === "basis") && (
         <label>
           <span>Basis $/bu</span>
           {/* No inputMode: the iPhone decimal pad has no minus key, and basis is usually negative. */}
@@ -4075,8 +4099,10 @@ export function ContractEntry({
           />
         </label>
       )}
+      {split && purchaseCash !== null && <output>Cash {pricePerBu.format(purchaseCash)}/bu before premium</output>}
+      {openCash && <p>Cash price open. Price bushels on the saved contract.</p>}
       <details open={detailsOpen} onToggle={(event) => setDetailsOpen(event.currentTarget.open)}>
-        <summary>Delivery dates, contract #, premium (optional)</summary>
+        <summary>Delivery dates, contract #, premium (optional){detailsAvailable ? " · Sale terms, fees and shares" : ""}</summary>
         <div>
           {detailsAvailable && <>
             <label>Sale date<input type="date" value={saleDate} onChange={(event) => setSaleDate(event.target.value)} /></label>
@@ -4084,7 +4110,7 @@ export function ContractEntry({
             <label>Delivery location<input list="contract-location-suggestions" maxLength={200} value={location} onChange={(event) => setLocation(event.target.value)} /><datalist id="contract-location-suggestions">{[...new Set([...workspace.grain_contracts.map((row) => row.delivery_location), ...workspace.firm_offers.map((row) => row.delivery_location)].filter((item): item is string => !!item?.trim()))].sort().map((item) => <option key={item} value={item} />)}</datalist></label>
             <label>Pricing deadline<input type="date" value={pricingDeadline} onChange={(event) => setPricingDeadline(event.target.value)} /></label>
             <label>Fees, total dollars<input type="number" min="0" step="0.01" inputMode="decimal" value={fee} onChange={(event) => setFee(event.target.value)} /></label>
-            <label>Sales arrangement<select value={marketingType} onChange={(event) => { const next = event.target.value as typeof marketingType; setMarketingType(next); if (next === "delayed_price" || next === "minimum_price") { setType("forward_cash"); setPrice(""); } }}><option value="">Standard pricing</option><option value="delayed_price">Delayed price</option><option value="minimum_price">Minimum price</option><option value="deferred_payment">Deferred payment</option></select></label>
+            <label>Sales arrangement<select value={marketingType} onChange={(event) => { const next = event.target.value as typeof marketingType; setMarketingType(next); setMinimumPrice(""); setDeferredPaymentDate(""); if (next && (next !== "deferred_payment" || type === "hta" || type === "basis")) { setType("forward_cash"); setSplitPrice(false); setPrice(""); setBasis(""); } }}><option value="">Standard pricing</option><option value="delayed_price">Delayed price</option><option value="minimum_price">Minimum price</option><option value="deferred_payment">Deferred payment</option></select></label>
             {marketingType === "minimum_price" && <label>Minimum cash price, $/bu<input type="number" min="0" step="any" value={minimumPrice} onChange={(event) => setMinimumPrice(event.target.value)} /></label>}
             {marketingType === "deferred_payment" && <label>Payment date<input required type="date" value={deferredPaymentDate} onChange={(event) => setDeferredPaymentDate(event.target.value)} /></label>}
             <label>Landlord name<input maxLength={200} value={landlordName} onChange={(event) => setLandlordName(event.target.value)} /></label>
