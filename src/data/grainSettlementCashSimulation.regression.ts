@@ -19,7 +19,7 @@ try {
   localStorage.setItem('farm-rx-local-data', writeGrainEnvelope(localStorage.getItem('farm-rx-local-data'), { ...initial, grain_contracts: [contract], grain_contract_deliveries: [delivery], grain_settlements: [], grain_settlement_payments: [] }))
   const settlement = (id: string, wet: number, dry: number, paid: number, price: number, checkoff: number, discounts: number): GrainSettlement => ({ id, farm_id: fields.farm.id, grain_load_id: null, grain_contract_delivery_id: delivery.id, settled_on: id.endsWith('903') ? '2026-10-06' : '2026-10-20', wet_bushels: wet, dry_bushels: dry, paid_bushels: paid, shrink_bushels: wet - dry, price_dollars_per_bu: price, gross_cents: 0, checkoff_cents: checkoff, discounts_cents: discounts, net_cents: 0, payment_due_on: '2026-11-15', note: 'synthetic scale statement', created_at: '2026-10-20T12:00:00.000Z' })
   const first = settlement('00000000-0000-4000-8000-000000000903', 600, 575, 570, 4.7525, 570, 1233)
-  for (const price of [NaN, Infinity, -1, 4.75251, Number.MAX_SAFE_INTEGER]) {
+  for (const price of [NaN, Infinity, -1, 4.75251, 100_000_000, Number.MAX_SAFE_INTEGER]) {
     await rejects(() => repo.saveSettlement({ ...first, price_dollars_per_bu: price }), 'An invalid price was persisted.')
   }
   assert((await repo.getData()).grain_settlements?.length === 0, 'Rejected prices must leave the full delivery unsettled.')
