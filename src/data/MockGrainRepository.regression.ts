@@ -55,3 +55,5 @@ assert(!mockFirmOfferIsExpired({ expires_on: '2026-07-13' } as FirmOffer, new Da
   }
 }
 console.log('MockGrainRepository regressions passed.')
+
+await import('./grainSettlementCashSimulation.regression')
