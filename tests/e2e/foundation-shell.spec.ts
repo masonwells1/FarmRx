@@ -2790,6 +2790,9 @@ test('purchase contract entry persists sale terms and private contract documents
   })
   const contractWrites: Record<string, unknown>[] = []
   const storageCalls: Array<{ method: string; path: string; headers: Record<string, string>; body: unknown }> = []
+  let uploadAttempts = 0
+  let deleteAttempts = 0
+  let objectExists = false
   await page.addInitScript(() => {
     window.open = ((url?: string | URL) => {
       document.documentElement.dataset.openedContractDocument = String(url ?? '')
@@ -2814,7 +2817,11 @@ test('purchase contract entry persists sale terms and private contract documents
   await page.route('https://*.supabase.co/rest/v1/grain_contract_attachments*', async (route) => {
     const request = route.request()
     const url = new URL(request.url())
-    if (request.method() === 'GET') { await fulfillJson(route, attachmentRows); return }
+    if (request.method() === 'GET') {
+      const contractFilter = url.searchParams.get('grain_contract_id')?.replace(/^eq\./, '')
+      await fulfillJson(route, attachmentRows.filter((row) => !contractFilter || row.grain_contract_id === contractFilter))
+      return
+    }
     if (request.method() === 'POST') {
       const body = request.postDataJSON() as Record<string, unknown>
       const saved = { ...body, created_at: now }
@@ -2822,8 +2829,17 @@ test('purchase contract entry persists sale terms and private contract documents
       await fulfillJson(route, saved)
       return
     }
+    if (request.method() === 'PATCH') {
+      const id = url.searchParams.get('id')?.replace(/^eq\./, '')
+      const row = attachmentRows.find((item) => item.id === id)
+      if (row) Object.assign(row, request.postDataJSON() as Record<string, unknown>)
+      await fulfillJson(route, row ? [row] : [])
+      return
+    }
     if (request.method() === 'DELETE') {
-      const removed = attachmentRows.splice(0, attachmentRows.length)
+      const id = url.searchParams.get('id')?.replace(/^eq\./, '')
+      const index = attachmentRows.findIndex((item) => item.id === id)
+      const removed = index < 0 ? [] : attachmentRows.splice(index, 1)
       await fulfillJson(route, removed.map((row) => ({ id: row.id })))
       return
     }
@@ -2835,9 +2851,22 @@ test('purchase contract entry persists sale terms and private contract documents
     let body: unknown = null
     try { body = request.postDataJSON() } catch { /* binary file upload */ }
     storageCalls.push({ method: request.method(), path: url.pathname, headers: request.headers(), body })
-    if (request.method() === 'POST' && /\/storage\/v1\/object\/farm-rx-grain-contracts\//.test(url.pathname)) { await fulfillJson(route, { Key: url.pathname }); return }
+    if (request.method() === 'POST' && /\/storage\/v1\/object\/farm-rx-grain-contracts\//.test(url.pathname)) {
+      uploadAttempts += 1
+      objectExists = true
+      if (uploadAttempts === 1 || uploadAttempts === 3) { await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ message: 'Synthetic interrupted upload' }) }); return }
+      await fulfillJson(route, { Key: url.pathname }); return
+    }
     if (request.method() === 'POST' && /\/storage\/v1\/object\/sign\/farm-rx-grain-contracts\//.test(url.pathname)) { await fulfillJson(route, { signedURL: '/storage/v1/object/sign/farm-rx-grain-contracts/test.pdf?token=synthetic' }); return }
-    if (request.method() === 'DELETE' && url.pathname.endsWith('/storage/v1/object/farm-rx-grain-contracts')) { await fulfillJson(route, {}); return }
+    if (request.method() === 'DELETE' && url.pathname.endsWith('/storage/v1/object/farm-rx-grain-contracts')) {
+      deleteAttempts += 1
+      objectExists = false
+      // Simulate a lost response after the object was removed. The metadata tombstone must remain
+      // and a later retry must treat missing storage as success.
+      if (deleteAttempts === 2) { await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ message: 'Synthetic lost removal response' }) }); return }
+      await fulfillJson(route, {})
+      return
+    }
     unexpected.push(`UNEXPECTED storage ${request.method()} ${url.pathname}`)
     await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ message: 'Unexpected storage request' }) })
   })
@@ -2889,14 +2918,21 @@ test('purchase contract entry persists sale terms and private contract documents
 
   const document = row.locator('xpath=following-sibling::tr[1]').locator('.contract-actions')
   await document.getByLabel('Contract document').setInputFiles({ name: 'signed.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-synthetic') })
+  await expect(document.getByText('Upload is unfinished. Choose the same file to retry it, or cancel it.')).toBeVisible()
+  expect(attachmentRows[0]).toMatchObject({ upload_state: 'uploading', file_name: 'signed.pdf' })
+  // The first response is lost after Storage created the object. Retrying clears that exact path,
+  // reuploads the same file, and only then marks the reservation ready.
+  await document.getByLabel('Retry unfinished upload with the same file').setInputFiles({ name: 'signed.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-synthetic') })
   await expect.poll(() => attachmentRows.length).toBe(1)
-  await expect(document.getByRole('status')).toHaveText('Document saved privately.')
+  await expect(document.getByText('Document saved privately.')).toBeVisible()
   const attachment = attachmentRows[0]!
-  expect(attachment).toMatchObject({ farm_id: farm.id, grain_contract_id: contractId, file_name: 'signed.pdf', content_type: 'application/pdf', size_bytes: Buffer.byteLength('%PDF-synthetic') })
+  expect(attachment).toMatchObject({ farm_id: farm.id, grain_contract_id: contractId, file_name: 'signed.pdf', content_type: 'application/pdf', size_bytes: Buffer.byteLength('%PDF-synthetic'), upload_state: 'ready' })
   expect(attachment.object_path).toMatch(new RegExp(`^${farm.id}/${contractId}/${attachment.id}\\.pdf$`))
   const uploadCall = storageCalls.find((call) => call.method === 'POST' && call.path.includes('/farm-rx-grain-contracts/'))
   expect(uploadCall?.headers['x-farm-rx-expected-user-id']).toBe(userId)
   expect(uploadCall?.headers['x-farm-rx-access-epochs']).toContain(farm.id)
+  expect(storageCalls.filter((call) => call.method === 'POST' && call.path.includes('/farm-rx-grain-contracts/'))).toHaveLength(2)
+  expect(storageCalls.some((call) => call.method === 'DELETE' && call.path.endsWith('/storage/v1/object/farm-rx-grain-contracts'))).toBe(true)
 
   await document.getByRole('button', { name: 'Open signed.pdf' }).click()
   await expect.poll(() => page.evaluate(() => document.documentElement.dataset.openedContractDocument ?? '')).toContain('/storage/v1/object/sign/farm-rx-grain-contracts/test.pdf?token=synthetic')
@@ -2909,7 +2945,18 @@ test('purchase contract entry persists sale terms and private contract documents
   await expect(removeDialog).toBeVisible()
   await expect(removeDialog).toContainText('signed.pdf')
   await removeDialog.getByRole('button', { name: 'Remove document' }).click()
+  await expect(document.getByText('Removal is unfinished. Finish removal to clear this document.')).toBeVisible()
+  expect(attachmentRows[0]).toMatchObject({ upload_state: 'removing' })
+  await document.getByRole('button', { name: 'Finish document removal' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Finish removal' }).click()
   await expect.poll(() => attachmentRows.length).toBe(0)
-  expect(storageCalls.some((call) => call.method === 'DELETE' && call.path.endsWith('/storage/v1/object/farm-rx-grain-contracts'))).toBe(true)
+
+  // A failed upload keeps its reservation and can be explicitly canceled after its exact object is cleaned up.
+  await document.getByLabel('Contract document').setInputFiles({ name: 'cancel-me.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-cancel') })
+  await expect(document.getByText('Upload is unfinished. Choose the same file to retry it, or cancel it.')).toBeVisible()
+  expect(attachmentRows[0]).toMatchObject({ upload_state: 'uploading', file_name: 'cancel-me.pdf' })
+  await document.getByRole('button', { name: 'Cancel unfinished upload' }).click()
+  await expect.poll(() => attachmentRows.length).toBe(0)
+  expect(objectExists).toBe(false)
   expect(unexpected).toEqual([])
 })

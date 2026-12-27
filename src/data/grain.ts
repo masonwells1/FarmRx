@@ -82,7 +82,8 @@ export interface GrainContract extends PositionScope {
 export interface GrainSettlement { id: string; farm_id: string; grain_load_id: string | null; grain_contract_delivery_id: string | null; settled_on: string; wet_bushels: number; dry_bushels: number; paid_bushels: number; shrink_bushels: number; price_dollars_per_bu: number; gross_cents: number; checkoff_cents: number; discounts_cents: number; net_cents: number; payment_due_on: string | null; note: string | null; created_at: string }
 export interface GrainSettlementPayment { id: string; farm_id: string; grain_settlement_id: string; paid_on: string; amount_cents: number; payment_kind: 'advance' | 'payment'; note: string | null; created_at: string }
 export interface GrainContractDelivery { id: string; farm_id: string; grain_contract_id: string; bushels: number; delivered_on: string; note: string | null; created_at: string; allow_overdelivery?: boolean; /** LD-2: set when a saved load recorded this delivery as a confirmed effect. */ grain_load_id?: string | null }
-export interface GrainContractAttachment { id: string; farm_id: string; grain_contract_id: string; object_path: string; file_name: string; content_type: 'application/pdf' | 'image/jpeg' | 'image/png'; size_bytes: number; created_at: string }
+export type GrainContractAttachmentState = 'uploading' | 'ready' | 'removing'
+export interface GrainContractAttachment { id: string; farm_id: string; grain_contract_id: string; object_path: string; file_name: string; content_type: 'application/pdf' | 'image/jpeg' | 'image/png'; size_bytes: number; upload_state: GrainContractAttachmentState; created_at: string }
 export interface GrainCapabilities { bin_movements: boolean; contract_price_finalization: boolean; contract_deliveries: boolean; /** False until the slice-3 tables exist on the live database; the screens then keep their session-only behavior. */ persisted_settings?: boolean;
   /** GL-2: false until the live database carries the crop-year eligibility rule. A merge deploys this
    * client to production on its own, while applying the migration is a separate owner action, so the
@@ -815,6 +816,7 @@ export interface GrainRepository {
   attachContractDocument?(contractId: string, file: File): Promise<void>
   getContractDocumentUrl?(contractId: string): Promise<string>
   deleteContractDocument?(contractId: string): Promise<void>
+  cancelContractDocumentUpload?(contractId: string): Promise<void>
   finalizeContractPriceLeg(contractId: string, leg: 'futures_price' | 'basis', value: number): Promise<void>
   editContract(contractId: string, reason: string, changes: GrainContractCorrection, expectedUpdatedAt: string, operationId: string): Promise<GrainContract>
   deleteContract(contractId: string, reason: string, expectedUpdatedAt: string, operationId: string): Promise<ContractDeleteResult>

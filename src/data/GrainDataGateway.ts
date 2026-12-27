@@ -37,6 +37,7 @@ export interface GrainDataGateway {
   uploadContractAttachment?(farmId: string, contractId: string, file: File, context: FarmOperationContext): Promise<unknown>
   getContractAttachmentUrl?(farmId: string, contractId: string, context: FarmOperationContext): Promise<string>
   deleteContractAttachment?(farmId: string, contractId: string, context: FarmOperationContext): Promise<void>
+  cancelContractAttachmentUpload?(farmId: string, contractId: string, context: FarmOperationContext): Promise<void>
   replaceMarketingPlan(input: ReplaceMarketingPlanInput): Promise<unknown[]>
   upsertCashBid(farmId: string, row: CashBid, context: FarmOperationContext): Promise<unknown>
   upsertMarketingAlertRule(farmId: string, row: MarketingAlertRule, context: FarmOperationContext): Promise<unknown>

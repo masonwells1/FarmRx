@@ -135,6 +135,7 @@ create table public.grain_contract_attachments (
   file_name text not null check (length(btrim(file_name)) between 1 and 255),
   content_type text not null check (content_type in ('application/pdf', 'image/jpeg', 'image/png')),
   size_bytes integer not null check (size_bytes between 1 and 15728640),
+  upload_state text not null default 'ready' check (upload_state in ('uploading', 'ready', 'removing')),
   created_at timestamptz not null default now(),
   unique (grain_contract_id),
   foreign key (grain_contract_id, farm_id)
@@ -149,11 +150,16 @@ create index grain_contract_attachments_contract_farm_idx on public.grain_contra
 alter table public.grain_contract_attachments enable row level security;
 revoke all on public.grain_contract_attachments from anon;
 grant select, insert, delete on public.grain_contract_attachments to authenticated;
+grant update (upload_state) on public.grain_contract_attachments to authenticated;
 create policy grain_contract_attachments_select
   on public.grain_contract_attachments for select to authenticated
   using (public.can_read_private_financials(farm_id));
 create policy grain_contract_attachments_insert
   on public.grain_contract_attachments for insert to authenticated
+  with check (public.can_edit_farm(farm_id) and public.can_read_private_financials(farm_id));
+create policy grain_contract_attachments_update
+  on public.grain_contract_attachments for update to authenticated
+  using (public.can_edit_farm(farm_id) and public.can_read_private_financials(farm_id))
   with check (public.can_edit_farm(farm_id) and public.can_read_private_financials(farm_id));
 create policy grain_contract_attachments_delete
   on public.grain_contract_attachments for delete to authenticated
@@ -193,6 +199,7 @@ create policy farm_rx_grain_contract_docs_select
     and exists (
       select 1 from public.grain_contract_attachments a
       where a.object_path = storage.objects.name
+        and a.upload_state in ('uploading', 'ready', 'removing')
         and public.can_read_private_financials(a.farm_id)
         and public.request_has_farm_access_epoch(a.farm_id)
     )
@@ -202,12 +209,12 @@ create policy farm_rx_grain_contract_docs_insert
   with check (
     bucket_id = 'farm-rx-grain-contracts'
     and exists (
-      select 1 from public.grain_contracts c
-      where c.farm_id::text = split_part(storage.objects.name, '/', 1)
-        and c.id::text = split_part(storage.objects.name, '/', 2)
-        and public.can_edit_farm(c.farm_id)
-        and public.can_read_private_financials(c.farm_id)
-        and public.request_has_farm_access_epoch(c.farm_id)
+      select 1 from public.grain_contract_attachments a
+      where a.object_path = storage.objects.name
+        and a.upload_state = 'uploading'
+        and public.can_edit_farm(a.farm_id)
+        and public.can_read_private_financials(a.farm_id)
+        and public.request_has_farm_access_epoch(a.farm_id)
     )
   );
 create policy farm_rx_grain_contract_docs_delete
@@ -215,11 +222,11 @@ create policy farm_rx_grain_contract_docs_delete
   using (
     bucket_id = 'farm-rx-grain-contracts'
     and exists (
-      select 1 from public.grain_contracts c
-      where c.farm_id::text = split_part(storage.objects.name, '/', 1)
-        and c.id::text = split_part(storage.objects.name, '/', 2)
-        and public.can_edit_farm(c.farm_id)
-        and public.can_read_private_financials(c.farm_id)
-        and public.request_has_farm_access_epoch(c.farm_id)
+      select 1 from public.grain_contract_attachments a
+      where a.object_path = storage.objects.name
+        and a.upload_state in ('uploading', 'removing')
+        and public.can_edit_farm(a.farm_id)
+        and public.can_read_private_financials(a.farm_id)
+        and public.request_has_farm_access_epoch(a.farm_id)
     )
   );

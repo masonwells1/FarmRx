@@ -260,22 +260,51 @@ export class SupabaseGrainDataGateway implements GrainDataGateway {
   async uploadContractAttachment(farmId: string, contractId: string, file: File, context: FarmOperationContext) {
     const allowed = new Set(['application/pdf', 'image/jpeg', 'image/png'])
     if (!allowed.has(file.type) || file.size < 1 || file.size > 15 * 1024 * 1024) throw new Error('Choose a PDF, JPEG, or PNG file no larger than 15 MB.')
+    if (!file.name.trim()) throw new Error('Choose a file with a name.')
     const extension = file.type === 'application/pdf' ? 'pdf' : file.type === 'image/jpeg' ? 'jpg' : 'png'
-    const attachmentId = crypto.randomUUID()
-    const path = `${farmId}/${contractId}/${attachmentId}.${extension}`
     const bucket = supabase.storage.from('farm-rx-grain-contracts')
+    const input = { file_name: file.name.slice(0, 255), content_type: file.type, size_bytes: file.size }
+    const current = await bindFarmOperationRequest(supabase.from('grain_contract_attachments').select('*').eq('farm_id', farmId).eq('grain_contract_id', contractId).maybeSingle(), context)
+    if (current.error) throw current.error
+    let reservation = current.data as Record<string, unknown> | null
+    if (reservation?.upload_state === 'ready') throw new Error('This contract already has a document. Remove it before adding another.')
+    if (reservation?.upload_state === 'removing') throw new Error('Document removal is still in progress. Finish removing it before adding another.')
+    if (reservation && (reservation.upload_state !== 'uploading' || reservation.file_name !== input.file_name || reservation.content_type !== input.content_type || reservation.size_bytes !== input.size_bytes)) {
+      throw new Error('An upload is unfinished. Choose that same file to retry it, or cancel the unfinished upload first.')
+    }
+    if (!reservation) {
+      const attachmentId = crypto.randomUUID()
+      const path = `${farmId}/${contractId}/${attachmentId}.${extension}`
+      const reserved = await bindFarmOperationRequest(supabase.from('grain_contract_attachments').insert({ id: attachmentId, farm_id: farmId, grain_contract_id: contractId, object_path: path, ...input, upload_state: 'uploading' }).select('*').single(), context)
+      if (reserved.error) {
+        // Another client may have reserved the one document while this request was in flight.
+        if (reserved.error.code !== '23505') throw reserved.error
+        const raced = await bindFarmOperationRequest(supabase.from('grain_contract_attachments').select('*').eq('farm_id', farmId).eq('grain_contract_id', contractId).maybeSingle(), context)
+        if (raced.error) throw raced.error
+        reservation = raced.data as Record<string, unknown> | null
+        if (!reservation || reservation.upload_state !== 'uploading' || reservation.file_name !== input.file_name || reservation.content_type !== input.content_type || reservation.size_bytes !== input.size_bytes) throw new Error('A document upload is already in progress for this contract. Reload to see its status.')
+      } else reservation = reserved.data as Record<string, unknown>
+    } else {
+      // The prior response may have been lost after Storage committed. Remove this exact reserved
+      // object first so a retry starts cleanly and cannot silently keep different bytes.
+      const cleared = await bucket.remove([String(reservation.object_path)])
+      if (cleared.error) throw cleared.error
+    }
+    const path = String(reservation.object_path)
     const uploaded = await bucket.upload(path, file, { contentType: file.type, upsert: false })
     if (uploaded.error) throw uploaded.error
-    const metadata = await bindFarmOperationRequest(supabase.from('grain_contract_attachments').insert({ id: attachmentId, farm_id: farmId, grain_contract_id: contractId, object_path: path, file_name: file.name.slice(0, 255), content_type: file.type, size_bytes: file.size }).select('*').single(), context)
-    if (metadata.error) {
-      // A lost response may hide a committed insert. Only discard our upload on a confirmed conflict.
-      if (metadata.error.code === '23505') await bucket.remove([path])
-      throw metadata.error
+    const finalized = await bindFarmOperationRequest(supabase.from('grain_contract_attachments').update({ upload_state: 'ready' }).eq('farm_id', farmId).eq('grain_contract_id', contractId).eq('id', reservation.id).eq('upload_state', 'uploading').select('*').maybeSingle(), context)
+    if (finalized.error || !finalized.data) {
+      // The state update can commit while its response is lost. Confirm it before reporting failure;
+      // never delete the object here because the ready metadata may already point to it.
+      const confirmed = await bindFarmOperationRequest(supabase.from('grain_contract_attachments').select('*').eq('farm_id', farmId).eq('grain_contract_id', contractId).eq('id', reservation.id).maybeSingle(), context)
+      if (!confirmed.error && confirmed.data?.upload_state === 'ready') return row(confirmed.data, null)
+      throw finalized.error ?? confirmed.error ?? new Error('Farm Rx could not confirm the document upload.')
     }
-    return row(metadata.data, null)
+    return row(finalized.data, null)
   }
   async getContractAttachmentUrl(farmId: string, contractId: string, context: FarmOperationContext) {
-    const result = await bindFarmOperationRequest(supabase.from('grain_contract_attachments').select('object_path').eq('farm_id', farmId).eq('grain_contract_id', contractId).maybeSingle(), context)
+    const result = await bindFarmOperationRequest(supabase.from('grain_contract_attachments').select('object_path').eq('farm_id', farmId).eq('grain_contract_id', contractId).eq('upload_state', 'ready').maybeSingle(), context)
     if (result.error) throw result.error
     if (!result.data || typeof result.data.object_path !== 'string') throw new Error('There is no document saved for this contract.')
     const signed = await supabase.storage.from('farm-rx-grain-contracts').createSignedUrl(result.data.object_path, 60)
@@ -283,13 +312,41 @@ export class SupabaseGrainDataGateway implements GrainDataGateway {
     return signed.data.signedUrl
   }
   async deleteContractAttachment(farmId: string, contractId: string, context: FarmOperationContext) {
-    const found = await bindFarmOperationRequest(supabase.from('grain_contract_attachments').select('id,object_path').eq('farm_id', farmId).eq('grain_contract_id', contractId).maybeSingle(), context)
+    const found = await bindFarmOperationRequest(supabase.from('grain_contract_attachments').select('id,object_path,upload_state').eq('farm_id', farmId).eq('grain_contract_id', contractId).maybeSingle(), context)
     if (found.error) throw found.error
     if (!found.data) return
+    if (found.data.upload_state === 'uploading') { await this.cancelContractAttachmentUpload(farmId, contractId, context); return }
+    let attachment = found.data as { id: string; object_path: string; upload_state: string }
+    if (attachment.upload_state === 'ready') {
+      const marked = await bindFarmOperationRequest(supabase.from('grain_contract_attachments').update({ upload_state: 'removing' }).eq('farm_id', farmId).eq('grain_contract_id', contractId).eq('id', attachment.id).eq('upload_state', 'ready').select('id,object_path,upload_state').maybeSingle(), context)
+      if (marked.error || !marked.data) {
+        const confirmed = await bindFarmOperationRequest(supabase.from('grain_contract_attachments').select('id,object_path,upload_state').eq('farm_id', farmId).eq('grain_contract_id', contractId).eq('id', attachment.id).maybeSingle(), context)
+        if (confirmed.error) throw marked.error ?? confirmed.error
+        if (!confirmed.data || confirmed.data.upload_state !== 'removing') throw marked.error ?? new Error('Farm Rx could not mark this document for removal.')
+        attachment = confirmed.data
+      } else attachment = marked.data
+    }
+    if (attachment.upload_state !== 'removing') throw new Error('This document is not ready to remove. Reload its status and try again.')
+    const removed = await supabase.storage.from('farm-rx-grain-contracts').remove([attachment.object_path])
+    if (removed.error) throw removed.error
+    const deleted = await bindFarmOperationRequest(supabase.from('grain_contract_attachments').delete().eq('farm_id', farmId).eq('grain_contract_id', contractId).eq('id', attachment.id).eq('upload_state', 'removing').select('id'), context)
+    if (deleted.error || !Array.isArray(deleted.data) || !deleted.data.length) {
+      const confirmed = await bindFarmOperationRequest(supabase.from('grain_contract_attachments').select('id').eq('farm_id', farmId).eq('grain_contract_id', contractId).eq('id', attachment.id).maybeSingle(), context)
+      if (confirmed.error || confirmed.data) throw deleted.error ?? confirmed.error ?? new Error('Farm Rx could not confirm the contract document was removed.')
+    }
+  }
+  async cancelContractAttachmentUpload(farmId: string, contractId: string, context: FarmOperationContext) {
+    const found = await bindFarmOperationRequest(supabase.from('grain_contract_attachments').select('id,object_path,upload_state').eq('farm_id', farmId).eq('grain_contract_id', contractId).maybeSingle(), context)
+    if (found.error) throw found.error
+    if (!found.data) return
+    if (found.data.upload_state !== 'uploading') throw new Error('Only an unfinished upload can be canceled. Finish removing a saved document from the contract first.')
     const removed = await supabase.storage.from('farm-rx-grain-contracts').remove([found.data.object_path])
     if (removed.error) throw removed.error
-    const deleted = await bindFarmOperationRequest(supabase.from('grain_contract_attachments').delete().eq('farm_id', farmId).eq('grain_contract_id', contractId).eq('id', found.data.id).select('id'), context)
-    if (deleted.error || !Array.isArray(deleted.data) || !deleted.data.length) throw deleted.error ?? new Error('Farm Rx could not confirm the contract document was removed.')
+    const deleted = await bindFarmOperationRequest(supabase.from('grain_contract_attachments').delete().eq('farm_id', farmId).eq('grain_contract_id', contractId).eq('id', found.data.id).eq('upload_state', 'uploading').select('id'), context)
+    if (deleted.error || !Array.isArray(deleted.data) || !deleted.data.length) {
+      const confirmed = await bindFarmOperationRequest(supabase.from('grain_contract_attachments').select('id').eq('farm_id', farmId).eq('grain_contract_id', contractId).eq('id', found.data.id).maybeSingle(), context)
+      if (confirmed.error || confirmed.data) throw deleted.error ?? confirmed.error ?? new Error('Farm Rx could not confirm the unfinished upload was canceled.')
+    }
   }
   async replaceMarketingPlan(input: ReplaceMarketingPlanInput) {
     const { scope, targets, farmId, context } = input

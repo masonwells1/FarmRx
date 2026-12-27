@@ -51,10 +51,12 @@ function contractAttachment(value: unknown): GrainContractAttachment {
   const row = object(value)
   const content_type = text(required(row, 'content_type'))
   if (content_type !== 'application/pdf' && content_type !== 'image/jpeg' && content_type !== 'image/png') fail()
+  const upload_state = text(row.upload_state ?? 'ready') as GrainContractAttachment['upload_state']
+  if (upload_state !== 'uploading' && upload_state !== 'ready' && upload_state !== 'removing') fail()
   const result: GrainContractAttachment = {
     id: id(required(row, 'id')), farm_id: id(required(row, 'farm_id')), grain_contract_id: id(required(row, 'grain_contract_id')),
     object_path: text(required(row, 'object_path'), 500), file_name: text(required(row, 'file_name'), 255),
-    content_type: content_type as GrainContractAttachment['content_type'], size_bytes: integer(required(row, 'size_bytes'), 1, 15 * 1024 * 1024), created_at: stamp(required(row, 'created_at')),
+    content_type: content_type as GrainContractAttachment['content_type'], size_bytes: integer(required(row, 'size_bytes'), 1, 15 * 1024 * 1024), upload_state, created_at: stamp(required(row, 'created_at')),
   }
   if (!result.file_name.trim() || !result.object_path.startsWith(`${result.farm_id}/${result.grain_contract_id}/`)) fail()
   return result
@@ -273,6 +275,18 @@ export class SupabaseGrainRepository implements GrainRepository, GrainOperationW
     const remove = this.dependencies.gateway.deleteContractAttachment
     if (!remove) throw new Error('Contract documents arrive with the next database update.')
     await remove.call(this.dependencies.gateway, farmId, contractId, context)
+    await this.dependencies.verifyOperationContext(context)
+  }
+  async cancelContractDocumentUpload(contractId: string) {
+    const context = await this.dependencies.getOperationContext()
+    const farmId = await this.operationFarmId(context)
+    const fields = await this.operationFields(context)
+    const workspace = await this.operationWorkspace(context, fields)
+    if (!workspace.grain_contracts.some((item) => item.id === contractId)) fail('Farm Rx could not find this contract in the selected farm.')
+    if (!workspace.capabilities?.contract_documents) throw new Error('Contract documents arrive with the next database update.')
+    const cancel = this.dependencies.gateway.cancelContractAttachmentUpload
+    if (!cancel) throw new Error('Contract documents arrive with the next database update.')
+    await cancel.call(this.dependencies.gateway, farmId, contractId, context)
     await this.dependencies.verifyOperationContext(context)
   }
   async listBinLots(binId: string): Promise<BinLotOnHand[] | null> {

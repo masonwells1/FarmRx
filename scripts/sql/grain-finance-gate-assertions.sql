@@ -243,13 +243,27 @@ end $$;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"00000000-0000-4000-8000-0000000fa001"}',false);
 select set_config('request.headers',jsonb_build_object('x-farm-rx-expected-user-id','00000000-0000-4000-8000-0000000fa001','x-farm-rx-access-epochs',jsonb_build_object('00000000-0000-4000-8000-0000000fa010',1)::text)::text,false);
 set role authenticated;
-insert into storage.objects(bucket_id,name,owner,metadata)
-values ('farm-rx-grain-contracts','00000000-0000-4000-8000-0000000fa010/00000000-0000-4000-8000-0000000fb020/00000000-0000-4000-8000-0000000fb025.pdf','00000000-0000-4000-8000-0000000fa001','{"mimetype":"application/pdf","size":100}'::jsonb);
--- A second upload under the same valid contract path has no metadata row and must not be readable.
-insert into storage.objects(bucket_id,name,owner,metadata)
-values ('farm-rx-grain-contracts','00000000-0000-4000-8000-0000000fa010/00000000-0000-4000-8000-0000000fb020/00000000-0000-4000-8000-0000000fb026.pdf','00000000-0000-4000-8000-0000000fa001','{"mimetype":"application/pdf","size":100}'::jsonb);
 insert into public.grain_contract_attachments(id,farm_id,grain_contract_id,object_path,file_name,content_type,size_bytes)
-values (:DOC,:FRM,:DP,'00000000-0000-4000-8000-0000000fa010/00000000-0000-4000-8000-0000000fb020/00000000-0000-4000-8000-0000000fb025.pdf','signed-contract.pdf','application/pdf',100);
+values (:DOC,:FRM,:DP,'00000000-0000-4000-8000-0000000fa010/00000000-0000-4000-8000-0000000fb020/00000000-0000-4000-8000-0000000fb025.pdf','signed-contract.pdf','application/pdf',100)
+returning id;
+-- The reservation exists before the object; an authorized retry can safely remove or finish it.
+do $$
+declare v_failed boolean := false;
+begin
+  if (select upload_state from public.grain_contract_attachments where id='00000000-0000-4000-8000-0000000fb025') <> 'ready'
+    then raise exception 'legacy fixture did not default its attachment to ready'; end if;
+  update public.grain_contract_attachments set upload_state='uploading' where id='00000000-0000-4000-8000-0000000fb025';
+  insert into storage.objects(bucket_id,name,owner,metadata)
+  values ('farm-rx-grain-contracts','00000000-0000-4000-8000-0000000fa010/00000000-0000-4000-8000-0000000fb020/00000000-0000-4000-8000-0000000fb025.pdf','00000000-0000-4000-8000-0000000fa001','{"mimetype":"application/pdf","size":100}'::jsonb);
+  if (select count(*) from storage.objects where bucket_id='farm-rx-grain-contracts' and name='00000000-0000-4000-8000-0000000fa010/00000000-0000-4000-8000-0000000fb020/00000000-0000-4000-8000-0000000fb025.pdf')<>1
+    then raise exception 'authorized cleanup could not select its reserved upload object'; end if;
+  begin
+    insert into storage.objects(bucket_id,name,owner,metadata)
+    values ('farm-rx-grain-contracts','00000000-0000-4000-8000-0000000fa010/00000000-0000-4000-8000-0000000fb020/00000000-0000-4000-8000-0000000fb026.pdf','00000000-0000-4000-8000-0000000fa001','{"mimetype":"application/pdf","size":100}'::jsonb);
+  exception when insufficient_privilege then v_failed := true; end;
+  if not v_failed then raise exception 'storage accepted an object without its exact upload reservation'; end if;
+  update public.grain_contract_attachments set upload_state='ready' where id='00000000-0000-4000-8000-0000000fb025';
+end $$;
 do $$
 begin
   if (select count(*) from public.grain_contract_attachments where id='00000000-0000-4000-8000-0000000fb025')<>1
@@ -314,6 +328,27 @@ begin
   exception when others then v_failed := true; end;
   if not v_failed then raise exception 'a stale epoch wrote a contract storage object'; end if;
 end $$;
+reset role;
+-- Removal is tombstoned before deleting the object. A retry can observe this row and safely finish,
+-- while the application offers no signed link for the removing state.
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"00000000-0000-4000-8000-0000000fa001"}',false);
+select set_config('request.headers',jsonb_build_object('x-farm-rx-expected-user-id','00000000-0000-4000-8000-0000000fa001','x-farm-rx-access-epochs',jsonb_build_object('00000000-0000-4000-8000-0000000fa010',1)::text)::text,false);
+set role authenticated;
+update public.grain_contract_attachments set upload_state='removing' where id='00000000-0000-4000-8000-0000000fb025';
+do $$
+begin
+  if (select count(*) from storage.objects where bucket_id='farm-rx-grain-contracts' and name='00000000-0000-4000-8000-0000000fa010/00000000-0000-4000-8000-0000000fb020/00000000-0000-4000-8000-0000000fb025.pdf')<>1
+    then raise exception 'authorized removal could not select its object after the removal marker'; end if;
+end $$;
+delete from storage.objects where bucket_id='farm-rx-grain-contracts' and name='00000000-0000-4000-8000-0000000fa010/00000000-0000-4000-8000-0000000fb020/00000000-0000-4000-8000-0000000fb025.pdf';
+do $$
+begin
+  if (select count(*) from public.grain_contract_attachments where id='00000000-0000-4000-8000-0000000fb025' and upload_state='removing')<>1
+    then raise exception 'interrupted removal did not retain a retryable tombstone'; end if;
+  if (select count(*) from storage.objects where bucket_id='farm-rx-grain-contracts' and name='00000000-0000-4000-8000-0000000fa010/00000000-0000-4000-8000-0000000fb020/00000000-0000-4000-8000-0000000fb025.pdf')<>0
+    then raise exception 'removal tombstone still exposed its deleted object'; end if;
+end $$;
+delete from public.grain_contract_attachments where id='00000000-0000-4000-8000-0000000fb025' and upload_state='removing';
 reset role;
 select set_config('request.headers','',false);
 select set_config('request.jwt.claims','',false);
