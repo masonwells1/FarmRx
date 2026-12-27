@@ -269,6 +269,7 @@ const contractRepairCalls: Array<{ rpc: string; body: Record<string, unknown> }>
 // LD-1: what the browser actually asked the server to record, so a journey can prove the payload --
 // in particular that it sends no commodity and no crop year, because the origin decides both.
 const loadRecordCalls: Array<{ rpc: string; body: Record<string, unknown> }> = []
+const settlementRecordCalls: Array<{ rpc: string; body: Record<string, unknown> }> = []
 
 function grainRows(table: string, farm: FarmFixture) {
   if (table === 'production_estimates') return [{ id: '00000000-0000-4000-8000-000000000051', farm_id: farm.id, crop_year: 2026, commodity_id: commodityId, operating_entity_id: null, enterprise_label: null, planted_acres: 80, aph_yield: 190, expected_bushels: 15_200, actual_bushels: null, drives_math: 'projected', notes: null, created_at: now, updated_at: now }]
@@ -437,6 +438,29 @@ async function mockSupabase(page: Page, accessible = farms, notifications: unkno
         target.voided_at = now; target.void_reason = value.p_reason as string
         await fulfillJson(route, { status: 'voided', load: target, blocked_by: [] }); return
       }
+    }
+    if (url.pathname === '/rest/v1/rpc/save_grain_settlement' || url.pathname === '/rest/v1/rpc/save_grain_settlement_payment') {
+      let body: unknown = null; try { body = route.request().postDataJSON() } catch { /* rejected below */ }
+      const value = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null
+      const isSettlement = url.pathname.endsWith('save_grain_settlement')
+      const key = isSettlement ? 'p_settlement' : 'p_payment'
+      const row = value?.[key] && typeof value[key] === 'object' && !Array.isArray(value[key]) ? value[key] as Record<string, unknown> : null
+      if (route.request().method() !== 'POST' || !value || value.p_farm_id !== farmA || !row || typeof row.id !== 'string') { await rejectShape(`${url.pathname.split('/').pop()} body`); return }
+      settlementRecordCalls.push({ rpc: url.pathname.split('/').pop()!, body: value })
+      if (isSettlement) {
+        const expected = ['checkoff_cents','discounts_cents','dry_bushels','grain_contract_delivery_id','grain_load_id','id','note','paid_bushels','payment_due_on','price_dollars_per_bu','settled_on','wet_bushels'].sort()
+        if (JSON.stringify(Object.keys(row).sort()) !== JSON.stringify(expected) || row.grain_load_id !== null || typeof row.grain_contract_delivery_id !== 'string') { await rejectShape('save_grain_settlement payload'); return }
+        const gross = Math.round(Number(row.paid_bushels) * Number(row.price_dollars_per_bu) * 100)
+        const saved = { ...row, farm_id: value.p_farm_id, gross_cents: gross, shrink_bushels: Number(row.wet_bushels) - Number(row.dry_bushels), net_cents: gross - Number(row.checkoff_cents) - Number(row.discounts_cents), created_at: now }
+        const rows = (moduleRows.grain_settlements ?? []) as Record<string, unknown>[]; rows.push(saved); moduleRows.grain_settlements = rows
+        await new Promise((resolve) => setTimeout(resolve, 120))
+        await fulfillJson(route, saved); return
+      }
+      const expected = ['amount_cents','grain_settlement_id','id','note','paid_on','payment_kind'].sort()
+      if (JSON.stringify(Object.keys(row).sort()) !== JSON.stringify(expected)) { await rejectShape('save_grain_settlement_payment payload'); return }
+      const saved = { ...row, farm_id: value.p_farm_id, created_at: now }
+      const rows = (moduleRows.grain_settlement_payments ?? []) as Record<string, unknown>[]; rows.push(saved); moduleRows.grain_settlement_payments = rows
+      await fulfillJson(route, saved); return
     }
     // LD-4: the capability probe asking whether public.bin_lots is installed. Declared by shape
     // rather than matched by name, so a future call with a different body is still rejected.
@@ -1278,6 +1302,29 @@ test('a direct signed-in A to B replacement hides Farm A before B access validat
         target.voided_at = now; target.void_reason = value.p_reason as string
         await fulfillJson(route, { status: 'voided', load: target, blocked_by: [] }); return
       }
+    }
+    if (url.pathname === '/rest/v1/rpc/save_grain_settlement' || url.pathname === '/rest/v1/rpc/save_grain_settlement_payment') {
+      let body: unknown = null; try { body = route.request().postDataJSON() } catch { /* rejected below */ }
+      const value = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null
+      const isSettlement = url.pathname.endsWith('save_grain_settlement')
+      const key = isSettlement ? 'p_settlement' : 'p_payment'
+      const row = value?.[key] && typeof value[key] === 'object' && !Array.isArray(value[key]) ? value[key] as Record<string, unknown> : null
+      if (route.request().method() !== 'POST' || !value || value.p_farm_id !== farmA || !row || typeof row.id !== 'string') { await rejectShape(`${url.pathname.split('/').pop()} body`); return }
+      settlementRecordCalls.push({ rpc: url.pathname.split('/').pop()!, body: value })
+      if (isSettlement) {
+        const expected = ['checkoff_cents','discounts_cents','dry_bushels','grain_contract_delivery_id','grain_load_id','id','note','paid_bushels','payment_due_on','price_dollars_per_bu','settled_on','wet_bushels'].sort()
+        if (JSON.stringify(Object.keys(row).sort()) !== JSON.stringify(expected) || row.grain_load_id !== null || typeof row.grain_contract_delivery_id !== 'string') { await rejectShape('save_grain_settlement payload'); return }
+        const gross = Math.round(Number(row.paid_bushels) * Number(row.price_dollars_per_bu) * 100)
+        const saved = { ...row, farm_id: value.p_farm_id, gross_cents: gross, shrink_bushels: Number(row.wet_bushels) - Number(row.dry_bushels), net_cents: gross - Number(row.checkoff_cents) - Number(row.discounts_cents), created_at: now }
+        const rows = (moduleRows.grain_settlements ?? []) as Record<string, unknown>[]; rows.push(saved); moduleRows.grain_settlements = rows
+        await new Promise((resolve) => setTimeout(resolve, 120))
+        await fulfillJson(route, saved); return
+      }
+      const expected = ['amount_cents','grain_settlement_id','id','note','paid_on','payment_kind'].sort()
+      if (JSON.stringify(Object.keys(row).sort()) !== JSON.stringify(expected)) { await rejectShape('save_grain_settlement_payment payload'); return }
+      const saved = { ...row, farm_id: value.p_farm_id, created_at: now }
+      const rows = (moduleRows.grain_settlement_payments ?? []) as Record<string, unknown>[]; rows.push(saved); moduleRows.grain_settlement_payments = rows
+      await fulfillJson(route, saved); return
     }
     // LD-4: the capability probe asking whether public.bin_lots is installed. Declared by shape
     // rather than matched by name, so a future call with a different body is still rejected.
@@ -2555,6 +2602,49 @@ test('Today gives a named rep a view-only front door with grain alerts and no eq
   await expect(page.getByText('Program pass due')).toHaveCount(0)
   await expect(page.getByRole('link', { name: /spray window|Weather & Spray/ })).toHaveCount(0)
   expect(reads.filter((path) => /equipment|farm_tasks|farm_member_names/.test(path))).toEqual([])
+  expect(unexpected).toEqual([])
+})
+
+
+test('settlement records a contract delivery once, accepts an advance, and guards duplicate submits', async ({ page, context }) => {
+  await seedSession(context)
+  settlementRecordCalls.length = 0
+  const farm = farms[0]!
+  const contractId = '00000000-0000-4000-8000-000000000071'
+  const deliveryId = '00000000-0000-4000-8000-000000000072'
+  const contract = { id: contractId, farm_id: farm.id, crop_year: 2026, commodity_id: commodityId, operating_entity_id: null, enterprise_label: null, contract_type: 'forward_cash', buyer: 'Prairie Elevator', bushels: 1000, futures_price: null, basis: null, cash_price: 4.75, delivery_start: '2026-10-01', delivery_end: '2026-11-30', contract_number: 'PE-71', premium_cents_per_bu: 0, notes: null, created_at: now, updated_at: now, sale_date: null, futures_month: null, pricing_deadline: null, delivery_location: null, fee_cents: 0, marketing_type: null, minimum_price: null, deferred_payment_date: null, landlord_name: null, landlord_share_pct: null }
+  const delivery = { id: deliveryId, farm_id: farm.id, grain_contract_id: contractId, bushels: 600, delivered_on: '2026-10-05', note: null, created_at: now, grain_load_id: null }
+  const rows = { production_estimates: [grainRows('production_estimates', farm)![0]!], grain_contracts: [contract], grain_contract_deliveries: [delivery], grain_settlements: [], grain_settlement_payments: [], grain_contract_attachments: [], grain_contract_audit: [], grain_loads: [] }
+  const unexpected = await mockSupabase(page, [farm], [], false, 1, ownerProfile, userId, {}, rows)
+  await page.goto('/grain/contracts')
+  const panel = page.getByRole('region', { name: 'Settlements and delivery schedule' })
+  await expect(panel).toBeVisible()
+  const settleForm = page.getByRole('heading', { name: 'Record a settlement' }).locator('xpath=..').locator('form')
+  await settleForm.getByLabel('Delivered sale or contract delivery').selectOption(`delivery:${deliveryId}`)
+  await settleForm.getByLabel('Wet bushels').fill('600')
+  await settleForm.getByLabel('Dry bushels').fill('590')
+  await settleForm.getByLabel('Paid bushels').fill('580')
+  await settleForm.getByLabel(/Price per .* bu \(\$\)/).fill('4.7525')
+  await settleForm.getByLabel('Checkoff ($)').fill('1.25')
+  await settleForm.getByLabel('Other discounts ($)').fill('2.50')
+  await settleForm.getByLabel('Settlement date').fill('2026-10-06')
+  await settleForm.getByLabel('Payment due date').fill('2026-10-30')
+  const settleButton = settleForm.getByRole('button', { name: 'Save settlement' })
+  await settleForm.evaluate((form: HTMLFormElement) => { const button = form.querySelector('button[type="submit"]')!; form.requestSubmit(button); form.requestSubmit(button) })
+  await expect.poll(() => settlementRecordCalls.filter((call) => call.rpc === 'save_grain_settlement').length).toBe(1)
+  await expect(panel.locator('.grain-settlement-summary')).toContainText('$2,752.70')
+  await expect(panel.locator('.grain-settlement-summary')).toContainText('$2,752.70')
+  expect((settlementRecordCalls.find((call) => call.rpc === 'save_grain_settlement')!.body.p_settlement as Record<string, unknown>).grain_contract_delivery_id).toBe(deliveryId)
+
+  const paymentForm = page.getByRole('heading', { name: 'Record a buyer payment' }).locator('xpath=..').locator('form')
+  await paymentForm.getByLabel('Open settlement').selectOption((rows.grain_settlements[0] as Record<string, unknown>).id as string)
+  await paymentForm.getByLabel('Payment amount ($)').fill('1000.00')
+  await paymentForm.getByLabel('Payment date').fill('2026-10-10')
+  await paymentForm.getByLabel('Type').selectOption('advance')
+  await paymentForm.getByRole('button', { name: 'Save payment' }).click()
+  await expect.poll(() => settlementRecordCalls.filter((call) => call.rpc === 'save_grain_settlement_payment').length).toBe(1)
+  await expect(panel.locator('.grain-settlement-summary')).toContainText('$1,752.70')
+  await expect(panel.getByRole('row').filter({ hasText: 'Advance' })).toContainText('$1,000.00')
   expect(unexpected).toEqual([])
 })
 
