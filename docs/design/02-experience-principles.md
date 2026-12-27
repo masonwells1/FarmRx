@@ -5,7 +5,7 @@ Every rule below exists because of that sentence.
 
 ## The non-negotiables (hard rules, already enforced in CSS)
 
-1. **18px base font.** Nothing load-bearing under 16px.
+1. **16px base font.** Keep forms, body copy and main values at least 16px. Use the caption sizes in [Brand](01-brand.md).
 2. **48px minimum tap targets** on every button, input, link, and row action.
 3. **`tabular-nums` on every number.** Bushels and dollars must line up in columns.
 4. **Two-tap rule.** Any everyday action (log rain, enter a load, check a bid) is reachable
@@ -16,7 +16,7 @@ Every rule below exists because of that sentence.
 ## Sunlight contrast
 
 - Body text is `CHARCOAL` on white or `PREMIX_BG` — never gray-on-gray.
-- Secondary text (`MATTE_GRAY #4E4E4E`) passes WCAG AA at 18px; do not go lighter.
+- Secondary text (`MATTE_GRAY #4E4E4E`) must retain strong contrast on cream and white.
 - Never place text over photos or gradients without a solid scrim.
 - Status must never be color-only: pair red/amber/green with a word ("Overdue", "Heads up", "Sold").
 

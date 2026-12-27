@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { confirmDialog } from "./components/ConfirmDialog";
 import { useLocation, useNavigate } from "react-router";
+import { focusReminder } from "./lib/focusReminder";
 import { parseTodayRecordIntent } from "./data/todayIntents";
 import { formatFarmDate } from "./lib/farmDate";
 import type {
@@ -80,8 +81,11 @@ export function EquipmentPage({
   repository: EquipmentTasksRepository;
 }) {
   const { workspace, error, loading, reload, attentionQueueKey } = useWorkspace(repository);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
+  const params = new URLSearchParams(useLocation().search);
+  const navigate = useNavigate();
+  const selected = params.get("machine");
+  const addMachine = () => navigate("/equipment?new=1");
+  const showMachines = () => navigate("/equipment", { replace: true });
   const [lastReceiptId, setLastReceiptId] = useState<string | null>(null);
   const receipt = useSaveReceipt(lastReceiptId);
   if (loading && !workspace)
@@ -99,6 +103,7 @@ export function EquipmentPage({
   const current = workspace.equipment.find((x) => x.id === selected) ?? null;
   const canManage =
     workspace.viewer.role === "owner" || workspace.viewer.role === "manager";
+  const adding = canManage && !current && params.get("new") === "1";
   return (
     <section className="page equipment-page">
       <header className="equipment-heading">
@@ -108,10 +113,7 @@ export function EquipmentPage({
         {canManage && (
           <button
             className="primary-action"
-            onClick={() => {
-              setAdding(true);
-              setSelected(null);
-            }}
+            onClick={addMachine}
           >
             Add machine
           </button>
@@ -120,25 +122,27 @@ export function EquipmentPage({
       <Notice error={error} />
       <SaveReceipt state={receipt} />
       <NeedsAttentionList module="equipment_tasks" queueKey={attentionQueueKey} onChanged={reload} />
-      {adding && canManage && (
+      {adding && (
         <EquipmentForm
           repository={repository}
           equipment={null}
           done={() => {
-            setAdding(false);
+            showMachines();
             void reload();
           }}
-          cancel={() => setAdding(false)}
+          cancel={showMachines}
         />
       )}
       {current && (
         <EquipmentDetail
+          key={current.id}
           repository={repository}
           workspace={workspace}
           equipment={current}
+          serviceId={params.get("service")}
           close={(receiptId) => {
             if (receiptId) setLastReceiptId(receiptId);
-            setSelected(null);
+            showMachines();
             void reload();
           }}
         />
@@ -146,8 +150,8 @@ export function EquipmentPage({
       {!current && !adding && (
         <EquipmentCards
           workspace={workspace}
-          choose={setSelected}
-          onAdd={canManage ? () => setAdding(true) : undefined}
+          choose={(id) => navigate(`/equipment?machine=${id}`)}
+          onAdd={canManage ? addMachine : undefined}
         />
       )}
     </section>
@@ -393,17 +397,20 @@ function EquipmentDetail({
   repository,
   workspace,
   equipment,
+  serviceId,
   close,
 }: {
   repository: EquipmentTasksRepository;
   workspace: EquipmentTasksWorkspace;
   equipment: Equipment;
+  serviceId: string | null;
   close: (receiptId?: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [operationalIntegrityReady, setOperationalIntegrityReady] = useState(false);
   const equipmentLock = useRef(createSubmitLock());
+  const serviceWork = useRef<HTMLInputElement>(null);
   useEffect(() => { void (repository.getOperationalIntegrityCapability?.() ?? Promise.resolve(false)).then(setOperationalIntegrityReady).catch(() => setOperationalIntegrityReady(false)); }, [repository]);
   const canManage =
     workspace.viewer.role === "owner" || workspace.viewer.role === "manager";
@@ -624,7 +631,7 @@ function EquipmentDetail({
         <section>
           <h3>Service reminders</h3>
           {intervals.map((x) => (
-            <div className="list-row" key={x.id}>
+            <div className="list-row service-reminder" key={x.id} tabIndex={-1} ref={x.id === serviceId ? focusReminder : undefined}>
               <span>
                 <b>{x.name}</b> ·{" "}
                 {x.every_meter
@@ -634,6 +641,10 @@ function EquipmentDetail({
                 {x.every_months ? `every ${x.every_months} months` : ""}
               </span>
               {due.has(x.id) && <em className="due-chip">Due</em>}
+              {x.id === serviceId && <button className="secondary-action" type="button" onClick={() => {
+                serviceWork.current?.focus({ preventScroll: true });
+                serviceWork.current?.scrollIntoView({ block: "center" });
+              }}>Go to service log</button>}
               {canManage && (
                 <button
                   className="danger-action"
@@ -666,7 +677,7 @@ function EquipmentDetail({
         </section>
       </div>
       <section className="service-log">
-        <h3>Log service</h3>
+        <h3>Log service for {equipment.name}</h3>
         <form className="equipment-form" onSubmit={log}>
           <label>
             Date
@@ -674,7 +685,7 @@ function EquipmentDetail({
           </label>
           <label>
             Work performed
-            <input name="work" required />
+            <input ref={serviceWork} name="work" required />
           </label>
           <label>
             Parts
@@ -779,7 +790,10 @@ export function TasksPage({
   const location = useLocation();
   const [filter, setFilter] = useState<TaskBoardFilter>(null);
   // A Today "Task" tile arrives with a record intent: open the new-task form at once, exactly as the Add task button would.
-  const [adding, setAdding] = useState(() => parseTodayRecordIntent(location.state)?.record === "task");
+  const [adding, setAdding] = useState(false);
+  useEffect(() => {
+    if (parseTodayRecordIntent(location.state)?.record === "task") setAdding(true);
+  }, [location.key]);
   const [editing, setEditing] = useState<FarmTask | null>(null);
   const [lastReceiptId, setLastReceiptId] = useState<string | null>(null);
   const receipt = useSaveReceipt(lastReceiptId);
@@ -796,6 +810,7 @@ export function TasksPage({
       </section>
     );
   const currentId = workspace.viewer.user_id;
+  const targetId = new URLSearchParams(location.search).get("task");
   const shown = filterTasksForBoard(workspace.tasks, currentId, filter);
   return (
     <section className="page tasks-page">
@@ -824,6 +839,7 @@ export function TasksPage({
       />
       {(adding || editing) && (
         <TaskForm
+          key={editing?.id ?? "new"}
           repository={repository}
           workspace={workspace}
           task={editing}
@@ -843,6 +859,7 @@ export function TasksPage({
         {(["todo", "doing", "done"] as TaskStatus[]).map((status) => (
           <TaskColumn
             key={status}
+            targetId={targetId}
             status={status}
             tasks={shown.filter((x) => x.status === status)}
             workspace={workspace}
@@ -888,6 +905,7 @@ function Kpis({
     <div className="task-kpis">
       {items.map(([key, label, value]) => (
         <button
+          aria-pressed={filter === key}
           className={filter === key ? "active" : ""}
           key={key}
           onClick={() => set(filter === key ? null : key)}
@@ -900,6 +918,7 @@ function Kpis({
   );
 }
 function TaskColumn({
+  targetId,
   status,
   tasks,
   workspace,
@@ -908,6 +927,7 @@ function TaskColumn({
   edit,
   selectReceipt,
 }: {
+  targetId: string | null;
   status: TaskStatus;
   tasks: FarmTask[];
   workspace: EquipmentTasksWorkspace;
@@ -993,6 +1013,8 @@ function TaskColumn({
             <article
               className={`task-card ${severity}${programCard.trackerOwned ? " program-task" : ""}`}
               key={task.id}
+              tabIndex={-1}
+              ref={task.id === targetId ? focusReminder : undefined}
             >
               {programHref ? (
                 <button
@@ -1019,7 +1041,7 @@ function TaskColumn({
                   </button>
                 )}
                 {machine && (
-                  <button onClick={() => navigate("/equipment")}>
+                  <button onClick={() => navigate(`/equipment?machine=${machine.id}`)}>
                     {machine.name}
                   </button>
                 )}
@@ -1160,7 +1182,7 @@ function TaskForm({
       <h2>{task ? "Edit task" : "Add task"}</h2>
       <label className="wide">
         Task
-        <input name="title" defaultValue={task?.title} required />
+        <input autoFocus name="title" defaultValue={task?.title} required />
       </label>
       <label className="wide">
         Details

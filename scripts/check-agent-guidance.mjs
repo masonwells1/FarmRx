@@ -35,7 +35,7 @@ export function validateGuidanceText({ agents, claude, development, delivery }) 
     if (claude.includes(duplicatedDetail)) failures.push(`CLAUDE.md: duplicates shared or task-specific detail (${duplicatedDetail})`)
   }
 
-  for (const phrase of ['fewest moving parts', '18px base', 'Row Level Security', 'expected_bushels', 'npx tsc -b --force']) {
+  for (const phrase of ['fewest moving parts', '16px base for content and form controls', 'tap targets at least 48px', 'Row Level Security', 'expected_bushels', 'npx tsc -b --force']) {
     requireText(failures, 'docs/agent-development-guide.md', development, phrase, `missing development invariant: ${phrase}`)
   }
   for (const phrase of ['may push a feature branch and manage its pull request without asking', 'READY FOR APPROVAL', 'Foundation and Vercel', '--match-head-commit <sha>', 'Freeze the candidate and record its exact head SHA']) {

@@ -7,7 +7,7 @@ winning option's spec replaces the "direction-dependent" notes after Mason picks
 
 | Kind | Style | Use |
 |---|---|---|
-| Primary | Solid `CRX_GREEN`, white text, bold, radius 9-10px, 52px tall | The one main action per screen ("+ Add field") |
+| Primary | Solid `DEEP_GREEN`, white text, bold, rounded, at least 48px tall | The one main action per screen ("+ Add field") |
 | Secondary | 2px `DEEP_GREEN` border, green text on white | Supporting actions ("Edit", "Export") |
 | Text action | Underlined `DEEP_GREEN`, bold | Inline, low-stakes ("Mark read") |
 | Danger | `WARN_RED` text, never solid red fill unless confirming a delete | Destructive |
@@ -27,7 +27,7 @@ The signature tank-label element. Label on top, huge number, unit below.
 
 ## Cards
 
-- Radius 16px (`--radius`), 1px `HAIRLINE` border, white surface on the cream page.
+- Radius 14px (`--radius`), 1px `HAIRLINE` border, white surface on the cream page.
 - Shadows: CRX Manager's soft pair (`--shadow-card` resting, `--shadow-card-hover`).
 - **Card headers (final):** plain charcoal text (21px, weight 600) with a hairline
   border-bottom. The old full-width green header bars are retired; green bars now appear

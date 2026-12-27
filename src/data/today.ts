@@ -151,7 +151,7 @@ export function todayNextUp(input: { profile: FarmAccessProfile; today: string; 
       const overdue = amount > 0
       const unit = due.reason === 'meter' ? (machine.meter_unit === 'miles' ? 'mile' : 'hour') : 'day'
       const badge = !overdue ? 'Due now' : amount < 1 ? `Less than 1 ${unit} over` : `${plural(Math.round(amount), unit)} over`
-      items.push({ id: `service:${due.interval_id}`, kind: 'service', title: overdue ? 'Service overdue' : 'Service due', detail: `${machine.name} · ${interval.name}`, badge, urgency: overdue ? 'overdue' : 'due', to: '/equipment' })
+      items.push({ id: `service:${due.interval_id}`, kind: 'service', title: overdue ? 'Service overdue' : 'Service due', detail: `${machine.name} · ${interval.name}`, badge, urgency: overdue ? 'overdue' : 'due', to: `/equipment?machine=${machine.id}&service=${interval.id}` })
       shownServiceIntervalIds.add(due.interval_id)
     }
   }
@@ -167,7 +167,7 @@ export function todayNextUp(input: { profile: FarmAccessProfile; today: string; 
     for (const task of due) {
       const dueOn = dueOnOf(task)!
       const overdue = dueOn < today
-      items.push({ id: `task:${task.id}`, kind: 'task', title: overdue ? 'Task overdue' : 'Task due today', detail: task.title, badge: overdue ? `${plural(daysBetween(dueOn, today), 'day')} late` : null, urgency: overdue ? 'overdue' : 'due', to: '/tasks' })
+      items.push({ id: `task:${task.id}`, kind: 'task', title: overdue ? 'Task overdue' : 'Task due today', detail: task.title, badge: overdue ? `${plural(daysBetween(dueOn, today), 'day')} late` : null, urgency: overdue ? 'overdue' : 'due', to: `/tasks?task=${task.id}` })
     }
   }
   if (notifications) {
@@ -189,7 +189,7 @@ export function todayNextUp(input: { profile: FarmAccessProfile; today: string; 
   if (inventory && canAccessFarmModule(profile, 'inventory')) {
     const onHand = new Map(inventory.on_hand.map((row) => [row.product_id, row.quantity]))
     const low = inventory.products.filter((product) => product.is_active && isLowOnHand(onHand.get(product.id) ?? 0)).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
-    for (const product of low) { const left = onHand.get(product.id) ?? 0; items.push({ id: `low_inventory:${product.id}`, kind: 'low_inventory', title: 'Low inventory', detail: product.name, badge: `${quantity.format(left)} ${unitLabels[product.inventory_unit] ?? product.inventory_unit} left`, urgency: 'due', to: '/inventory' }) }
+    for (const product of low) { const left = onHand.get(product.id) ?? 0; items.push({ id: `low_inventory:${product.id}`, kind: 'low_inventory', title: 'Low inventory', detail: product.name, badge: `${quantity.format(left)} ${unitLabels[product.inventory_unit] ?? product.inventory_unit} left`, urgency: 'due', to: `/inventory?product=${product.id}` }) }
   }
   return items.sort((a, b) => urgencyOrder[a.urgency] - urgencyOrder[b.urgency])
 }

@@ -88,9 +88,9 @@ export function BankerReport({ workspace, budget, onClose }: { workspace: Profit
 
       <section aria-label="Costs per acre">
         <h2>Costs per acre</h2>
-        <table>
+        <table className="phone-stack">
           <thead><tr><th>Cost</th><th>Category</th><th className="numeric">$ / acre</th><th className="numeric">Bushels to cover</th></tr></thead>
-          <tbody>{costs.map((line) => <tr key={line.id}><td>{line.name}</td><td>{categoryLabels[line.category] ?? line.category}</td><td className="numeric">{money.format(line.amount_per_acre)}</td><td className="numeric">{decimal.format(line.amount_per_acre / budget.expected_price_per_bushel)} bu</td></tr>)}</tbody>
+          <tbody>{costs.map((line) => <tr key={line.id}><td data-label="Cost">{line.name}</td><td data-label="Category">{categoryLabels[line.category] ?? line.category}</td><td data-label="Dollars per acre" className="numeric">{money.format(line.amount_per_acre)}</td><td data-label="Bushels to cover" className="numeric">{decimal.format(line.amount_per_acre / budget.expected_price_per_bushel)} bu</td></tr>)}</tbody>
         </table>
         <div className="report-total-bar"><span>Total cost / acre</span><strong>{money.format(costsPerAcre)}</strong></div>
       </section>
@@ -98,9 +98,9 @@ export function BankerReport({ workspace, budget, onClose }: { workspace: Profit
       {rows.length > 0 && <section aria-label="By field">
         <h2>By field</h2>
         <p className="report-note">Each field's own land cost replaces the budget's land line: cash or flex rent, the landlord's crop-share value, or $0 for owned ground.</p>
-        <table>
+        <table className="phone-stack">
           <thead><tr><th>Field</th><th className="numeric">Acres</th><th className="numeric">Yield (bu/ac)</th><th className="numeric">Price ($/bu)</th><th className="numeric">Cost / ac</th><th className="numeric">Net / ac</th><th className="numeric">Total net</th></tr></thead>
-          <tbody>{rows.map((row, index) => <tr key={`${row.field.id}-${index}`}><td>{row.field.name}{row.blockedReason && <small className="report-note settlement-block">{row.blockedReason}</small>}</td><td className="numeric">{decimal.format(row.acres)}</td><td className="numeric">{row.blockedReason ? 'Unavailable' : decimal.format(row.yieldPerAcre)}</td><td className="numeric">{row.blockedReason ? 'Unavailable' : money.format(row.price)}</td><td className="numeric">{row.costPerAcre === null ? 'Unavailable' : money.format(row.costPerAcre)}</td><td className={`numeric${row.netPerAcre !== null && row.netPerAcre < 0 ? ' negative' : ''}`}>{row.netPerAcre === null ? 'Unavailable' : money.format(row.netPerAcre)}</td><td className={`numeric${row.netPerAcre !== null && row.netPerAcre < 0 ? ' negative' : ''}`}>{row.netPerAcre === null ? 'Unavailable' : money.format(row.netPerAcre * row.acres)}</td></tr>)}</tbody>
+          <tbody>{rows.map((row, index) => <tr key={`${row.field.id}-${index}`}><td data-label="Field">{row.field.name}{row.blockedReason && <small className="report-note settlement-block">{row.blockedReason}</small>}</td><td data-label="Acres" className="numeric">{decimal.format(row.acres)}</td><td data-label="Yield (bu/ac)" className="numeric">{row.blockedReason ? 'Unavailable' : decimal.format(row.yieldPerAcre)}</td><td data-label="Price ($/bu)" className="numeric">{row.blockedReason ? 'Unavailable' : money.format(row.price)}</td><td data-label="Cost per acre" className="numeric">{row.costPerAcre === null ? 'Unavailable' : money.format(row.costPerAcre)}</td><td data-label="Net per acre" className={`numeric${row.netPerAcre !== null && row.netPerAcre < 0 ? ' negative' : ''}`}>{row.netPerAcre === null ? 'Unavailable' : money.format(row.netPerAcre)}</td><td data-label="Total net" className={`numeric${row.netPerAcre !== null && row.netPerAcre < 0 ? ' negative' : ''}`}>{row.netPerAcre === null ? 'Unavailable' : money.format(row.netPerAcre * row.acres)}</td></tr>)}</tbody>
         </table>
         <div className="report-total-bar"><span>Projected net across {decimal.format(totalAcres)} allocated acres</span><strong className={totalNet < 0 ? 'negative' : ''}>{money.format(totalNet)}</strong></div>
       </section>}

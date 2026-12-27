@@ -1,16 +1,19 @@
-.grain-settlements { display: grid; gap: 18px; padding: 20px; color: var(--charcoal); }
+.contracts-title { display: flex; align-items: center; flex-wrap: wrap; gap: 0 16px; }
+.contracts-title a { display: inline-flex; align-items: center; min-height: 48px; color: var(--deep-green); font-weight: 600; }
+.grain-settlements { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 16px; container-type: inline-size; overflow-wrap: anywhere; color: var(--charcoal); }
 .grain-settlements > header h2, .grain-settlements h3 { margin: 0; color: var(--deep-green); }
 .grain-settlements > header p { margin: 6px 0 0; color: var(--matte-gray); }
 .grain-settlement-summary { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin: 0; }
-.grain-settlement-summary > div { padding: 12px; border: 1px solid var(--hairline); border-radius: 8px; background: #fff; }
+.grain-settlement-summary > div { padding: 10px; border: 1px solid var(--hairline); border-radius: 8px; background: #fff; }
 .grain-settlement-summary dt { color: var(--matte-gray); font-size: 14px; font-weight: 700; }
-.grain-settlement-summary dd { margin: 4px 0 0; font-size: 20px; font-weight: 700; }
+.grain-settlement-summary dd { margin: 4px 0 0; font-size: 18px; font-weight: 700; }
 .grain-settlement-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.grain-settlement-grid > section { min-width: 0; padding: 16px; border: 1px solid var(--hairline); border-radius: 8px; background: #fff; }
+.grain-settlement-grid > section { min-width: 0; padding: 12px; border: 1px solid var(--hairline); border-radius: var(--radius); background: #fff; }
+.grain-settlement-grid summary { min-height: 48px; padding: 12px 0; color: var(--deep-green); font-weight: 700; cursor: pointer; }
 .grain-settlement-grid form { display: grid; gap: 12px; margin-top: 12px; }
-.grain-settlement-grid label { display: grid; gap: 5px; font-weight: 700; }
-.grain-settlement-grid input, .grain-settlement-grid select { width: 100%; min-height: 42px; padding: 8px 10px; border: 1px solid var(--hairline); border-radius: 5px; color: var(--charcoal); background: #fff; font: inherit; }
-.grain-settlement-grid button { justify-self: start; min-height: 42px; padding: 8px 16px; border: 0; border-radius: 5px; color: #fff; background: var(--deep-green); font: inherit; font-weight: 700; cursor: pointer; }
+.grain-settlement-grid label { display: grid; min-width: 0; gap: 5px; font-weight: 600; }
+.grain-settlement-grid input, .grain-settlement-grid select { width: 100%; min-height: 48px; padding: 8px; border: 1px solid #a7b6ae; border-radius: 9px; color: var(--charcoal); background: #fff; font: inherit; }
+.grain-settlement-grid button { justify-self: start; min-height: 48px; padding: 8px 16px; border: 0; border-radius: 12px; color: #fff; background: var(--deep-green); font: inherit; font-weight: 700; cursor: pointer; }
 .grain-settlement-grid button:disabled { opacity: .55; cursor: not-allowed; }
 .grain-settlement-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .grain-settlement-grid ul { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
@@ -23,4 +26,15 @@
 .grain-settlement-history th { color: var(--matte-gray); }
 .grain-settlement-error { margin: 0; padding: 10px 12px; border-radius: 5px; color: #812323; background: #fff0ef; }
 .grain-settlement-note { color: var(--matte-gray); }
-@media (max-width: 800px) { .grain-settlement-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }.grain-settlement-grid { grid-template-columns: 1fr; }.grain-settlement-grid li { grid-template-columns: 1fr; gap: 3px; } }
+@media (max-width: 767px) { .grain-settlements { padding: 0; } }
+@container (max-width: 720px) {
+  .grain-settlement-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; overflow: hidden; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--hairline); }
+  .grain-settlement-summary > div { border: 0; border-radius: 0; }
+  .grain-settlement-summary > div:last-child { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .grain-settlement-summary > div:last-child dd { margin: 0; }
+  .grain-settlement-grid { grid-template-columns: minmax(0, 1fr); }
+  .grain-settlement-grid li { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+}
+@container (max-width: 340px) {
+  .grain-settlement-fields { grid-template-columns: minmax(0, 1fr); }
+}

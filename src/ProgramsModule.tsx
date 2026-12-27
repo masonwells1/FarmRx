@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { confirmDialog, promptDialog } from "./components/ConfirmDialog";
-import { useNavigate, useSearchParams } from "react-router";
+import { focusReminder } from "./lib/focusReminder";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 import {
   canEditPrograms,
   canonicalProgramInventoryProduct,
@@ -73,6 +74,7 @@ export function ProgramsPage({
   generateDueItems?: () => Promise<unknown>;
 }) {
   const [searchParams] = useSearchParams();
+  const location = useLocation();
   const navigate = useNavigate();
   const [programs, setPrograms] = useState<Program[]>([]);
   const [assignments, setAssignments] = useState<ProgramAssignment[]>([]);
@@ -93,6 +95,9 @@ export function ProgramsPage({
   const [view, setView] = useState<"templates" | "assign" | "progress">(() =>
     searchParams.has("pass") ? "progress" : "templates",
   );
+  useEffect(() => {
+    if (searchParams.has("pass")) setView("progress");
+  }, [location.key]);
   const reload = async () => {
     setLoading(true);
     try {
@@ -189,20 +194,23 @@ export function ProgramsPage({
               run: startNewProgram,
             };
   const tabs = (
-    <div className="program-tabs" role="tablist">
+    <div className="program-tabs" role="group" aria-label="Program sections">
       <button
+        aria-pressed={view === "templates"}
         className={view === "templates" ? "selected" : ""}
         onClick={() => setView("templates")}
       >
         My programs
       </button>
       <button
+        aria-pressed={view === "assign"}
         className={view === "assign" ? "selected" : ""}
         onClick={() => setView("assign")}
       >
         Assign to fields
       </button>
       <button
+        aria-pressed={view === "progress"}
         className={view === "progress" ? "selected" : ""}
         onClick={() => setView("progress")}
       >
@@ -242,6 +250,9 @@ export function ProgramsPage({
         </header>
         {tabs}
         {error && <p className="form-error">{error}</p>}
+        {searchParams.has("pass") && !assignments.some((a) => a.passes.some((pass) => pass.id === searchParams.get("pass"))) && (
+          <p role="status">This pass isn’t on your current list. Check the farm and season, or choose another pass below.</p>
+        )}
         <SeasonTracker
           assignments={assignments}
           programs={programs}
@@ -1605,6 +1616,7 @@ function TrackerPass({
   onChanged: () => Promise<void>;
   onError: (value: string) => void;
 }) {
+  const [params] = useSearchParams();
   const [mode, setMode] = useState<"apply" | "skip" | "reschedule" | null>(
     null,
   );
@@ -1745,7 +1757,7 @@ function TrackerPass({
     }
   }
   return (
-    <section className="tracker-pass">
+    <section className="tracker-pass" tabIndex={-1} ref={params.get("pass") === pass.id ? focusReminder : undefined}>
       <header>
         <div>
           <h4>

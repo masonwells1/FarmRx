@@ -234,8 +234,6 @@ function CropYearReconciliation({ workspace, services, canManageFarm, onSaved }:
               <td>{commodityLabel(movement.commodity_id)}</td>
               <td>{movement.direction === "in" ? "In" : "Out"} {movement.bushels.toLocaleString()} bu</td>
               <td>
-                {/* aria-label rather than a hidden label: the repo's `sr-only` class is used in
-                    places but is not defined in any stylesheet, so text relying on it is visible. */}
                 <select aria-label={`Crop year for the ${movement.occurred_on} movement`} value={picked[movement.id] ?? ""} onChange={(event) => setPicked((current) => ({ ...current, [movement.id]: event.target.value }))}>
                   <option value="">Pick a year</option>
                   {years.map((year) => <option key={year} value={year}>{year}</option>)}
@@ -490,7 +488,9 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
   const rawTab = location.pathname.split("/")[2] ?? "";
   // A Today "Grain delivery" tile arrives with a record intent: the contracts tab opens in delivery mode, with the new-sale form
   // set aside so the only entry offered is the delivered bushels on an existing contract.
-  const [deliveryIntent, setDeliveryIntent] = useState(() => parseTodayRecordIntent(location.state)?.record === "grain_delivery");
+  const requestedDelivery = parseTodayRecordIntent(location.state)?.record === "grain_delivery";
+  const [dismissedDelivery, setDismissedDelivery] = useState<string | null>(null);
+  const deliveryIntent = requestedDelivery && location.key !== dismissedDelivery;
   // Today's grain line arrives with the estimate it summarized, so the Overview opens on that estimate and shows the same numbers.
   const [lineEstimateId] = useState(() => parseTodayGrainLineIntent(location.state)?.estimateId ?? null);
   const tabPath = [
@@ -1263,7 +1263,10 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
         <section className="grain-section contracts-card">
           <div className="section-heading">
             <div>
-              <h2>Contracts</h2>
+              <div className="contracts-title">
+                <h2>Contracts</h2>
+                {workspace.capabilities?.grain_settlements && <a href="#grain-settlements-title">Settlements</a>}
+              </div>
               {deliveryIntent && <p>Record the bushels delivered on a contract.</p>}
             </div>
             <SaveReceipt state={receipt} />
@@ -1287,7 +1290,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
             <p className="panel-note contracts-next-year">To sell the {missingCropYear} crop, add it in <Link to="/fields">Fields</Link>, then set its expected yield on <Link to="/grain">Overview</Link>. It will then appear here.</p>
           )}
           {/* A member who may only view gets no write controls here, only this sentence: every sale or delivery they tried would be refused. */}
-          {!canWriteSettings ? <p className="panel-note contracts-read-only">You can view contracts. Ask the farm owner to record sales or deliveries.</p> : deliveryIntent ? <div className="grain-delivery-intent" role="status"><div><strong>Recording a grain delivery</strong><p>Pick the crop and year above, then the contract below, and enter the delivered bushels. Nothing is written until you tap Record delivery.</p><p>Hauling a truck out of a bin? <Link to="/grain/loads">Record it as a load</Link> instead. It takes the grain out of the bin and records the delivery in one step.</p></div><button className="secondary-action" type="button" onClick={() => setDeliveryIntent(false)}>Record a sale instead</button></div> : <ContractEntry
+          {!canWriteSettings ? <p className="panel-note contracts-read-only">You can view contracts. Ask the farm owner to record sales or deliveries.</p> : deliveryIntent ? <div className="grain-delivery-intent" role="status"><div><strong>Recording a grain delivery</strong><p>Pick the crop and year above, then the contract below, and enter the delivered bushels. Nothing is written until you tap Record delivery.</p><p>Hauling a truck out of a bin? <Link to="/grain/loads">Record it as a load</Link> instead. It takes the grain out of the bin and records the delivery in one step.</p></div><button className="secondary-action" type="button" onClick={() => setDismissedDelivery(location.key)}>Record a sale instead</button></div> : <ContractEntry
             // GL-3a made the crop and year picker permanent on this tab, which introduced a way to save a
             // contract under the wrong scope: React reused this form across a scope change, so a draft
             // typed for 2026 kept its delivery window while the save spread the newly chosen 2027 scope.
