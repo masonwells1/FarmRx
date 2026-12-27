@@ -416,14 +416,17 @@ export class MockGrainRepository implements GrainRepository {
   }
   async saveSettlement(value: import('./grain').GrainSettlement) {
     const workspace = await load(this.fieldsRepository); const rows = workspace.grain_settlements ?? []
-    const existing = rows.find((row) => row.id === value.id); if (existing) { if (JSON.stringify(existing) === JSON.stringify(value)) return existing; throw new Error('FARM_RX_SETTLEMENT_ID_REUSED') }
-    if ((value.grain_load_id === null) === (value.grain_contract_delivery_id === null)) throw new Error('Choose one sale or contract delivery.')
-    const sourceLoad = value.grain_load_id ? workspace.grain_loads.find((row) => row.id === value.grain_load_id && row.voided_at === null && (row.sale_kind === 'sale' || row.sale_kind === 'delayed_pricing')) : null
-    const sourceDelivery = value.grain_contract_delivery_id ? workspace.grain_contract_deliveries.find((row) => row.id === value.grain_contract_delivery_id) : null
-    if (sourceLoad && (sourceLoad.destination_kind !== 'buyer' || (sourceLoad.sale_kind !== 'sale' && sourceLoad.sale_kind !== 'delayed_pricing'))) throw new Error('Only a buyer sale can be settled here.')
-    const used = rows.filter((row) => row.grain_load_id === value.grain_load_id && value.grain_load_id !== null || row.grain_contract_delivery_id === value.grain_contract_delivery_id && value.grain_contract_delivery_id !== null).reduce((sum,row)=>sum+row.wet_bushels,0)
+    const existing = rows.find((row) => row.id === value.id)
+    const same = (row: import('./grain').GrainSettlement) => row.farm_id === value.farm_id && row.grain_load_id === value.grain_load_id && row.grain_contract_delivery_id === value.grain_contract_delivery_id && row.settled_on === value.settled_on && row.wet_bushels === value.wet_bushels && row.dry_bushels === value.dry_bushels && row.paid_bushels === value.paid_bushels && row.price_dollars_per_bu === value.price_dollars_per_bu && row.checkoff_cents === value.checkoff_cents && row.discounts_cents === value.discounts_cents && row.payment_due_on === value.payment_due_on && row.note === value.note
+    if (existing) { if (same(existing)) return existing; throw new Error('FARM_RX_SETTLEMENT_ID_REUSED') }
+    if (value.farm_id !== workspace.fields.farm.id || ((value.grain_load_id === null) === (value.grain_contract_delivery_id === null))) throw new Error('Choose one delivered source on this farm.')
+    const sourceLoad = value.grain_load_id ? workspace.grain_loads.find((row) => row.farm_id === value.farm_id && row.id === value.grain_load_id && row.voided_at === null && row.destination_kind === 'buyer' && (row.sale_kind === 'sale' || row.sale_kind === 'delayed_pricing')) : null
+    const sourceDelivery = value.grain_contract_delivery_id ? workspace.grain_contract_deliveries.find((row) => row.farm_id === value.farm_id && row.id === value.grain_contract_delivery_id) : null
+    const used = rows.filter((row) => value.grain_load_id !== null && row.grain_load_id === value.grain_load_id || value.grain_contract_delivery_id !== null && row.grain_contract_delivery_id === value.grain_contract_delivery_id).reduce((sum, row) => sum + row.wet_bushels, 0)
     const limit = sourceLoad?.net_bushels ?? sourceDelivery?.bushels
-    if ((!sourceLoad && !sourceDelivery) || limit === undefined || used + value.wet_bushels > limit + 0.000001 || value.dry_bushels > value.wet_bushels || value.paid_bushels > value.dry_bushels) throw new Error('Settlement is over the remaining delivered bushels.')
+    const validBushels = [value.wet_bushels, value.dry_bushels, value.paid_bushels].every((amount) => Number.isFinite(amount) && Math.round(amount * 100) / 100 === amount)
+    const validDeductions = Number.isSafeInteger(value.checkoff_cents) && Number.isSafeInteger(value.discounts_cents) && value.checkoff_cents >= 0 && value.discounts_cents >= 0
+    if ((!sourceLoad && !sourceDelivery) || limit === undefined || !validBushels || value.wet_bushels <= 0 || value.dry_bushels <= 0 || value.paid_bushels < 0 || value.dry_bushels > value.wet_bushels || value.paid_bushels > value.dry_bushels || used + value.wet_bushels > limit + 0.000001 || !validDeductions) throw new Error('Check the settlement amounts and remaining delivered bushels.')
     const gross = settlementGross(value.paid_bushels, value.price_dollars_per_bu)
     const saved = { ...value, shrink_bushels: Math.round((value.wet_bushels - value.dry_bushels) * 100) / 100, gross_cents: gross, net_cents: gross - value.checkoff_cents - value.discounts_cents }
     if (saved.net_cents < 0) throw new Error('Deductions cannot exceed the settlement.')
@@ -431,9 +434,12 @@ export class MockGrainRepository implements GrainRepository {
   }
   async saveSettlementPayment(value: import('./grain').GrainSettlementPayment) {
     const workspace = await load(this.fieldsRepository); const rows = workspace.grain_settlement_payments ?? []; const settlements = workspace.grain_settlements ?? []
-    const existing = rows.find((row) => row.id === value.id); if (existing) { if (JSON.stringify(existing) === JSON.stringify(value)) return existing; throw new Error('FARM_RX_PAYMENT_ID_REUSED') }
-    const settlement = settlements.find((row) => row.id === value.grain_settlement_id); const paid = rows.filter((row)=>row.grain_settlement_id===value.grain_settlement_id).reduce((sum,row)=>sum+row.amount_cents,0)
-    if (!settlement || paid + value.amount_cents > settlement.net_cents) throw new Error('Payment exceeds the settlement balance.')
+    const existing = rows.find((row) => row.id === value.id)
+    const same = (row: import('./grain').GrainSettlementPayment) => row.farm_id === value.farm_id && row.grain_settlement_id === value.grain_settlement_id && row.paid_on === value.paid_on && row.amount_cents === value.amount_cents && row.payment_kind === value.payment_kind && row.note === value.note
+    if (existing) { if (same(existing)) return existing; throw new Error('FARM_RX_PAYMENT_ID_REUSED') }
+    const settlement = settlements.find((row) => row.farm_id === value.farm_id && row.id === value.grain_settlement_id)
+    const paid = rows.filter((row) => row.farm_id === value.farm_id && row.grain_settlement_id === value.grain_settlement_id).reduce((sum, row) => sum + row.amount_cents, 0)
+    if (value.farm_id !== workspace.fields.farm.id || !settlement || !Number.isSafeInteger(value.amount_cents) || value.amount_cents <= 0 || (value.payment_kind !== 'advance' && value.payment_kind !== 'payment') || paid + value.amount_cents > settlement.net_cents) throw new Error('Payment exceeds the settlement balance or has invalid details.')
     const saved = { ...value }; persist({ ...grainSlice(workspace), grain_settlement_payments: [saved, ...rows] }); return saved
   }
   async voidLoad(loadId: string, reason: string): Promise<LoadVoidResult> {
