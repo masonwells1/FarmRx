@@ -2146,7 +2146,7 @@ export function BudgetInputCostBuilder({
         return {
           category: "seed" as const,
           cents,
-          detail: `${decimal.format(input.plantingPopulationPerAcre)} seeds/ac × ${decimal.format(input.seedsPerBag)} seeds/bag at ${money.format(input.pricePerBag)}/bag`,
+          detail: `${decimal.format(input.plantingPopulationPerAcre)} seeds/ac ÷ ${decimal.format(input.seedsPerBag)} seeds/bag × ${money.format(input.pricePerBag)}/bag`,
         };
       }
       if (kind === "fertilizer") {

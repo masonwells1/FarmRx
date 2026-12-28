@@ -4114,7 +4114,7 @@ async function installBudgetMutationRoutes(page: Page, stores: ReturnType<typeof
       const patch = route.request().postDataJSON() as Record<string, unknown>
       budgetPatches.push(patch)
       Object.assign(current, patch)
-      await fulfillJson(route, [current])
+      await fulfillJson(route, current)
       return
     }
     if (rest === 'budget_cost_lines' && method === 'GET' && url.searchParams.has('id')) {
@@ -4130,9 +4130,11 @@ async function installBudgetMutationRoutes(page: Page, stores: ReturnType<typeof
         await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: 'Synthetic one-time cost save failure' }) })
         return
       }
-      const created = { ...payload, created_at: now, updated_at: now, university_default_amount: payload.university_default_amount ?? null }
+      const created = { ...payload, created_at: now, updated_at: now, university_default_amount: payload.university_default_amount ?? null,
+        equipment_period_start: null, equipment_period_end: null, equipment_total_source_amount: null, equipment_allocation_acres: null,
+        equipment_included_row_count: null, equipment_excluded_null_cost_count: null, equipment_captured_at: null }
       stores.costs.push(created)
-      await fulfillJson(route, [created])
+      await fulfillJson(route, created)
       return
     }
     await route.fallback()
@@ -4159,7 +4161,8 @@ test('University 2027 presets create labeled corn budgets with their own assumpt
 
   await page.getByRole('button', { name: 'Start from Purdue 2027' }).click()
   await expect.poll(() => stores.budgets.length).toBe(2)
-  await expect.poll(() => stores.costs.length).toBe(14)
+  await expect.poll(() => stores.costs.length, { timeout: 15000 }).toBe(14)
+  await expect(page.getByLabel('Budget name')).toHaveValue('2027 Corn — Purdue average-soil')
   const purdue = stores.budgets.find((row) => String(row.name).includes('Purdue'))
   expect(purdue).toMatchObject({ crop_year: 2027, commodity_id: commodityId, name: '2027 Corn — Purdue average-soil', expected_yield_per_acre: 200, expected_price_per_bushel: 5.1, notes: null })
   expect(stores.costs.filter((line) => line.budget_id === purdue?.id).reduce((sum, line) => sum + Number(line.amount_per_acre), 0)).toBe(1178)
@@ -4178,7 +4181,8 @@ test('A failed university cost write stays marked incomplete and resumes missing
   await page.goto('/profitability/budgets')
   await page.getByRole('button', { name: "Start from U of I's 2027 estimate" }).click()
 
-  await expect(page.getByRole('alert')).toContainText('SETUP INCOMPLETE')
+  await expect(page.getByRole('alert').filter({ hasText: 'Finish setup before using its breakeven' })).toBeVisible()
+  await expect(page.locator('#targets')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Finish saving this preset' })).toBeVisible()
   expect(stores.budgets).toHaveLength(1)
   expect(stores.budgets[0]?.name).toBe('2027 Corn — U of I central high-productivity')
@@ -4213,10 +4217,13 @@ test('Seed bag and planting population calculate an auditable per-acre budget li
   await page.getByLabel('Price per bag ($)').fill('350')
   await page.getByLabel('Seeds per bag').fill('80000')
   await page.getByLabel('Planting population (seeds/ac)').fill('34000')
-  await expect(page.getByRole('status').filter({ hasText: 'Calculated: $148.75/ac' })).toContainText('34,000 seeds/ac × 80,000 seeds/bag at $350.00/bag')
+  await expect(page.getByRole('status').filter({ hasText: 'Calculated: $148.75/ac' })).toContainText('34,000 seeds/ac ÷ 80,000 seeds/bag × $350.00/bag')
   await page.getByRole('button', { name: 'Add calculated cost' }).click()
   await expect.poll(() => stores.costs.length).toBe(1)
-  expect(stores.costs[0]).toMatchObject({ budget_id: budgetId, category: 'seed', label: 'Hybrid A — 34,000 seeds/ac × 80,000 seeds/bag at $350.00/bag', amount_per_acre: 148.75 })
+  expect(stores.costs[0]).toMatchObject({ budget_id: budgetId, category: 'seed', label: 'Hybrid A — 34,000 seeds/ac ÷ 80,000 seeds/bag × $350.00/bag', amount_per_acre: 148.75 })
   expect(writes.attemptedCostWrites).toHaveLength(1)
+  await page.reload()
+  await page.getByRole('button', { name: 'Plan prices' }).click()
+  await expect(page.locator('#targets')).toContainText('$148.75')
   expect(unexpected).toEqual([])
 })

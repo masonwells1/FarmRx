@@ -17,10 +17,8 @@ as $$
 declare
   v_current jsonb;
 begin
-  if p_farm_id is null or auth.uid() is null then
-    raise exception 'authentication and farm are required';
-  end if;
-  if not public.can_edit_farm(p_farm_id)
+  -- Both farm checks authenticate the caller using the existing access policies.
+  if p_farm_id is null or not public.can_edit_farm(p_farm_id)
     or not public.can_read_private_financials(p_farm_id) then
     raise exception 'you do not have permission to edit this farm''s grain plan';
   end if;
