@@ -16,6 +16,20 @@ export function replaceCalendarYearTargets<T extends { target_month: string }>(e
   return [...existing.filter((target) => Number(target.target_month.slice(0, 4)) !== cropYear), ...replacement]
 }
 
+export function plannedBeforeHarvest(months: ReadonlyArray<{ targetMonth: string; percent: number }>, harvestDate: string) {
+  return months.reduce((sum, month) => sum + (month.targetMonth < harvestDate ? month.percent : 0), 0)
+}
+
+export function marketingTargetDate(cropYear: number, month: number, yearOffset = 0) {
+  if (!Number.isInteger(cropYear) || cropYear < 1900 || cropYear > 2200 || !Number.isInteger(month) || month < 1 || month > 12 || !Number.isInteger(yearOffset)) throw new Error('Choose a valid marketing month.')
+  return `${cropYear + yearOffset}-${String(month).padStart(2, '0')}-01`
+}
+
+export function marketingPercentFromBushels(bushels: number, production: number | null) {
+  if (!Number.isFinite(bushels) || bushels <= 0 || production === null || !Number.isFinite(production) || production <= 0) return null
+  return Number((bushels / production * 100).toFixed(4))
+}
+
 export function marketingPlanRows(cropYear: number, production: number, targets: MarketingPlanTarget[], contracts: GrainContract[], sales: DirectSale[] = [], settlements?: SettledQuantities) {
   const months = marketingCalendar(cropYear)
   const commitments = [...contracts, ...sales]

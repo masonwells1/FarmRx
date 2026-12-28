@@ -564,6 +564,13 @@ export class MockGrainRepository implements GrainRepository {
     if (workspace.marketing_plan_targets.some((row) => ids.has(row.id) && !sameScope(row, scope))) throw new Error('Farm Rx found an invalid marketing plan target.')
     persist({ ...grainSlice(workspace), marketing_plan_targets: [...workspace.marketing_plan_targets.filter((row) => !sameScope(row, scope)), ...targets.map((target) => ({ ...target, updated_at: now() }))] })
   }
+  async appendMarketingPlanTargets(scope: PositionScope, targets: MarketingPlanTarget[]) {
+    const workspace = await load(this.fieldsRepository)
+    const existing = workspace.marketing_plan_targets.filter((row) => sameScope(row, scope))
+    const months = new Set(existing.map((row) => row.target_month))
+    if (targets.some((row) => months.has(row.target_month))) throw new Error('A marketing target already exists for one of these months. Review the plan and try again.')
+    await this.replaceMarketingPlanTargets(scope, [...workspace.marketing_plan_targets.filter((row) => !sameScope(row, scope)), ...existing, ...targets])
+  }
   async saveCashBid(bid: CashBid) {
     if (!Number.isFinite(bid.basis) || (bid.cash_price !== null && (!Number.isFinite(bid.cash_price) || bid.cash_price < 0)) || (bid.delivery_start && bid.delivery_end && bid.delivery_end < bid.delivery_start)) throw new Error('Enter a valid basis, cash price, and delivery window.')
     // Refusal audit (LD-010): an elevator is required (1-200 characters) and the bid needs a real date.
