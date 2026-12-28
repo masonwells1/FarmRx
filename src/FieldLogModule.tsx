@@ -14,7 +14,7 @@ import { parseTodayRecordIntent } from './data/todayIntents'
 import type { FieldChoiceScope } from './data/fieldChoices'
 import { focusReminder } from './lib/focusReminder'
 import { DraftBoundary, useDraftLock, useFormDrafts } from './components/FormDrafts'
-import { createSubmitLock, createSubmitLockMap } from './lib/submitLock'
+import { createSubmitLockMap } from './lib/submitLock'
 import { NeedsAttentionList } from './components/NeedsAttentionList'
 import { getNeedsAttentionVersion, readNeedsAttention, subscribeNeedsAttention } from './data/needsAttentionStore'
 
@@ -112,20 +112,42 @@ export function FieldLogPage({ fieldLogRepository, fieldsRepository }: { fieldLo
   const dismiss = fieldLogRepository.dismissNeedsAttention ? async (row: { queueKey: string; id: string }) => { await fieldLogRepository.dismissNeedsAttention!(row.queueKey, row.id); setLocalEntries((current) => current.filter((local) => local.entry.operationId !== row.id)) } : undefined
   const fieldName = (entry: unknown) => { const draft = entry && typeof entry === 'object' ? (entry as { draft?: unknown }).draft : null; const fieldId = draft && typeof draft === 'object' ? (draft as { field_id?: unknown }).field_id : null; return typeof fieldId === 'string' ? fieldNames.get(fieldId) ?? null : null }
   return <section className="page field-log-page"><header className="page-heading"><div><h1>Field Log</h1><p>Rain totals and notes, by field.</p></div></header>{error && <p className="form-error">{error}</p>}<NeedsAttentionList module="fieldLog" queueKey={attentionQueueKey} onChanged={reload} onRetry={retry} onDismiss={dismiss} fieldName={fieldName} />{!activeFields.length ? <section className="empty-state"><h2>Add your first field to start a field log.</h2>{editable(role) && <Link className="primary-action" to="/fields/new">Add a field</Link>}</section> : <><FieldPicker fields={activeFields} scope={choiceScope} selectedFieldId={requestedField?.id} label={openRainfall && !requestedFieldId && activeFields.length > 1 ? 'Choose a field for rainfall' : 'Find a field'} onSelect={chooseField} />{requestedFieldId && !requestedField && <p className="form-error" role="status">That field is no longer available in this farm. Choose another field to see its records.</p>}{openRainfall && !requestedFieldId && activeFields.length > 1 && <p className="field-picker-prompt" role="status">Choose a field above to start a rainfall entry.</p>}
-    {editable(role) && activeFields.length > 1 && <MultiFieldRain fields={activeFields} repository={fieldLogRepository} refresh={reload} onSaved={addLocal} />}
+    {editable(role) && activeFields.length > 1 && <DraftBoundary name="rain:several"><MultiFieldRain fields={activeFields} repository={fieldLogRepository} refresh={reload} onSaved={addLocal} /></DraftBoundary>}
     <div className="field-log-list">{activeFields.map((field) => <FieldCard key={field.id} field={field} entries={entries.filter((entry) => entry.field_id === field.id && notParked(entry))} assignments={fieldsData.crop_assignments} canEdit={editable(role)} rainRequest={openRainfall && rainFieldId === field.id && editable(role) ? location.key : null} cardRef={requestedField?.id === field.id ? focusReminder : undefined} repository={fieldLogRepository} refresh={reload} local={shownLocal.filter((entry) => entry.field_id === field.id)} parkedDeletes={parked.deletes} onSaved={(saved) => addLocal([saved])} />)}</div></>}</section>
 }
 
 /** One rain total for several fields at once. Each chosen field gets its own ordinary rainfall entry through the same
  * repository save as the per-field form, one after another, so a field that fails is named and the rest are kept. */
 function MultiFieldRain({ fields, repository, refresh, onSaved }: { fields: Field[]; repository: FieldLogRepository; refresh: () => Promise<void>; onSaved: (entries: FieldLogEntry[]) => void }) {
-  const submitLock = useRef(createSubmitLock())
-  const [open, setOpen] = useState(false)
-  const [chosen, setChosen] = useState<Set<string>>(() => new Set())
+  type Batch = { ids: string[]; date: string; rainfall?: string; note?: string }
+  const session = useFormDrafts()
+  const key = 'rain:several'
+  const prior = session?.get<Batch>(key)
+  const submitLock = useDraftLock(key)
+  const [open, setOpen] = useState(!!prior)
+  const [chosen, setChosen] = useState(() => new Set(prior?.ids.filter(id => fields.some(field => field.id === id))))
+  function keep(change: Partial<Batch>) {
+    session?.set<Batch>(key, { ids: [...chosen], date: today(), ...session.get<Batch>(key), ...change })
+  }
+  function choose(next: Set<string>) {
+    setChosen(next)
+    keep({ ids: [...next] })
+  }
+  function close() {
+    session?.clear(key)
+    setChosen(new Set())
+    setOpen(false)
+    setMessage(null)
+  }
   const [submitting, setSubmitting] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [result, setResult] = useState<string | null>(null)
-  const toggle = (id: string) => setChosen((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next })
+  function toggle(id: string) {
+    const next = new Set(chosen)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    choose(next)
+  }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!submitLock.current.acquire()) return
@@ -152,7 +174,10 @@ function MultiFieldRain({ fields, repository, refresh, onSaved }: { fields: Fiel
       setResult(parts.join(' '))
       // Saved and kept entries go into the timeline now, so a reload that loses signal afterwards cannot hide them.
       if (results.length) onSaved(results)
-      if (!failed.length) { setChosen(new Set()); setOpen(false) } else setChosen(new Set(failedIds))
+      if (failed.length) {
+        setChosen(new Set(failedIds))
+        keep({ ids: failedIds, date: String(form.get('date')), rainfall, note })
+      } else close()
       await refresh().catch(() => undefined)
     } finally { setSubmitting(false); submitLock.current.release() }
   }
@@ -163,13 +188,13 @@ function MultiFieldRain({ fields, repository, refresh, onSaved }: { fields: Fiel
       <h3>Add rain to several fields</h3>
       <fieldset className="wide multi-rain-fields" disabled={submitting}><legend>Fields</legend>
         <div className="multi-rain-picks">{fields.map((field) => <label key={field.id} className="check-label"><input type="checkbox" checked={chosen.has(field.id)} onChange={() => toggle(field.id)} /> {field.name}</label>)}</div>
-        <button type="button" className="secondary-action" onClick={() => setChosen(chosen.size === fields.length ? new Set() : new Set(fields.map((field) => field.id)))}>{chosen.size === fields.length ? 'Clear all' : 'Pick all fields'}</button>
+        <button type="button" className="secondary-action" onClick={() => choose(chosen.size === fields.length ? new Set() : new Set(fields.map((field) => field.id)))}>{chosen.size === fields.length ? 'Clear all' : 'Pick all fields'}</button>
       </fieldset>
-      <label>Date<input name="date" type="date" max={fieldLogMaximumObservedOn()} defaultValue={today()} required disabled={submitting} /></label>
-      <label>Rainfall (inches)<input name="rainfall" type="number" min="0" max="100" step="0.01" inputMode="decimal" required disabled={submitting} /></label>
-      <label className="wide">Optional note<textarea name="note" maxLength={500} disabled={submitting} /></label>
+      <label>Date<input name="date" type="date" max={fieldLogMaximumObservedOn()} defaultValue={prior?.date ?? today()} onChange={event => keep({ date: event.currentTarget.value })} required disabled={submitting} /></label>
+      <label>Rainfall (inches)<input name="rainfall" type="number" min="0" max="100" step="0.01" inputMode="decimal" defaultValue={prior?.rainfall} onChange={event => keep({ rainfall: event.currentTarget.value })} required disabled={submitting} /></label>
+      <label className="wide">Optional note<textarea name="note" maxLength={500} defaultValue={prior?.note} onChange={event => keep({ note: event.currentTarget.value })} disabled={submitting} /></label>
       {message && <p className="form-error">{message}</p>}
-      <div><button className="primary-action" disabled={submitting}>{submitting ? 'Saving…' : chosen.size ? `Save rain for ${chosen.size} field${chosen.size === 1 ? '' : 's'}` : 'Save rain'}</button><button type="button" className="secondary-action" disabled={submitting} onClick={() => { setOpen(false); setMessage(null) }}>Cancel</button></div>
+      <div><button className="primary-action" disabled={submitting}>{submitting ? 'Saving…' : chosen.size ? `Save rain for ${chosen.size} field${chosen.size === 1 ? '' : 's'}` : 'Save rain'}</button><button type="button" className="secondary-action" disabled={submitting} onClick={close}>Cancel</button></div>
     </form>}
   </section>
 }

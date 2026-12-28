@@ -4,6 +4,7 @@ import { act } from 'react'
 import { MemoryRouter } from 'react-router'
 import { createRoot } from 'react-dom/client'
 import { FieldLogPage } from './FieldLogModule'
+import { FormDraftsProvider } from './components/FormDrafts'
 import { ConfirmDialogHost } from './components/ConfirmDialog'
 import type { FieldLogEntry, FieldLogEntryDraft, FieldLogRepository } from './data/fieldLog'
 import type { FieldsData, FieldsRepository } from './data/fields'
@@ -412,5 +413,24 @@ try {
   const orderRepository = { ...fieldLogRepository, getData: async () => ({ entries: [stampedNote(uid(900), '2027-08-04T15:00:00+00:00', 'Server stamp row'), stampedNote(uid(901), '2027-08-04T15:00:00.400Z', 'Device stamp row')], viewer: { user_id: user, role: 'owner' as const } }) } as unknown as FieldLogRepository
   await act(async () => { root.render(createElement(MemoryRouter, { key: 'order' }, createElement(FieldLogPage, { fieldLogRepository: orderRepository, fieldsRepository }), createElement(ConfirmDialogHost))); await flush() })
   assert(timeline(N).indexOf('Device stamp row') >= 0 && timeline(N).indexOf('Device stamp row') < timeline(N).indexOf('Server stamp row'), `The later row must come first whatever its stamp format. North: ${timeline(N)}`)
+
+  // Leave after a partial save, then reopen in the same farm session and retry only the unfinished field.
+  const visitRain = async (key: string) => act(async () => {
+    root.render(createElement(FormDraftsProvider, null, createElement(MemoryRouter, { key }, createElement(FieldLogPage, { fieldLogRepository, fieldsRepository }))))
+    await flush()
+    await flush()
+  })
+  signal = 'online'
+  await visitRain('start')
+  sendOutcomes.push('sent', 'refused')
+  await saveRainForBoth('0.82')
+  await visitRain('retry')
+  const retry = container.querySelector<HTMLFormElement>('form.multi-rain-form')
+  assert(retry && retry.querySelector<HTMLInputElement>('[name="rainfall"]')?.value === '0.82' && retry.querySelector('textarea')?.value === 'Synthetic storm', 'Return to the original rain amount and note.')
+  const before = saves.length
+  await submit(retry)
+  assert(saves.length === before + 1 && saves[before].field_id === saves[before - 1].field_id && saves[before].field_id !== saves[before - 2].field_id, 'Returning must not repeat the rain that was already saved.')
+  await visitRain('finished')
+  assert(!container.querySelector('.multi-rain-form'), 'Successful retry must clear the batch.')
 } finally { await act(async () => { root.unmount() }); container.remove(); win.close() }
 console.log('Field Log local copies regression passed (several-fields and one-field saves, edits, deletes, reload order, waiting rain on a reopened page and a second tab, saved copy kept current, edit of rain deleted elsewhere)')

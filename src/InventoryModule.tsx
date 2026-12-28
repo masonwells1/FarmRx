@@ -105,7 +105,9 @@ function ReceiveAndHistory({ workspace, repository, done, failed, formDrafts }: 
   function rememberDelivery(event: FormEvent<HTMLFormElement>) {
     if (draft) return
     setStarted(true)
-    formDrafts?.set('receipt:new', { values: Object.fromEntries(new FormData(event.currentTarget)) })
+    const values: Record<string, string> = {}
+    for (const [name, input] of new FormData(event.currentTarget)) if (typeof input === 'string') values[name] = input
+    formDrafts?.set('receipt:new', { values })
   }
   function editDelivery(id: string | null) {
     setProductChoice(null)
