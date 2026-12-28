@@ -472,7 +472,8 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
   // The app remounts Grain on every tab change. Carry only the selection, then recheck it against this farm's fresh estimates.
   const location = useLocation();
   const view = location.state?.kind === "grain-view" ? location.state : null;
-  const budgetPlanId = location.pathname === "/grain/plan" && location.state?.kind === "budget-plan" && typeof location.state.budgetId === "string" ? location.state.budgetId : null;
+  const [leftBudget, setLeftBudget] = useState<string | null>(null);
+  const budgetPlanId = leftBudget !== location.key && location.pathname === "/grain/plan" && location.state?.kind === "budget-plan" && typeof location.state.budgetId === "string" ? location.state.budgetId : null;
   const [selectedEstimateId, setSelectedEstimateId] = useState<string>(() => typeof view?.estimateId === "string" ? view.estimateId : "");
   const [budgetPlanBudget, setBudgetPlanBudget] = useState<CropBudget | null>(null);
   const [budgetPlanError, setBudgetPlanError] = useState("");
@@ -1107,7 +1108,8 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
             const year = Number(event.target.value);
             const matches = workspace.production_estimates.filter(row => row.crop_year === year);
             const next = matches.find(row => row.commodity_id === selectedEstimate.commodity_id && row.operating_entity_id === selectedEstimate.operating_entity_id && row.enterprise_label === selectedEstimate.enterprise_label) ?? matches[0];
-            if (next) setSelectedEstimateId(next.id);
+            if (budgetPlanId) setLeftBudget(location.key);
+            setSelectedEstimateId(next?.id ?? selectedEstimate.id);
             setFilterYear(year || null);
             setEditingTarget(null);
             setPlanError("");
@@ -1215,6 +1217,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
                 <select
                   value={selectedEstimate.id}
                   onChange={(event) => {
+                    if (budgetPlanId) setLeftBudget(location.key);
                     setSelectedEstimateId(event.target.value);
                     setPlanNotice("");
                   }}
@@ -1227,7 +1230,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
                 </select>
               </label>
             </div>
-            <div className="template-bar" aria-label="Marketing plan templates">
+            {!budgetPlanId && <div className="template-bar" aria-label="Marketing plan templates">
               {(Object.keys(templates) as Template[]).map((key) => (
                 <button
                   key={key}
@@ -1240,7 +1243,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
                   <span>{templates[key].description}</span>
                 </button>
               ))}
-            </div>
+            </div>}
             {canWriteSettings && <MarketingPlanBuilder
               key={scopeKey(selectedScope) + ":" + (budgetPlanId ?? "active")}
               workspace={workspace}
@@ -2987,6 +2990,7 @@ export function FirstEstimate({
   const acresByKey = new Map<string, number>();
   for (const assignment of assignments) {
     const key = `${assignment.crop_year}|${assignment.commodity_id}`;
+    if (planBudget?.operating_entity_id && !workspace.fields.fields.some(field => field.id === assignment.field_id && field.operating_entity_id === planBudget.operating_entity_id)) continue;
     acresByKey.set(key, (acresByKey.get(key) ?? 0) + (assignment.planted_acres ?? 0));
     if (!covered.has(key) && !grouped.has(key)) grouped.set(key, assignment);
   }

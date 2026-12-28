@@ -53,7 +53,7 @@ export function MarketingPlanBuilder({
   const [futuresInput, setFuturesInput] = useState('')
   const [basisInput, setBasisInput] = useState('')
   const [amountMode, setAmountMode] = useState<'percent' | 'bushels'>('percent')
-  const [editedMonths, setEditedMonths] = useState<Record<string, { amount: string; price: string }>>({})
+  const [editedMonths, setEditedMonths] = useState<Record<string, { amount?: string; price?: string }>>({})
   const [storageCapacity, setStorageCapacity] = useState('')
   const [cashNeededBy, setCashNeededBy] = useState('')
   const [cashNeedAmount, setCashNeedAmount] = useState('')
@@ -106,17 +106,28 @@ export function MarketingPlanBuilder({
   const selectedByMonth = new Map(selectedTargets.map(row => [row.target_month, row]))
   const activeBushels = estimate?.drives_math === 'actual' && estimate.actual_bushels !== null ? estimate.actual_bushels : estimate?.expected_bushels ?? 0
   const expectedBushels = activeBushels > 0 ? activeBushels : null
+  const amountInBushels = (percent: number) => expectedBushels ? String(Number((percent * expectedBushels / 100).toFixed(6))) : ''
+  const changeUnit = (unit: 'percent' | 'bushels') => {
+    if (!expectedBushels || unit === amountMode) return
+    setEditedMonths(Object.fromEntries(Object.entries(editedMonths).map(([date, edit]) => {
+      if (!edit.amount) return [date, edit]
+      const amount = unit === 'bushels' ? amountInBushels(Number(edit.amount)) : String(marketingPercentFromBushels(Number(edit.amount), expectedBushels) ?? '')
+      return [date, { ...edit, amount }]
+    })))
+    setAmountMode(unit)
+    setFormError('')
+  }
   const targetMonthDate = (month: PlanMonth) => marketingTargetDate(scope.crop_year, month.month, month.yearOffset)
   const scheduled = plan.months.map(month => {
     const targetMonth = targetMonthDate(month)
     const saved = selectedByMonth.get(targetMonth)
     const edited = editedMonths[targetMonth]
-    const typedAmount = edited?.amount ?? (amountMode === 'percent' ? String(month.percent) : '')
+    const typedAmount = edited?.amount ?? (amountMode === 'percent' ? String(month.percent) : amountInBushels(month.percent))
     const rawAmount = Number(typedAmount)
     const percent = amountMode === 'percent' ? rawAmount : marketingPercentFromBushels(rawAmount, expectedBushels) ?? NaN
     const typedPrice = edited?.price ?? (price === null ? '' : String(price))
     const stagePrice = typedPrice.trim() === '' ? NaN : Number(typedPrice)
-    return { month, targetMonth, saved, typedAmount, percent, stagePrice }
+    return { month, targetMonth, saved, typedAmount, percent, typedPrice, stagePrice }
   })
   const additions = scheduled.filter(item => !item.saved)
   const planTargets = [...selectedTargets.map(row => ({ targetMonth: row.target_month, percent: row.target_pct_of_production })), ...additions.filter(item => Number.isFinite(item.percent) && item.percent > 0).map(item => ({ targetMonth: item.targetMonth, percent: item.percent }))]
@@ -182,7 +193,7 @@ export function MarketingPlanBuilder({
   const confirmAndSave = async () => {
     setNotice('')
     if (price === null || badLimit || exceedsLimit || exceedsTotal || invalidAmounts || invalidPrices || invalidStorage || invalidCashNeed || (amountMode === 'bushels' && !expectedBushels)) {
-      setFormError(priceError || (invalidComponents ? 'Enter a valid futures price and basis per bushel.' : invalidAmounts ? 'Enter a positive amount for every new month, in the selected unit.' : invalidPrices ? 'Enter a non-negative cash price for every new month.' : invalidStorage ? 'Enter storage capacity as a non-negative number of bushels.' : invalidCashNeed ? 'Enter the cash need as a non-negative amount.' : amountMode === 'bushels' && !expectedBushels ? 'Create or update a production estimate before entering target amounts in bushels.' : badLimit ? 'Enter a pre-harvest limit from 0 to 100 and choose your planned harvest month.' : exceedsLimit ? 'This plan exceeds your pre-harvest limit. Choose another pattern or adjust the limit.' : 'This plan would exceed 100% of production. Choose another pattern or adjust existing targets.'))
+      setFormError(priceError || (invalidComponents ? 'Enter a valid futures price and basis per bushel.' : invalidAmounts ? 'Enter a positive amount for every new month, in the selected unit.' : invalidPrices ? 'Enter a positive cash price for every new month.' : invalidStorage ? 'Enter storage capacity as a non-negative number of bushels.' : invalidCashNeed ? 'Enter the cash need as a non-negative amount.' : amountMode === 'bushels' && !expectedBushels ? 'Create or update a production estimate before entering target amounts in bushels.' : badLimit ? 'Enter a pre-harvest limit from 0 to 100 and choose your planned harvest month.' : exceedsLimit ? 'This plan exceeds your pre-harvest limit. Choose another pattern or adjust the limit.' : 'This plan would exceed 100% of production. Choose another pattern or adjust existing targets.'))
       return
     }
     let confirmedSnapshot: Awaited<ReturnType<typeof currentInputSnapshot>>
@@ -206,7 +217,7 @@ export function MarketingPlanBuilder({
         target_price: item.stagePrice,
         breakeven_relative_pct: null,
         deadline: expiry || null,
-        notes: [deliveryLocation.trim() ? 'Planned delivery location: ' + deliveryLocation.trim() + '.' : '', futures !== null || basis !== null ? 'Cash equivalent planning target ' + money.format(item.stagePrice) + '/bu from ' + (futures !== null ? 'futures ' + money.format(futures) + '/bu' : '') + (futures !== null && basis !== null ? ' plus ' : '') + (basis !== null ? 'basis ' + money.format(basis) + '/bu' : '') + (futures === null || basis === null ? '; missing leg assumed from budget cash goal.' : '.') : ''].filter(Boolean).join(' ') || null,
+        notes: [deliveryLocation.trim() ? 'Planned delivery location: ' + deliveryLocation.trim() + '.' : '', item.stagePrice !== price ? 'Custom cash target.' : futures !== null || basis !== null ? 'Cash equivalent planning target ' + money.format(item.stagePrice) + '/bu from ' + (futures !== null ? 'futures ' + money.format(futures) + '/bu' : '') + (futures !== null && basis !== null ? ' plus ' : '') + (basis !== null ? 'basis ' + money.format(basis) + '/bu' : '') + (futures === null || basis === null ? '; missing leg assumed from budget cash goal.' : '.') : ''].filter(Boolean).join(' ') || null,
         created_at: timestamp,
         updated_at: timestamp,
       }))
@@ -240,14 +251,14 @@ export function MarketingPlanBuilder({
         </label>
       </div>
       <label className="marketing-plan-builder-mode">Edit amounts as
-        <select value={amountMode} onChange={event => { setAmountMode(event.target.value as 'percent' | 'bushels'); setEditedMonths({}); setFormError('') }}>
+        <select value={amountMode} disabled={!expectedBushels} onChange={event => changeUnit(event.target.value as 'percent' | 'bushels')}>
           <option value="percent">Percent of crop</option><option value="bushels">Bushels</option>
         </select>
       </label>
-      {amountMode === 'bushels' && !expectedBushels && <p className="panel-note">Add a production estimate before entering bushels.</p>}
+      {!expectedBushels && <p className="panel-note">Add a production estimate before entering bushels.</p>}
       <p className="marketing-plan-builder-context">Already marketed: {marketedPct === null ? 'production estimate needed to show percent' : whole.format(marketedBushels) + ' bu (' + marketedPct.toFixed(1) + '% of estimate)'}. Added targets cover {Number.isFinite(newPct) ? newPct.toFixed(1) : '—'}% of production, with estimated contribution of {money.format(estimatedContributionPerAcre)}/ac after allocated costs and delivery. Fees, settlement deductions, and existing sale prices are not included in this estimate.</p>
       {plan.months.length > 0 && (
-        <div className="table-scroll"><table><thead><tr><th>Sale / delivery month</th><th className="align-right">Target amount</th><th className="align-right">Cumulative plan</th><th className="align-right">Cash target</th></tr></thead><tbody>{scheduled.map(item => { const amount = item.saved?.target_pct_of_production ?? item.percent; const bushels = expectedBushels && Number.isFinite(amount) ? expectedBushels * amount / 100 : null; const cumulative = planTargets.filter(row => row.targetMonth <= item.targetMonth).reduce((sum, row) => sum + row.percent, 0); return <tr key={item.targetMonth}><td>{new Date(item.targetMonth + 'T12:00:00').toLocaleString('en-US', { month: 'long', year: 'numeric' })}{item.saved ? ' · kept' : ''}</td><td className="align-right numeric">{item.saved ? <>{item.saved.target_pct_of_production}% · {whole.format(bushels ?? 0)} bu</> : <label className="marketing-plan-inline">Amount<input type="number" min="0" step="any" aria-label={'Target amount for ' + item.targetMonth} value={item.typedAmount} onChange={event => setEditedMonths(current => ({ ...current, [item.targetMonth]: { amount: event.target.value, price: current[item.targetMonth]?.price ?? (price === null ? '' : String(price)) } }))} />{amountMode === 'percent' ? '%' : 'bu'}</label>}</td><td className="align-right numeric">{cumulative.toFixed(1)}%</td><td className="align-right numeric">{item.saved ? item.saved.target_price === null ? 'No price set' : money.format(item.saved.target_price) + '/bu' : <label className="marketing-plan-inline">$/bu<input type="number" min="0" step="0.01" inputMode="decimal" aria-label={'Cash target for ' + item.targetMonth} value={Number.isFinite(item.stagePrice) ? String(item.stagePrice) : ''} onChange={event => setEditedMonths(current => ({ ...current, [item.targetMonth]: { amount: current[item.targetMonth]?.amount ?? item.typedAmount, price: event.target.value } }))} /></label>}</td></tr> })}</tbody></table></div>
+        <div className="table-scroll"><table><thead><tr><th>Sale / delivery month</th><th className="align-right">Target amount</th><th className="align-right">Cumulative plan</th><th className="align-right">Cash target</th></tr></thead><tbody>{scheduled.map(item => { const amount = item.saved?.target_pct_of_production ?? item.percent; const bushels = expectedBushels && Number.isFinite(amount) ? expectedBushels * amount / 100 : null; const cumulative = planTargets.filter(row => row.targetMonth <= item.targetMonth).reduce((sum, row) => sum + row.percent, 0); return <tr key={item.targetMonth}><td>{new Date(item.targetMonth + 'T12:00:00').toLocaleString('en-US', { month: 'long', year: 'numeric' })}{item.saved ? ' · kept' : ''}</td><td className="align-right numeric">{item.saved ? <>{item.saved.target_pct_of_production}%{bushels !== null && ' · ' + whole.format(bushels) + ' bu'}</> : <label className="marketing-plan-inline">Amount<input type="number" min="0" step="any" aria-label={'Target amount for ' + item.targetMonth} value={item.typedAmount} onChange={event => setEditedMonths(current => ({ ...current, [item.targetMonth]: { ...current[item.targetMonth], amount: event.target.value } }))} />{amountMode === 'percent' ? '%' : 'bu'}{bushels !== null && <small>{amountMode === 'percent' ? whole.format(bushels) + ' bu' : amount + '%'}</small>}</label>}</td><td className="align-right numeric">{cumulative.toFixed(1)}%</td><td className="align-right numeric">{item.saved ? item.saved.target_price === null ? 'No price set' : money.format(item.saved.target_price) + '/bu' : <label className="marketing-plan-inline">$/bu<input type="number" min="0" step="0.01" inputMode="decimal" aria-label={'Cash target for ' + item.targetMonth} value={item.typedPrice} onChange={event => setEditedMonths(current => ({ ...current, [item.targetMonth]: { ...current[item.targetMonth], price: event.target.value } }))} /></label>}</td></tr> })}</tbody></table></div>
       )}
       {harvestMonth && <p className="panel-note">This pattern puts {preHarvestPct}% before your expected harvest. {limit === null ? 'Set a limit above if you want Farm Rx to check it.' : 'Your limit is ' + limit + '%.'}</p>}
       <details className="marketing-plan-details"><summary>More checks and optional details</summary><div className="marketing-plan-builder-fields">

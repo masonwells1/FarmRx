@@ -158,6 +158,7 @@ function presetBudget(
     operating_entity_id: null,
     enterprise_label: null,
     name: budgetName,
+    notes: "farmrx:setup:" + sourceLabel,
     expected_yield_per_acre: preset.expected_yield_per_acre,
     expected_price_per_bushel: preset.expected_price_per_bushel,
     rp_coverage_pct: null,
@@ -331,8 +332,8 @@ export function ProfitabilityPage() {
       await refresh().catch(() => undefined);
     })();
   }, [workspace, canEditProfitability, farmAccess]); // eslint-disable-line react-hooks/exhaustive-deps
-  const save = async (key: string, work: () => Promise<void | "saved" | "queued offline">): Promise<boolean> => {
-    const writeLock = writeLocks.current.get(key);
+  const save = async (key: string, work: () => Promise<void | "saved" | "queued offline">, lockKey = key): Promise<boolean> => {
+    const writeLock = writeLocks.current.get(lockKey);
     if (!writeLock.acquire()) return false;
     try {
       setError("");
@@ -375,11 +376,7 @@ export function ProfitabilityPage() {
     retainSeededDefaults({ projectRef: supabaseConfig.projectRef, userId: farmAccess.profile.userId, farmId: workspace.fields.farm.id }, lines);
   };
   const persistPresetBudget = async (created: ReturnType<typeof presetBudget>) => {
-    const finalName = created.budget.name;
-    const incompleteBudget = {
-      ...created.budget,
-      name: `SETUP INCOMPLETE — ${finalName}`,
-    };
+    const incompleteBudget = created.budget;
     let budgetCreated = false;
     try {
       retainSeededBadges(created.lines);
@@ -393,13 +390,13 @@ export function ProfitabilityPage() {
       if (!savedRecord) throw new Error("Farm Rx could not confirm the newly created budget.");
       await profitabilityRepository.saveBudget({
         ...savedRecord,
-        name: finalName,
+        notes: null,
       });
     } catch (caught) {
       if (budgetCreated) {
         await refresh().catch(() => undefined);
         throw new Error(
-          `The budget started, but Farm Rx could not save or finish all starting cost lines. It remains labeled SETUP INCOMPLETE. Check every cost line before using its break-even. ${farmerError(caught, "save budget costs")}`,
+          `The budget started, but Farm Rx could not save or finish all starting cost lines. Use Finish saving this preset to restore the missing lines. ${farmerError(caught, "save budget costs")}`,
         );
       }
       throw caught;
@@ -413,7 +410,7 @@ export function ProfitabilityPage() {
     const enteredYield = numberValue(startYield);
     const enteredPrice = numberValue(startPrice);
     const createPreset = (created: ReturnType<typeof presetBudget>) => {
-      void save(created.budget.id, () => persistPresetBudget(created)).then(
+      void save(created.budget.id, () => persistPresetBudget(created), "new-budget").then(
         (saved) => saved && setSelectedId(created.budget.id),
       );
     };
@@ -445,7 +442,7 @@ export function ProfitabilityPage() {
         created_at: at,
         updated_at: at,
       };
-      void save(next.id, () => profitabilityRepository.createBudget(next)).then(
+      void save(next.id, () => profitabilityRepository.createBudget(next), "new-budget").then(
         (saved) => saved && setSelectedId(next.id),
       );
     };
@@ -531,9 +528,7 @@ export function ProfitabilityPage() {
       FARMDOC_2026[kind],
       "U of I 2026",
     );
-    void save(created.budget.id, async () => {
-      await persistPresetBudget(created);
-    }).then((saved) => saved && setSelectedId(created.budget.id));
+    void save(created.budget.id, () => persistPresetBudget(created), "new-budget").then((saved) => saved && setSelectedId(created.budget.id));
   };
   const createPurdueBudget = (
     kind: FarmdocCropKind,
@@ -547,7 +542,7 @@ export function ProfitabilityPage() {
       PURDUE_2027[kind],
       "Purdue 2027",
     );
-    void save(created.budget.id, () => persistPresetBudget(created)).then((saved) => saved && setSelectedId(created.budget.id));
+    void save(created.budget.id, () => persistPresetBudget(created), "new-budget").then((saved) => saved && setSelectedId(created.budget.id));
   };
   const createIllinoisBudget = (
     kind: FarmdocCropKind,
@@ -561,19 +556,19 @@ export function ProfitabilityPage() {
       ILLINOIS_2027[kind],
       "U of I 2027",
     );
-    void save(created.budget.id, () => persistPresetBudget(created)).then((saved) => saved && setSelectedId(created.budget.id));
+    void save(created.budget.id, () => persistPresetBudget(created), "new-budget").then((saved) => saved && setSelectedId(created.budget.id));
   };
   const resumePresetSetup = () => {
     if (!presetSetupIncomplete) return;
-    const finalName = budget.name.replace(/^SETUP INCOMPLETE — /, "");
+    const finalName = budget.name;
     const kind = farmdocCropKind(commodity?.crop_family ?? commodity?.name ?? "");
     if (!kind) return;
     let preset: BudgetPreset;
     let sourceLabel: string;
-    if (finalName.includes("Purdue average-soil")) {
+    if (budget.notes === "farmrx:setup:Purdue 2027") {
       preset = PURDUE_2027[kind];
       sourceLabel = "Purdue 2027";
-    } else if (finalName.includes("U of I central high-productivity")) {
+    } else if (budget.notes === "farmrx:setup:U of I 2027") {
       preset = ILLINOIS_2027[kind];
       sourceLabel = "U of I 2027";
     } else {
@@ -599,7 +594,7 @@ export function ProfitabilityPage() {
       if (!savedRecord) throw new Error("Farm Rx could not confirm this budget before finishing setup.");
       await profitabilityRepository.saveBudget({
         ...savedRecord,
-        name: finalName,
+        notes: null,
       });
     }).then((saved) => saved && setSelectedId(budget.id));
   };
@@ -659,7 +654,7 @@ export function ProfitabilityPage() {
               await save(next.id, () => profitabilityRepository.saveBudget(next));
             }}
             onCreate={(next) =>
-              save(next.id, () => profitabilityRepository.createBudget(next)).then((saved) =>
+              save(next.id, () => profitabilityRepository.createBudget(next), "new-budget").then((saved) =>
                 saved && setSelectedId(next.id),
               )
             }

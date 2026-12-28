@@ -6,7 +6,7 @@ import { grainServices } from '../data'
 import { isIncompleteBudget } from '../data/budgetInputCosts'
 import { cropResult, elevatorPrice, productionCost, targetBid, type PricedCrop, type ProfitUnit } from '../data/cropTargets'
 import { farmCalendarDate } from '../data/farmDates'
-import { sameScope } from '../data/grain'
+import { activeProductionForScope, sameScope } from '../data/grain'
 import { calculateGrainPosition } from '../data/grainPosition'
 import { marketingBudget } from '../data/marketingBudget'
 import type { BudgetCostLine, CropBudget, ProfitabilityWorkspace } from '../data/profitability'
@@ -31,14 +31,16 @@ type Props = {
   children: ReactNode
 }
 
+type CurrentCrop = PricedCrop & { bushels: number; actual: boolean }
+
 function usePricedCrop(budget: CropBudget, enabled: boolean) {
   const { profile, activeFarm } = useFarmAccess()
-  const [result, setResult] = useState<PricedCrop | string>('Checking Grain…')
+  const [result, setResult] = useState<CurrentCrop | string>('Checking Grain…')
   useEffect(() => {
     if (!enabled || profile.farmId !== budget.farm_id || !canAccessFarmModule(profile, 'grain')) return
     let current = true
     setResult('Checking Grain…')
-    async function load(): Promise<PricedCrop | string> {
+    async function load(): Promise<CurrentCrop | string> {
       const snapshot = await grainServices.grainRepository.getSnapshot?.(profile.operationContext)
       if (snapshot?.source !== 'live' || snapshot.data.fields.farm.id !== budget.farm_id) return 'Connect to check current grain sales.'
       const grain = snapshot.data
@@ -47,8 +49,10 @@ function usePricedCrop(budget: CropBudget, enabled: boolean) {
       const contracts = grain.grain_contracts.filter(c => sameScope(c, budget))
       if (contracts.some(c => c.landlord_share_pct)) return 'Check ownership in Grain before comparing sales. This chart assumes your full share.'
       const ledger = settlementSummary(grain, budget, farmCalendarDate(new Date(), activeFarm.time_zone))
-      const position = calculateGrainPosition(estimate.expected_bushels, contracts, 0, null, ledger.direct, ledger.settledContracts)
+      const bushels = activeProductionForScope(grain, budget)
+      const position = calculateGrainPosition(bushels, contracts, 0, null, ledger.direct, ledger.settledContracts)
       return {
+        bushels, actual: estimate.drives_math === 'actual' && estimate.actual_bushels !== null,
         acres: estimate.planted_acres,
         priced: position.finalBushels,
         committed: position.finalBushels + position.partiallyPricedBushels,
@@ -107,18 +111,21 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
   const bid = (y: number, g: number) => targetBid(cost, y, g, delivery ?? 0)
   const costSteps = [-50,-25,0,25,50].map(d => (Math.round(cost * 10000) + d * 10000) / 10000).filter(c => c >= 0)
   const columns = view === 'cost' ? costSteps : prices
-  const rows = yields.slice().reverse().map(y => ({
+  const activeYield = sales ? sales.bushels / sales.acres : expected
+  const measure = (y: number) => sales && y === activeYield ? { bushels: sales.bushels } : y
+  const scenarioYields = sales ? [...new Set([...yields, activeYield])].sort((a,b) => b-a) : yields.slice().reverse()
+  const rows = scenarioYields.map(y => ({
     y, cells: columns.map(n => {
       const c = view === 'cost' ? n : cost
       const p = view === 'cost' ? price : n
-      return { p, c, result: valid ? cropResult(c, y, p, delivery, goal, area, unit, sales) : null }
+      return { p, c, result: valid ? cropResult(c, measure(y), p, delivery, goal, area, unit, sales) : null }
     }),
   }))
   const matrix = rows.flatMap(({ y, cells }) => cells.flatMap(({ p, result }) =>
     result ? [{ price: p, yield: y, profit: result.value }] : []))
   const zeroes = matrix.some(c => c.profit <= 0) && matrix.some(c => c.profit >= 0) ? breakevenCellKeys(matrix) : new Set()
-  const point = picked ?? { price, yield: expected, cost }
-  const detail = valid ? cropResult(point.cost, point.yield, point.price, delivery, goal, area, unit, sales) : null
+  const point = picked ?? { price, yield: activeYield, cost }
+  const detail = valid ? cropResult(point.cost, measure(point.yield), point.price, delivery, goal, area, unit, sales) : null
   const label = unit === 'total' ? 'total' : 'per ' + (unit === 'ac' ? 'acre' : 'bushel')
   const save = async () => {
     if (!valid || saving || !onSave) return
@@ -197,7 +204,8 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
               <td>{result?.goalBid == null ? '—' : show(result.goalBid)}</td></tr>
           })}</tbody></table></div>
       </> : view === 'sales' && !sales ? <p role="status">{!selected ? 'Use this budget for marketing to include sales.' : typeof position === 'string' ? position : 'Grain unavailable.'}</p> : <>
-        {sales && <p>{amount.format(sales.priced)} bu priced · {amount.format(sales.committed)} bu committed on {amount.format(area)} Grain acres. Each bid models the average on all bushels without a final price, including open contracts. Includes recorded fees and deductions. Extra costs apply to the entire crop.</p>}
+        {sales && <p><strong>{sales.actual ? 'Actual harvest' : 'Expected crop'} · {amount.format(sales.bushels)} bu. </strong>{amount.format(sales.priced)} bu priced · {amount.format(sales.committed)} bu committed on {amount.format(area)} Grain acres. Each bid models the average on all bushels without a final price, including open contracts. Includes recorded fees and deductions. Extra costs apply to the entire crop.</p>}
+        {sales && sales.committed - sales.bushels > 0.000001 && <p role="alert">Short crop · {amount.format(sales.committed - sales.bushels)} bu short of commitments. Other yields are scenarios only.</p>}
         <h3>{view === 'cost' ? 'Profit at ' + show(price) + '/bu by production cost' : 'Profit at each price and yield'}</h3>
         <p>Fixed costs per acre · {view === 'cost' ? 'Costs in $/ac' : 'Elevator bids in $/bu'} · Tap a square to check your spending limit. {current && zeroes.size > 0 && 'Underlines show where profit crosses zero.'}</p>
         <div className="target-key"><span>Loss</span><span>Below goal</span><span>Goal met</span></div>
@@ -205,7 +213,7 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
           <table className="profit-matrix"><thead><tr><th>bu/ac</th>
             {columns.map(n => <th key={n}>{n === Number(n.toFixed(2)) ? show(n) : '$' + amount.format(n)}</th>)}
             {current && <th>Goal bid</th>}</tr></thead>
-            <tbody>{rows.map(({y,cells}) => <tr key={y}><th scope="row">{amount.format(y)}</th>
+            <tbody>{rows.map(({y,cells}) => <tr key={y}><th scope="row">{amount.format(y)}{sales && y === activeYield && (sales.actual ? ' actual' : ' est.')}</th>
               {cells.map(({p,c,result}) => {
                 const below = !sales && guarantee !== null && p * y < guarantee
                 const chosen = point.price === p && point.yield === y && point.cost === c

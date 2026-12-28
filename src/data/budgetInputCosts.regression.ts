@@ -7,8 +7,8 @@ function assert(value: unknown, message: string): asserts value {
 assert(seedCostPerAcreCents({ pricePerBag: 350, seedsPerBag: 80_000, plantingPopulationPerAcre: 34_000 }) === 14_875, 'Seed bag calculation must round to cents.')
 assert(fertilizerCostPerAcreCents({ pricePerTon: 680, poundsPerAcre: 180 }) === 6_120, 'Fertilizer ton calculation must use 2,000 pounds per ton and round to cents.')
 assert(chemicalProgramCostPerAcreCents(73.42) === 7_342, 'Chemical program cost must preserve cents per acre.')
-assert(isIncompleteBudget({ name: 'SETUP INCOMPLETE — 2027 Corn — Purdue average-soil' }), 'A partially saved preset must be marked incomplete after reload.')
-assert(!isIncompleteBudget({ name: '2027 Corn — Purdue average-soil' }), 'A fully saved preset must clear its incomplete marker.')
+assert(isIncompleteBudget({ notes: 'farmrx:setup:Purdue 2027' }), 'A partially saved preset must be marked incomplete after reload.')
+assert(!isIncompleteBudget({ notes: null }), 'A fully saved preset must clear its incomplete marker.')
 assert(missingPresetCostLines([{ name: 'Seed' }, { name: 'Land' }], [{ name: 'Seed' }]).map((line) => line.name).join(',') === 'Land', 'Retry should restore only missing preset lines and preserve saved edits.')
 
 for (const invalid of [

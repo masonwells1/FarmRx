@@ -482,16 +482,16 @@ export class SupabaseGrainRepository implements GrainRepository, GrainOperationW
     this.validateScope(bound, farmId, fields)
     const ids = new Set<string>()
     const months = new Set<string>()
-    const normalized = targets.map((item) => ({ ...item, ...bound }))
-    for (const item of normalized) {
+    if (scope.farm_id !== farmId) fail('Reopen the marketing plan for the selected farm.')
+    for (const item of targets) {
       if (!sameScope(item, bound) || !uuid.test(item.id) || ids.has(item.id) || months.has(item.target_month)) fail('Farm Rx could not add these marketing targets.')
       ids.add(item.id)
       months.add(item.target_month)
       validateTarget(item)
     }
-    const saved = (await this.dependencies.gateway.appendMarketingPlan({ farmId, scope: bound, targets: normalized, context })).map(target)
+    const saved = (await this.dependencies.gateway.appendMarketingPlan({ farmId, scope: bound, targets, context })).map(target)
     for (const item of saved) { privateRow(item, farmId, fields); if (!sameScope(item, bound)) fail() }
-    for (const item of normalized) if (!saved.some((row) => row.id === item.id && row.target_month === item.target_month && row.target_pct_of_production === item.target_pct_of_production && row.target_price === item.target_price)) fail('Farm Rx could not confirm the marketing targets were added.')
+    for (const item of targets) if (!saved.some((row) => row.id === item.id && row.target_month === item.target_month && row.target_pct_of_production === item.target_pct_of_production && row.target_price === item.target_price)) fail('Farm Rx could not confirm the marketing targets were added.')
   }
   async replaceMarketingPlanOperation(scope: PositionScope, targets: MarketingPlanTarget[], context: FarmOperationContext): Promise<MarketingPlanTarget[]> { const farmId = await this.operationFarmId(context); const fields = await this.operationFields(context); const bound = { ...scope, farm_id: farmId }; this.validateScope(bound, farmId, fields); const ids = new Set<string>(); const months = new Set<string>(); for (const item of targets) if (!sameScope({ ...item, farm_id: farmId }, bound)) fail('Farm Rx could not save this marketing plan.'); const normalized = targets.map((item) => ({ ...item, ...bound })); for (const item of normalized) { if (!uuid.test(item.id) || ids.has(item.id) || months.has(item.target_month)) fail('Farm Rx could not save this marketing plan.'); ids.add(item.id); months.add(item.target_month); validateTarget(item) } if (normalized.reduce((sum, item) => sum + item.target_pct_of_production, 0) > MARKETING_PLAN_PERCENT_TOLERANCE) fail('Marketing plan percentages cannot exceed 100%.'); const saved = (await this.dependencies.gateway.replaceMarketingPlan({ farmId, scope: bound, targets: normalized, context })).map(target); const expected = normalized.map((item) => `${item.id}|${item.target_month}`).sort(); const actual = saved.map((item) => `${item.id}|${item.target_month}`).sort(); for (const item of saved) { privateRow(item, farmId, fields); if (!sameScope(item, bound)) fail() } if (expected.length !== actual.length || expected.some((item, index) => item !== actual[index])) fail('Farm Rx could not confirm the marketing plan saved.'); return saved }
   async saveCashBid(value: CashBid) { await this.saveCashBidOperation(value, await this.dependencies.getOperationContext()) }

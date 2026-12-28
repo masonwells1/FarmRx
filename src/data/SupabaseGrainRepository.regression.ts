@@ -126,6 +126,10 @@ async function run() {
   { const sent = gateway.contractInputs.length; await rejects(() => repo.saveContract({ ...data.grain_contracts[0], enterprise_label: 'x'.repeat(161) }), 'An over-long enterprise label was accepted.'); await rejects(() => repo.saveContract({ ...data.grain_contracts[0], enterprise_label: '   ' }), 'A blank enterprise label was accepted.'); assert(gateway.contractInputs.length === sent, 'An enterprise label the column refuses reached the server.') }
   const changed: MarketingPlanTarget = { ...data.marketing_plan_targets[0], target_pct_of_production: 25 }; await repo.saveMarketingPlanTarget(changed); assert(gateway.planInputs.at(-1)?.targets.length === 1 && gateway.planInputs.at(-1)?.targets[0].id === changed.id, 'Single target edit did not become a complete scoped plan.')
   const appended: MarketingPlanTarget = { ...data.marketing_plan_targets[0], id: uid(666), target_month: '2026-11-01', target_pct_of_production: 10 }; await repo.appendMarketingPlanTargets(data.marketing_plan_targets[0], [appended]); assert(gateway.planInputs.at(-1)?.targets[0].id === appended.id, 'Append marketing targets must send only new rows through the additive gateway.')
+  const beforeMismatch = gateway.planInputs.length
+  await rejects(() => repo.appendMarketingPlanTargets(changed, [{ ...appended, crop_year: changed.crop_year + 1 }]), 'A target for another crop year was accepted.')
+  await rejects(() => repo.appendMarketingPlanTargets({ ...changed, farm_id: uid(667) }, [appended]), 'Targets were rebound from a different farm.')
+  assert(gateway.planInputs.length === beforeMismatch, 'A mismatched plan reached the server.')
   await repo.replaceMarketingPlanTargets(data.marketing_plan_targets[0], []); assert(gateway.planInputs.at(-1)?.targets.length === 0, 'Empty plan replacement was not passed to the RPC.')
   await repo.saveCashBid(data.cash_bids[0]); assert(gateway.bidInputs[0].farm_id === data.fields.farm.id && gateway.bidInputs[0].notes === '[USDA MARS 2850]', 'Cash bid save lost farm/provenance.')
   const snapshotGateway = new FakeGateway(); let mutableFieldReads = 0; let operationSnapshotReads = 0

@@ -12,7 +12,8 @@ const data: ProfitabilityData = { budgets: [budget('base')], cost_lines: lines, 
 assert(marketingBudget(data, scope)?.id === 'base', 'A single unmarked legacy budget remains usable.')
 assert(marketingBreakeven(data, scope) === 4.5, 'Default breakeven must use the selected budget full cost.')
 assert(marketingBreakeven(data, scope, { bushels: 180_000, acres: 1_000 }) === 5, 'An actual 10% crop shortfall must keep the same total crop costs and divide by actual production.')
-assert(marketingBudget({ ...data, budgets: [{ ...budget('base'), name: 'SETUP INCOMPLETE — Corn' }] }, scope) === null, 'An interrupted university setup is never a usable marketing budget.')
+assert(marketingBudget({ ...data, budgets: [{ ...budget('base'), name: 'SETUP INCOMPLETE — Corn' }] }, scope)?.id === 'base', 'A farmer-entered name cannot block a budget.')
+assert(marketingBudget({ ...data, budgets: [{ ...budget('base'), notes: 'farmrx:setup:U of I 2027' }] }, scope) === null, 'An interrupted university setup is never a usable marketing budget.')
 assert(marketingBreakeven({ ...data, budgets: [budget('base', true, 50, .15)] }, scope) === 4.65, 'The selected marketing breakeven must include extra delivery cost.')
 assert(marketingBreakeven(data, scope, { bushels: 0, acres: 1_000 }) === null && marketingBreakeven(data, scope, { bushels: 180_000, acres: null }) === null, 'Missing actual production or acres must not create a misleading breakeven.')
 const twoBudgets: ProfitabilityData = { ...data, budgets: [budget('first'), budget('second')] }

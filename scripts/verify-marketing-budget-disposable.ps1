@@ -67,6 +67,12 @@ declare
     'target_pct_of_production',25,'target_price',5.05,'deadline',null,'notes',null);
   result int;
 begin
+  begin
+    perform public.append_marketing_plan_targets('00000000-0000-4000-8000-000000000020',2027,'corn_yellow',null,null,jsonb_build_array(extra));
+    raise exception 'An append to another farm was accepted';
+  exception when others then
+    if position('do not have permission' in sqlerrm)=0 then raise; end if;
+  end;
   perform public.replace_marketing_plan_targets(farm,2027,'corn_yellow',null,null,jsonb_build_array(kept));
   select count(*) into result from public.append_marketing_plan_targets(farm,2027,'corn_yellow',null,null,jsonb_build_array(extra));
   if result <> 2 then raise exception 'Expected the original and added target'; end if;

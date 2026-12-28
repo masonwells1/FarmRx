@@ -14,6 +14,7 @@ export interface CropBudget extends PositionScope {
   rp_projected_price: number | null
   rp_premium_per_acre: number | null
   copied_from_budget_id: string | null
+  notes?: string | null
   marketing_active?: boolean
   profit_goal_per_acre?: number
   delivery_cost_per_bushel?: number

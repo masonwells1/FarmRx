@@ -11,7 +11,7 @@ create or replace function public.append_marketing_plan_targets(
 )
 returns setof public.marketing_plan_targets
 language plpgsql
-security definer
+security invoker
 set search_path = public, pg_temp
 as $$
 declare

@@ -9,8 +9,9 @@ export type FertilizerCost = {
   poundsPerAcre: number
 }
 
-export function isIncompleteBudget(budget: { name: string }) {
-  return budget.name.startsWith('SETUP INCOMPLETE — ')
+// The durable budget create and update both persist notes. Reserve this value only during preset setup.
+export function isIncompleteBudget(budget: { notes?: string | null }) {
+  return /^farmrx:setup:(Purdue 2027|U of I 202[67])$/.test(budget.notes ?? '')
 }
 
 export function missingPresetCostLines<T extends { name: string }>(expected: T[], existing: Array<{ name: string }>) {
