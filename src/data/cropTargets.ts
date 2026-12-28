@@ -33,8 +33,9 @@ export function cropResult(cost: number, production: number | { bushels: number 
   const bushels = typeof production === 'number' ? scaled(production) * area : scaled(production.bushels) * unit
   if (area <= 0n || bushels <= 0n || bushels < scaled(sales?.committed ?? 0) * unit || (display === 'total' && !sales && !acres)) return null
   const open = bushels - scaled(sales?.priced ?? 0) * unit
-  const fixed = scaled(sales?.revenue ?? 0) - BigInt(sales?.deductionsCents ?? 0) * (unit / 100n)
-  const receipts = fixed * unit * unit + open * scaled(price) - bushels * scaled(delivery)
+  // Bushels = yield × acres (unit²). Match priced revenue, open revenue, delivery and cost at unit³.
+  const pricedRevenue = (scaled(sales?.revenue ?? 0) - BigInt(sales?.deductionsCents ?? 0) * (unit / 100n)) * unit ** 2n
+  const receipts = pricedRevenue + open * scaled(price) - bushels * scaled(delivery)
   const margin = receipts - scaled(cost) * area * unit
   const perAcre = area * unit * unit
   const goalCost = scaled(goal) * area * unit

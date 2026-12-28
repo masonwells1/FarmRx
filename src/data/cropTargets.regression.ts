@@ -10,6 +10,7 @@ assert.equal(targetBid(900.0001, 200, 0, 0), 4.51)
 assert.equal(targetBid(900, 200, 0, 0.0025), 4.51)
 assert.equal(elevatorPrice(4.1, 0.2), 4.3)
 for (const y of [0, -1, NaN, Infinity]) assert.throws(() => targetBid(900, y, 0, 0))
+assert.equal(cropResult(900, 180, 4.90, 0, 50, 1000, 'ac')?.value, -18)
 assert.deepEqual(cropResult(900, 180, 4.90, 0.15, 50, 1000, 'ac'), {
   value: -45, maxCost: 805, status: 'Loss', goalBid: 5.43,
 })

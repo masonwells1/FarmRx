@@ -110,7 +110,7 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
   const valid = goal !== null && delivery !== null
   const bid = (y: number, g: number) => targetBid(cost, y, g, delivery ?? 0)
   const costSteps = [-50,-25,0,25,50].map(d => (Math.round(cost * 10000) + d * 10000) / 10000).filter(c => c >= 0)
-  const columns = view === 'cost' ? costSteps : prices
+  const columns = view === 'cost' ? costSteps : prices.map(net => elevatorPrice(net, delivery ?? 0))
   const activeYield = sales ? sales.bushels / sales.acres : expected
   const measure = (y: number) => sales && y === activeYield ? { bushels: sales.bushels } : y
   const scenarioYields = sales ? [...new Set([...yields, activeYield])].sort((a,b) => b-a) : yields.slice().reverse()
@@ -143,7 +143,7 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
     </div>
     <div className="target-inputs">
       <label>Profit goal ($/ac)<input inputMode="decimal" value={goalText} disabled={saving} onChange={e => setGoal(e.target.value)} /></label>
-      <label>Extra hauling &amp; fees ($/bu)<input inputMode="decimal" value={deliveryText} disabled={saving} onChange={e => setDelivery(e.target.value)} /></label>
+      <label>Extra hauling &amp; fees ($/bu)<input inputMode="decimal" value={deliveryText} disabled={saving} onChange={e => { setDelivery(e.target.value); pick(null) }} /></label>
     </div>
     <p>Only add costs missing from the budget. Targets round up to the next cent when needed.</p>
     {!lines.some(l => l.category === 'land') && <strong>Check land costs. No land expense is included.</strong>}
@@ -207,7 +207,7 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
         {sales && <p><strong>{sales.actual ? 'Actual harvest' : 'Expected crop'} · {amount.format(sales.bushels)} bu. </strong>{amount.format(sales.priced)} bu priced · {amount.format(sales.committed)} bu committed on {amount.format(area)} Grain acres. Each bid models the average on all bushels without a final price, including open contracts. Includes recorded fees and deductions. Extra costs apply to the entire crop.</p>}
         {sales && sales.committed - sales.bushels > 0.000001 && <p role="alert">Short crop · {amount.format(sales.committed - sales.bushels)} bu short of commitments. Other yields are scenarios only.</p>}
         <h3>{view === 'cost' ? 'Profit at ' + show(price) + '/bu by production cost' : 'Profit at each price and yield'}</h3>
-        <p>Fixed costs per acre · {view === 'cost' ? 'Costs in $/ac' : 'Elevator bids in $/bu'} · Tap a square to check your spending limit. {current && zeroes.size > 0 && 'Underlines show where profit crosses zero.'}</p>
+        <p>Fixed costs per acre · {view === 'cost' ? 'Costs in $/ac' : 'Elevator bids in $/bu, including extra hauling and fees'} · Tap a square to check your spending limit. {current && zeroes.size > 0 && 'Underlines show where profit crosses zero.'}</p>
         <div className="target-key"><span>Loss</span><span>Below goal</span><span>Goal met</span></div>
         <div className="matrix-scroll" role="region" aria-label="Profit scenarios" tabIndex={0}>
           <table className="profit-matrix"><thead><tr><th>bu/ac</th>
@@ -215,7 +215,7 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
             {current && <th>Goal bid</th>}</tr></thead>
             <tbody>{rows.map(({y,cells}) => <tr key={y}><th scope="row">{amount.format(y)}{sales && y === activeYield && (sales.actual ? ' actual' : ' est.')}</th>
               {cells.map(({p,c,result}) => {
-                const below = !sales && guarantee !== null && p * y < guarantee
+                const below = !sales && guarantee !== null && (p - delivery) * y < guarantee
                 const chosen = point.price === p && point.yield === y && point.cost === c
                 return <td key={view === 'cost' ? c : p} className={below ? 'below-insurance-floor' : ''}>
                   {result ? <button type="button" aria-pressed={chosen}

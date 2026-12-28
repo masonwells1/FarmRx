@@ -1991,7 +1991,7 @@ test('Preplant targets use the chosen budget and preserve sales while exploring 
     equipment_excluded_null_cost_count: null, equipment_captured_at: null }
   const other = { ...base, id: '00000000-0000-4000-8000-000000007202', name: 'Alternative' }
   const rows = todayRows(farms[0])
-  const steps = [4.6,4.9,5.2,180,200,220].map((value, i) => ({ ...row,
+  const steps = [4.45,4.75,5.05,180,200,220].map((value, i) => ({ ...row,
     id: '00000000-0000-4000-8000-00000000721' + i, budget_id: id, axis: i < 3 ? 'price' : 'yield', step_order: i%3, value }))
   const unexpected = await mockSupabase(page,[farms[0]],[],true,1,ownerProfile,userId,{},{
     ...rows, crop_budgets: [base,other], profitability_matrix_steps: steps,
@@ -2062,7 +2062,15 @@ test('Preplant targets use the chosen budget and preserve sales while exploring 
   await limit.fill('80')
   const may = plan.getByLabel('Cash target for 2026-05-01')
   await expect(may).toHaveValue('4.9')
+  await plan.getByText('More checks and optional details').click()
+  await plan.getByLabel('Cash needed by').fill('2026-06-30')
+  await expect(plan).toContainText('Cash through 2026-06-30')
+  await may.fill('')
+  await expect(plan).not.toContainText('NaN')
+  await expect(plan).not.toContainText('Cash through 2026-06-30')
+  await expect(add).toBeDisabled()
   await may.fill('5.05')
+  await expect(plan).toContainText('Cash through 2026-06-30')
   const units = plan.getByLabel('Edit amounts as')
   const amount = plan.getByLabel('Target amount for 2026-05-01')
   await amount.fill('9')

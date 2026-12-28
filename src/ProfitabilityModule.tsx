@@ -2029,7 +2029,7 @@ function MatrixControls({
   );
   return (
     <div className="matrix-controls">
-      <span>Price range ($/bu)</span>
+      <span>Net price range ($/bu)</span>
       <input
         aria-label="Lowest price"
         value={values.pMin}
