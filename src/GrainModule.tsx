@@ -970,8 +970,8 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
           <LoadsTab viewYear={viewYear} workspace={workspace} services={services} onSaved={refresh} canManageFarm={canManageFarm} />
         )}
         {tabPath === "storage" && storageTab}
-        {tabPath !== "" && tabPath !== "loads" && tabPath !== "storage" && (
-          {!budgetPlanId && <NeedsEstimate tabLabel={GRAIN_TABS.find((tab) => tab.slug === tabPath)?.label ?? "This"} hasCrops={workspace.fields.crop_assignments.length > 0} canWrite={canWriteSettings} />}
+        {!budgetPlanId && tabPath !== "" && tabPath !== "loads" && tabPath !== "storage" && (
+          <NeedsEstimate tabLabel={GRAIN_TABS.find((tab) => tab.slug === tabPath)?.label ?? "This"} hasCrops={workspace.fields.crop_assignments.length > 0} canWrite={canWriteSettings} />
         )}
         <aside className="compliance-note">
           Farm Rx shows your numbers and your targets. It does not give marketing
