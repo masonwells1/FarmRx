@@ -22,6 +22,7 @@ import { SaveReceipt } from "./components/SaveReceipt";
 import { useSaveReceipt } from "./lib/saveReceipt";
 import { NeedsAttentionList } from "./components/NeedsAttentionList";
 import { useFormDrafts } from "./components/FormDrafts";
+import { NetworkStatusNote } from "./components/NetworkStatusNote";
 const today = () => farmLocalCalendarDate();
 const money = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -322,7 +323,7 @@ function EquipmentForm({
         Year
         <input
           name="year"
-          type="number"
+          type="number" inputMode="decimal"
           min="1900"
           max="2100"
           defaultValue={equipment?.model_year ?? ""}
@@ -359,7 +360,7 @@ function EquipmentForm({
         Purchase price
         <input
           name="price"
-          type="number"
+          type="number" inputMode="decimal"
           min="0"
           step="any"
           defaultValue={equipment?.purchase_price ?? ""}
@@ -614,7 +615,7 @@ function EquipmentDetail({
           <form className="equipment-form compact" onSubmit={meter}>
             <label>
               {equipment.meter_unit}
-              <input name="reading" type="number" min="0" step="any" required />
+              <input name="reading" type="number" inputMode="decimal" min="0" step="any" required />
             </label>
             <label>
               Date
@@ -666,11 +667,11 @@ function EquipmentDetail({
               </label>
               <label>
                 Every how many {equipment.meter_unit}
-                <input name="meter" type="number" min="0.01" step="any" />
+                <input name="meter" type="number" inputMode="decimal" min="0.01" step="any" />
               </label>
               <label>
                 Or every how many months
-                <input name="months" type="number" min="1" />
+                <input name="months" type="number" inputMode="decimal" min="1" />
               </label>
               <button className="primary-action">Add reminder</button>
             </form>
@@ -698,11 +699,11 @@ function EquipmentDetail({
           </label>
           <label>
             Cost
-            <input name="cost" type="number" min="0" step="any" />
+            <input name="cost" type="number" inputMode="decimal" min="0" step="any" />
           </label>
           <label>
             Meter reading
-            <input name="reading" type="number" min="0" step="any" />
+            <input name="reading" type="number" inputMode="decimal" min="0" step="any" />
           </label>
           <label>
             Reset a reminder
@@ -853,7 +854,7 @@ export function TasksPage({
             void reload();
           }}
           cancel={() => {
-            formDrafts?.clear("task:new");
+            if (!editing) formDrafts?.clear("task:new");
             setAdding(false);
             setEditing(null);
           }}
@@ -1245,7 +1246,8 @@ function TaskForm({
   return (
     <form ref={form} className="equipment-form task-form" onChange={() => remember()} onSubmit={submit}>
       <h2>{task ? "Edit task" : "Add task"}</h2>
-      {!task && lastTask?.title && <button type="button" onClick={copyLastTask}>Use last task</button>}
+      <NetworkStatusNote />
+      {!task && !savedDraft && lastTask?.title && <button type="button" onClick={copyLastTask}>Use last task</button>}
       <label className="wide">
         Task
         <input autoFocus name="title" defaultValue={task?.title ?? savedDraft?.title ?? ""} required />
@@ -1306,7 +1308,7 @@ function TaskForm({
       </label>
       <Notice error={error} />
       <SaveReceipt state={receipt} />
-      <div>
+      <div className="phone-form-save-bar">
         <button className="primary-action">Save task</button>
         <button type="button" onClick={() => { if (!task) formDrafts?.clear("task:new"); cancel(); }}>
           Cancel
