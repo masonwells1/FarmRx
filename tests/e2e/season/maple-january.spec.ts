@@ -96,7 +96,7 @@ async function restoreRandomIds(page: Page) {
 async function signIn(page: Page) {
   const password = process.env.FARMRX_SEASON_OWNER_PASSWORD
   if (!password) throw new Error('FARMRX_SEASON_OWNER_PASSWORD is required for the local synthetic owner.')
-  await page.goto('/login')
+  await page.goto('/fields')
   await page.getByLabel('Email address').fill(ownerEmail)
   await page.getByLabel('Password').fill(password)
   await page.getByRole('button', { name: 'Sign in' }).click()
@@ -105,6 +105,7 @@ async function signIn(page: Page) {
 }
 
 const card = (page: Page, title: string) => page.locator('.detail-card').filter({ has: page.locator('.card-heading', { hasText: title }) })
+const fieldHeader = (page: Page) => page.getByRole('heading', { name: 'Maple East 160', exact: true }).locator('xpath=..')
 
 test('@desktop-write creates the exact Maple January field through the real local UI', async ({ page }) => {
   await installDeterminism(page)
@@ -136,7 +137,7 @@ test('@desktop-write creates the exact Maple January field through the real loca
   await basics.getByLabel('State').fill('IL')
   await basics.getByRole('button', { name: 'Save' }).click()
   await expect(basics.getByRole('button', { name: 'Edit' })).toBeVisible()
-  await expect(basics.getByText('Jackson County, IL', { exact: true })).toBeVisible()
+  await expect(fieldHeader(page).getByText(/Jackson County, IL/)).toBeVisible()
   expect(fieldWrites).toBe(2)
 
   const agreement = card(page, 'Land agreement')
@@ -171,7 +172,7 @@ test('@desktop-write creates the exact Maple January field through the real loca
 
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Maple East 160' })).toBeVisible()
-  await expect(page.getByRole('paragraph').filter({ hasText: /^Jackson County, IL$/ })).toBeVisible()
+  await expect(fieldHeader(page).getByText(/Jackson County, IL/)).toBeVisible()
   await page.getByRole('link', { name: 'All fields' }).click()
   await expect(page.getByText('Maple East 160')).toBeVisible()
   expect(fieldWrites).toBe(5)
@@ -189,7 +190,7 @@ test('@phone-read reloads the January state without another field write', async 
   await expect(page.getByText('Maple East 160')).toBeVisible()
   await page.getByText('Maple East 160').first().click()
   await expect(page.getByRole('heading', { name: 'Maple East 160' })).toBeVisible()
-  await expect(page.getByRole('paragraph').filter({ hasText: /^Jackson County, IL$/ })).toBeVisible()
+  await expect(fieldHeader(page).getByText(/Jackson County, IL/)).toBeVisible()
   expect(fieldWrites).toBe(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
 })

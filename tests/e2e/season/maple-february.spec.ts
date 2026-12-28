@@ -118,7 +118,7 @@ async function installDeterminism(page: Page, requests: ReturnType<typeof create
 async function signIn(page: Page) {
   const password = process.env.FARMRX_SEASON_OWNER_PASSWORD
   if (!password) throw new Error('FARMRX_SEASON_OWNER_PASSWORD is required for the local synthetic owner.')
-  await page.goto('/login')
+  await page.goto('/fields')
   await page.getByLabel('Email address').fill(ownerEmail)
   await page.getByLabel('Password').fill(password)
   await page.getByRole('button', { name: 'Sign in' }).click()
@@ -163,10 +163,10 @@ test('@february-write creates and assigns the exact Maple Program through the re
   await page.getByRole('button', { name: '← My programs' }).click()
   await page.getByRole('button', { name: 'Assign to fields' }).click()
   await expect(page.getByRole('heading', { name: 'Assign to fields' })).toBeVisible()
-  await page.getByLabel('Program').selectOption({ label: 'Maple 2027 Corn Program — chemical' })
+  await page.getByRole('combobox').selectOption({ label: 'Maple 2027 Corn Program — chemical' })
   await page.getByText(/Maple East 160 — Yellow Corn — 2027/).click()
   await page.getByRole('button', { name: 'Assign to 1 field' }).click()
-  await page.getByLabel('Program').selectOption(programId)
+  await page.getByRole('combobox').selectOption(programId)
   await expect(page.getByText(/Already assigned/)).toBeVisible()
 
   await page.getByRole('button', { name: 'My programs' }).click()

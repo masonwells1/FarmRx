@@ -113,7 +113,7 @@ async function installDeterminism(page: Page, requests: ReturnType<typeof create
 async function signIn(page: Page) {
   const password = process.env.FARMRX_SEASON_OWNER_PASSWORD
   if (!password) throw new Error('FARMRX_SEASON_OWNER_PASSWORD is required for the local synthetic owner.')
-  await page.goto('/login')
+  await page.goto('/fields')
   await page.getByLabel('Email address').fill(ownerEmail)
   await page.getByLabel('Password').fill(password)
   await page.getByRole('button', { name: 'Sign in' }).click()
@@ -138,7 +138,7 @@ test('@march-write receives the exact Maple product through the real local UI', 
   await form.getByLabel('Quantity').fill('100.00')
   await form.locator('select[name="unit"]').selectOption('gal')
   await form.getByLabel('Received date').fill('2027-03-22')
-  await form.getByLabel('Vendor (optional)').fill('Synthetic Ag Supply')
+  await form.getByLabel('Vendor').fill('Synthetic Ag Supply')
   await form.getByLabel('Status').selectOption('received')
   await form.getByRole('button', { name: 'Save delivery' }).click()
 
