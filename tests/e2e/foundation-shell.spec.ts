@@ -1984,6 +1984,7 @@ test('A grower returning during a slow inventory save cannot submit a second del
   await receive.click()
   const quantity = page.locator('input[name=quantity]')
   await quantity.fill('5')
+  await page.locator('input[name=price]').fill('17.25')
   await page.locator('input[name=vendor]').fill('Test supplier')
   await page.getByRole('button', { name: 'Save delivery' }).click()
   try {
@@ -1996,7 +1997,12 @@ test('A grower returning during a slow inventory save cannot submit a second del
   } finally { release() }
   await receive.click()
   await expect(quantity).toHaveValue('')
-  await expect(page.getByRole('button', { name: 'Copy last delivery' })).toBeVisible()
+  await page.getByRole('button', { name: 'Copy last delivery' }).click()
+  await expect(quantity).toHaveValue('5')
+  await expect(page.locator('input[name=price]')).toHaveValue('17.25')
+  await expect(page.locator('input[name=vendor]')).toHaveValue('Test supplier')
+  await expect(page.locator('select[name=unit]')).toHaveValue('gal')
+  await expect(page.getByRole('button', { name: 'Copy last delivery' })).toBeHidden()
   expect(saves).toBe(1)
   expect(unexpected).toEqual([])
 })
