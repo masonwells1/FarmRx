@@ -320,7 +320,7 @@ async function mockSupabase(page: Page, accessible = farms, notifications: unkno
     if (rest === 'farm_rep_access') { const farm = requestedFarm(url); if (route.request().method() !== 'GET' || !exactQuery(url, { select: 'farm_id,rep_user_id,enabled,revoked_at', farm_id: `eq.${farm.id}`, rep_user_id: `eq.${activeUserId}` })) { await rejectShape('farm_rep_access query'); return }; await fulfillJson(route, profile.namedRep ? { farm_id: farm.id, rep_user_id: activeUserId, enabled: true, revoked_at: null } : null); return }
     if (emptyUnknownReads && rest && Object.hasOwn(programsSharedShapes, rest) && route.request().method() === 'GET' && exactQuery(url, programsSharedShapes[rest]!(requestedFarm(url)))) { await fulfillJson(route, []); return }
     if (emptyUnknownReads && rest && Object.hasOwn(programsReadQueries, rest)) { const farm = requestedFarm(url); if (route.request().method() !== 'GET' || !exactQuery(url, programsReadQueries[rest]!(farm))) { await rejectShape(`${rest} query`); return }; await fulfillJson(route, moduleRows[rest] ?? []); return }
-    if (rest && Object.hasOwn(fieldsReadQueries, rest)) { const farm = requestedFarm(url); if (route.request().method() !== 'GET' || !exactQuery(url, fieldsReadQueries[rest]!(farm))) { await rejectShape(`${rest} query`); return }; await fulfillJson(route, moduleRows[rest] ?? rowsFor(rest, farm)); return }
+    if (rest && Object.hasOwn(fieldsReadQueries, rest)) { const farm = requestedFarm(url); if (route.request().method() !== 'GET' || !exactQuery(url, fieldsReadQueries[rest]!(farm))) { await rejectShape(`${rest} query`); return }; const rows = moduleRows[rest] ?? rowsFor(rest, farm); await fulfillJson(route, rest === 'commodities' ? rows : rows.filter(row => (row as { farm_id: string }).farm_id === farm.id)); return }
     // LD-1: the farm's trucks, read only while the Loads form is open -- never as part of the grain
     // workspace, because Today serves its front door from that load and a named rep's Today must make
     // no equipment read at all. Matched by exact shape rather than by table name: Equipment and
@@ -2007,6 +2007,32 @@ test('A grower returning during a slow inventory save cannot submit a second del
   expect(unexpected).toEqual([])
 })
 
+test('A missing spray product keeps the old amounts for reference only', async ({ page, context }) => {
+  await seedSession(context)
+  const rows = todayRows(farms[0])
+  const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, rows)
+  await page.goto('/today')
+  const spray = page.locator('[data-record=spray]')
+  await spray.click()
+  const line = page.locator('.spray-product-row').first()
+  const product = line.getByRole('combobox', { name: 'Product', exact: true })
+  await expect(product).not.toHaveValue('')
+  await line.getByLabel('Rate', { exact: true }).fill('2')
+  await line.getByLabel('Total used').fill('20')
+  await line.getByLabel('Size of one package').fill('5')
+  await page.getByRole('link', { name: 'Today', exact: true }).click()
+  const products = rows.inventory_products!
+  products[0] = { ...products[0] as Record<string, unknown>, is_active: false }
+  await spray.click()
+  await expect(line.getByRole('status')).toContainText('2 qt per acre, 20 gal total, package size 5')
+  await expect(product).toHaveValue('')
+  await expect(product.locator('option')).toHaveCount(1)
+  await expect(line.getByLabel('Rate', { exact: true })).toHaveValue('')
+  await expect(line.getByLabel('Total used')).toHaveValue('')
+  await expect(line.getByLabel('Size of one package')).toHaveValue('')
+  expect(unexpected).toEqual([])
+})
+
 test('In-session drafts survive navigation across five records and a delivery without saving', async ({ page, context }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await seedSession(context)
@@ -2144,7 +2170,8 @@ test('Today waits for a harvest total and counts a recorded zero as a real harve
 
 test('Today priorities and unfinished entries stay with the selected farm', async ({ page, context }) => {
   await seedSession(context)
-  const unexpected = await mockSupabase(page)
+  const fields = farms.flatMap(farm => rowsFor('fields', farm))
+  const unexpected = await mockSupabase(page, farms, [], false, 1, ownerProfile, userId, {}, { fields })
   await page.goto('/today')
   await page.getByRole('button', { name: 'Prairie View' }).click()
   const options = page.getByRole('button', { name: 'My day and farm setup' })
