@@ -9,8 +9,10 @@ import type { InventoryRepository, InventoryWorkspace } from './data/inventory'
 import type { Notification, NotificationsRepository } from './data/notifications'
 import type { PendingPassOutcome, ProgramsRepository } from './data/programs'
 import type { GrainRepository, GrainWorkspace } from './data/grain'
-import { todayGrainLine, todayNextUp, todayRecordTiles, todaySprayWindow, type TodayGrainLine, type TodayNextUpItem, type TodayRecordKind, type TodaySprayCard } from './data/today'
+import { todayGrainLine, todayNextUp, todayRecordTiles, todaySprayWindow, type TodayGrainLine, type TodayNextUpItem, type TodaySprayCard } from './data/today'
 import { readCachedForecast } from './data/weatherService'
+import { glyph, tileGlyphs } from './components/RecordGlyphs'
+import { MyDay, useTodayPreference } from './components/MyDay'
 import { WeatherCredit } from './components/WeatherCredit'
 import { formatFarmDate } from './lib/farmDate'
 import { farmerError } from './lib/farmerErrors'
@@ -97,6 +99,8 @@ export function TodayPage({ fieldsRepository, equipmentTasksRepository, notifica
   const fields = dataOf(snapshots.fields)
   const sprayCard = showWeather && fields && storage ? todaySprayWindow(fields, (latitude, longitude) => readCachedForecast(storage, latitude, longitude), nowMs) : null
   const nextUp = todayNextUp({ profile, today, equipment: dataOf(snapshots.equipment), notifications: dataOf(snapshots.notifications), inventory: dataOf(snapshots.inventory), pendingPasses: dataOf(snapshots.programs) })
+  const [priority, changePriority] = useTodayPreference('priority', '')
+  if (priority) nextUp.sort((a, b) => Number(b.kind === priority) - Number(a.kind === priority))
   const grainLine = todayGrainLine({ profile, grain: dataOf(snapshots.grain), today })
   const tiles = todayRecordTiles(profile, nextUp)
   const stillLoading = snapshots.equipment.status === 'loading' || snapshots.notifications.status === 'loading' || snapshots.fields.status === 'loading' || snapshots.inventory.status === 'loading'
@@ -107,6 +111,8 @@ export function TodayPage({ fieldsRepository, equipmentTasksRepository, notifica
       <header className="today-heading">
         <time dateTime={today}>Today · {formatFarmDate(today)}</time>
         <h1 id="today-title">{canEdit ? <>What are you <span>recording?</span></> : 'Your farm today'}</h1>
+        <MyDay today={today} equipment={dataOf(snapshots.equipment)} inventory={dataOf(snapshots.inventory)}
+          grain={dataOf(snapshots.grain)} nextUp={nextUp} priority={priority} changePriority={changePriority} />
         {!canEdit && <p>You can view records. Ask the farm owner if you need to add them.</p>}
       </header>
       {canEdit && tiles.length > 0 && <RecordTiles tiles={tiles} label="Record" />}
@@ -171,22 +177,14 @@ function GrainLine({ line }: { line: TodayGrainLine }) {
 }
 function SprayCard({ card, fieldsLoaded }: { card: TodaySprayCard | null; fieldsLoaded: boolean }) {
   if (!card) return <Link className="today-spray-card is-unknown" to="/weather"><span className="today-spray-icon" aria-hidden="true">{glyph('M6 16a4 4 0 0 1 .5-8 6 6 0 0 1 11.5 1.5A3.5 3.5 0 0 1 17.5 16z')}</span><span className="today-spray-body"><strong>{fieldsLoaded ? 'Check the spray window' : 'Weather & Spray'}</strong><span>{fieldsLoaded ? 'Open Weather for a current forecast on your fields.' : 'Open Weather to see field conditions.'}</span></span><span className="today-chevron" aria-hidden="true">›</span></Link>
-  return <><Link className={`today-spray-card is-${card.level}`} to="/weather"><span className="today-spray-icon" aria-hidden="true">{glyph('M6 16a4 4 0 0 1 .5-8 6 6 0 0 1 11.5 1.5A3.5 3.5 0 0 1 17.5 16z')}</span><span className="today-spray-body"><strong>{card.headline}</strong><span>{card.details.join(' · ')} · {card.fieldName}</span></span><span className="today-chevron" aria-hidden="true">›</span></Link><WeatherCredit /></>
+  return <><Link className={`today-spray-card is-${card.level}`} to="/weather"><span className="today-spray-icon" aria-hidden="true">{glyph('M6 16a4 4 0 0 1 .5-8 6 6 0 0 1 11.5 1.5A3.5 3.5 0 0 1 17.5 16z')}</span><span className="today-spray-body"><strong>{card.headline}</strong><span>{card.conditions} · {card.details.join(' · ')} · {card.fieldName}</span></span><span className="today-chevron" aria-hidden="true">›</span></Link><WeatherCredit /></>
 }
 
 function NextUpRow({ item }: { item: TodayNextUpItem }) {
   return <li><Link className={`today-next-up-row is-${item.urgency}${item.badge ? ' has-badge' : ''}`} to={item.to}><span className="today-next-up-icon" aria-hidden="true">{nextUpGlyph(item)}</span><span className="today-next-up-body"><strong>{item.title}</strong><span>{item.detail}</span></span>{item.badge && <span className="today-badge">{item.badge}</span>}<span className="today-chevron" aria-hidden="true">›</span></Link></li>
 }
 
-function glyph(d: string): ReactNode { return <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg> }
-const tileGlyphs: Record<TodayRecordKind, string> = {
-  rain: 'M7 16a4 4 0 0 1 .5-8 6 6 0 0 1 11.5 1.5A3.5 3.5 0 0 1 18.5 16zM8 19l-1 2M12 19l-1 2M16 19l-1 2',
-  scouting: 'M19 10a7 7 0 1 0-14 0c0 5 7 11 7 11s7-6 7-11M15 10a3 3 0 1 0-6 0 3 3 0 1 0 6 0',
-  spray: 'M9 3h6v4H9zM7 7h10l1 14H6zM12 11v6',
-  task: 'M5 5h14v14H5zM8 12l3 3 5-6',
-  harvest: 'M3 20h18M5 20V10l7-6 7 6v10M9 20v-6h6v6',
-  grain_delivery: 'M3 16V7h11v9M14 10h4l3 4v2M6 19a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0M16 19a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0', program_pass: 'M4 4h16v16H4zM4 10h16M9 4v6'
-}
+
 function nextUpGlyph(item: TodayNextUpItem): ReactNode {
   if (item.kind === 'service') return glyph('M21 6l-5 5-3-3 5-5a6 6 0 0 0-8 7L3 17a2.8 2.8 0 0 0 4 4l7-7a6 6 0 0 0 7-8z')
   if (item.kind === 'task') return glyph('M5 5h14v14H5zM8 12l3 3 5-6')

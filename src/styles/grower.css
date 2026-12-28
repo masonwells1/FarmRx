@@ -1,0 +1,97 @@
+/* Shared phone controls use the same ink, tint and hit area as Today. */
+.farm-search-toggle, .field-star, .today-options {
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  border-radius: 50%;
+  padding: 0;
+}
+.farm-search-toggle svg, .field-star svg, .today-options svg { width: 22px; height: 22px; }
+.farm-search-toggle:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+.farm-search {
+  margin: min(9dvh, 84px) auto auto;
+  padding: 0;
+  width: min(560px, calc(100% - 24px));
+  max-height: 72dvh;
+  border: 1px solid var(--hairline);
+  border-radius: 18px;
+  background: var(--surface);
+  color: var(--charcoal);
+  overscroll-behavior: contain;
+}
+.farm-search::backdrop { background: rgb(14 26 20 / 40%); }
+.farm-search header, .field-find { display: flex; gap: 8px; padding: 10px; align-items: center; }
+.farm-search header { position: sticky; top: 0; background: var(--surface); }
+.farm-search input, .field-find input {
+  flex: 1; min-width: 0; width: 100%; font-size: 16px;
+  padding: 8px 12px; border: 1px solid var(--hairline); border-radius: 12px; background: var(--premix-bg); color: var(--charcoal);
+}
+.farm-search button, .field-activity button, .day-sheet button {
+  border: 0; background: transparent; color: var(--chrome-green); font-weight: 600;
+}
+.farm-search p, .field-activity p { margin: 0; padding: 8px 16px 14px; color: var(--matte-gray); font-size: 14px; }
+.farm-search a, .field-activity a, .day-sheet a {
+  display: grid; gap: 2px; align-content: center; min-height: 48px; padding: 9px 14px;
+  border-top: 1px solid var(--hairline); color: var(--matte-gray); text-decoration: none; font-size: 14px; overflow-wrap: anywhere;
+}
+.farm-search a strong, .field-activity a strong, .day-sheet a strong { color: var(--charcoal); font-size: 16px; font-weight: 600; }
+.farm-search a:is(:hover, :focus), .field-activity a:hover, .contract-row:focus td { background: var(--light-green); }
+.contract-row:focus { outline: 2px solid var(--deep-green); outline-offset: -2px; scroll-margin-top: 84px; }
+.farm-segments { display: flex; background: var(--premix-bg); border-radius: 12px; padding: 3px; }
+.farm-segments button { flex: 1; border: 0; padding: 0 14px; color: var(--matte-gray); background: transparent; font-weight: 600; font-size: 14px; }
+.farm-segments button[aria-pressed="true"] { background: var(--surface); color: var(--chrome-green); box-shadow: var(--shadow-card); border-radius: 10px; }
+.field-log-page .field-log-card-head, .scouting-page .scouting-card-head, .harvest-page .harvest-card-head { padding: 12px 14px; }
+.field-log-page .field-log-form, .scouting-page .scouting-form, .harvest-page .harvest-form {
+  margin: 10px; padding: 12px; gap: 12px;
+}
+.field-log-page .field-log-form textarea { min-height: 72px; }
+.field-log-page .field-log-row-actions { flex-wrap: wrap; }
+.field-star { flex: none; color: var(--chrome-green); background: var(--light-green); }
+.field-star[aria-pressed="true"] svg { fill: currentColor; }
+.field-now { overflow: hidden; margin-bottom: 12px; background: var(--surface); border: 1px solid var(--hairline); border-radius: var(--radius); }
+.season-line { display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; align-items: baseline; padding: 10px 14px; background: var(--green-tint); color: var(--chrome-green); }
+.season-line span { font-size: 14px; font-variant-numeric: tabular-nums; }
+.field-record { display: flex; }
+.field-record a { flex: 1; display: grid; place-items: center; align-content: center; gap: 4px; padding: 10px 0; text-decoration: none; font-weight: 600; font-size: 14px; color: var(--chrome-green); }
+.field-record svg { width: 22px; height: 22px; }
+.field-record a:hover, .field-activity summary:hover { background: var(--green-tint); }
+.field-activity summary, .day-sheet summary { min-height: 48px; padding: 13px 14px; border-top: 1px solid var(--hairline); font-weight: 600; color: var(--chrome-green); cursor: pointer; }
+.detail-page :is(.detail-topline, .compact-heading, .edit-card) { margin-bottom: 12px; }
+.detail-page .edit-card { scroll-margin-top: 88px; }
+.detail-page .card-heading { padding: 0 8px 0 14px; min-height: 50px; font-size: 16px; }
+.detail-page .info-grid > div { min-height: auto; padding: 10px 14px; }
+.detail-page .info-grid dt { font-size: 14px; text-transform: none; letter-spacing: normal; margin-bottom: 2px; }
+.detail-page :is(.record-list, .yield-list) > div { gap: 6px; padding-block: 10px; }
+@media (max-width: 640px) {
+  .field-find { flex-direction: column; align-items: stretch; }
+  .field-find input { flex: auto; }
+  .detail-page .info-grid > div { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
+}
+@media (max-width: 360px) {
+  .app-shell .topbar { padding-inline: 10px; gap: 0 4px; }
+  .app-shell .topbar-actions { gap: 0; }
+}
+
+.today-heading { position: relative; }
+.today-heading > h1 { padding-right: 42px; }
+.today-options { position: absolute; right: 0; top: 0; color: var(--chrome-green); background: var(--light-green); }
+.today-options[aria-expanded="true"] { background: var(--chrome-green); color: white; }
+.day-sheet { margin-top: 10px; overflow: hidden; background: var(--surface); border: 1px solid var(--hairline); border-radius: var(--radius); }
+.day-sheet > label, .setup-step { display: flex; gap: 6px; align-items: center; justify-content: space-between; font-size: 14px; color: var(--matte-gray); }
+.day-sheet > label { padding: 8px 14px; }
+.day-sheet > label select { max-width: 56%; padding-inline: 8px; font-size: 16px; }
+.day-sheet p { padding: 0 14px 10px; font-size: 14px; color: var(--matte-gray); }
+.day-sheet > button { margin-inline: 8px; }
+.app-shell .task-card .task-actions .danger-action { color: var(--warn-red); background: var(--surface); }
+.day-progress { display: flex; text-align: center; }
+.day-progress a { flex: 1; padding: 10px 0 6px; }
+.day-progress a strong { font: 600 22px/1.1 var(--brand-font); }
+.setup-guide .season-line { align-items: center; padding-block: 2px; }
+.setup-step { border-top: 1px solid var(--hairline); padding-inline: 14px; }
+.setup-step > span { padding-block: 10px; }
+.setup-step a { border: 0; padding-left: 0; flex: 1; font-weight: 600; color: var(--chrome-green); font-size: 16px; }
+@media (max-width: 354px) {
+  .today-heading h1 { font-size: 22px; padding-right: 48px; }
+}

@@ -6,7 +6,7 @@
 .phone-offline-note {
   margin: 0;
   padding: 0.65rem 0.8rem;
-  border-inline-start: 4px solid var(--amber);
+  border: 1px solid var(--amber);
   border-radius: 0.65rem;
   background: var(--warn-bg);
   color: var(--charcoal);
@@ -51,7 +51,7 @@
   }
 }
 
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
     --crx-green: #166340;
@@ -79,6 +79,24 @@
     --shadow-card: 0 1px 3px rgb(0 0 0 / 24%);
     --shadow-card-hover: 0 4px 18px rgb(0 0 0 / 35%);
   }
+
+  .mobile-navigation .mobile-nav { background: var(--surface); border-color: var(--hairline); }
+  .mobile-nav .nav-link.active { background: var(--light-green) padding-box; }
+  .today-chevron { color: var(--matte-gray); }
+  .mobile-nav .mobile-record-toggle .nav-icon, .today-record-tile:not([data-record="program_pass"]) .today-record-icon,
+  .app-shell .primary-action:hover, .today-options[aria-expanded="true"], .program-tabs strong, .total-bar,
+  .grain-page .math-toggle button.active, .carry-toggle button.active, .category-chips button.active,
+  .grain-settlement-grid button:not(.text-action), .privacy-status, .privacy-switch[aria-checked="true"],
+  .banker-report .report-total-bar, .winner-badge { background: var(--action-bg); color: var(--on-dark); }
+  .app-shell .alert-bell b { background: #b73031; color: white; }
+  .app-shell .danger-action, .task-card.critical :is(h3, .task-title-link), .grain-next a strong { color: var(--warn-red); }
+  .notification-category.task, .shelf-card.low p, .shelf-card em { color: #ffc775; }
+  .privacy-card.is-shared .privacy-status { background: #82560b; }
+  .program-kind.chemical, .program-kind.fertilizer, .program-kind.seed { color: var(--chrome-green); background: var(--light-green); }
+  .grain-lender-report, .plan-status, .grain-settlement-grid > section, .grain-settlement-summary > div,
+  .grain-settlement-grid input, .grain-settlement-grid select { background: var(--surface); border-color: var(--hairline); }
+  .app-shell .task-swipe-actions { background: var(--light-green); }
+  .today-next-up-row.is-overdue .today-badge, .today-next-up-icon.is-overdue { color: #ffb3ad; background: #4b211e; }
 
   html,
   body {

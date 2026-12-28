@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { confirmDialog } from "./components/ConfirmDialog";
-import { useLocation, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
+import { useOptionalFarmAccess } from "./auth/FarmAccessContext";
+import { canEditFarmModule } from "./auth/farmContext";
 import { focusReminder } from "./lib/focusReminder";
 import { parseTodayRecordIntent } from "./data/todayIntents";
 import { formatFarmDate } from "./lib/farmDate";
@@ -21,7 +23,7 @@ import { OPERATIONAL_INTEGRITY_UPDATE_MESSAGE } from "./data/operationalIntegrit
 import { SaveReceipt } from "./components/SaveReceipt";
 import { useSaveReceipt } from "./lib/saveReceipt";
 import { NeedsAttentionList } from "./components/NeedsAttentionList";
-import { useFormDrafts } from "./components/FormDrafts";
+import { DraftBoundary, useDraftLock, useFormDrafts } from "./components/FormDrafts";
 import { NetworkStatusNote } from "./components/NetworkStatusNote";
 const today = () => farmLocalCalendarDate();
 const money = new Intl.NumberFormat("en-US", {
@@ -408,6 +410,7 @@ function EquipmentDetail({
   serviceId: string | null;
   close: (receiptId?: string) => void;
 }) {
+  const access = useOptionalFarmAccess();
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [operationalIntegrityReady, setOperationalIntegrityReady] = useState(false);
@@ -725,6 +728,8 @@ function EquipmentDetail({
           Add service task
         </button>
         <h3>Service history</h3>
+        {access && canEditFarmModule(access.profile, "profitability") && logs.some((row) => row.cost != null) &&
+          <Link className="secondary-action" to={"/profitability/budgets?machine=" + equipment.id}>Review costs in a budget</Link>}
         {logs.length ? (
           logs.map((x) => (
             <div className="list-row" key={x.id}>
@@ -841,8 +846,8 @@ export function TasksPage({
         set={setFilter}
       />
       {(adding || editing) && (
+        <DraftBoundary key={editing?.id ?? "new"} name={"task:" + (editing?.id ?? "new")}>
         <TaskForm
-          key={editing?.id ?? "new"}
           repository={repository}
           workspace={workspace}
           task={editing}
@@ -859,6 +864,7 @@ export function TasksPage({
             setEditing(null);
           }}
         />
+        </DraftBoundary>
       )}
       <div className="task-board">
         {(["todo", "doing", "done"] as TaskStatus[]).map((status) => (
@@ -1110,7 +1116,7 @@ function TaskColumn({
                 )}
                 </>}
               </div>
-              {swipeTaskId === task.id && !programCard.trackerOwned && <div className="task-swipe-actions" aria-label={`Quick actions for ${task.title}`} style={{ display: "flex", gap: ".5rem", flexWrap: "wrap", marginBlockStart: ".5rem", padding: ".5rem", borderRadius: ".75rem", background: "var(--surface-raised, #f3f5f4)" }}><button type="button" onClick={() => { setSwipeTaskId(null); edit(task); }}>Edit</button>{task.status !== "done" && <button type="button" onClick={async () => { if (await confirmDialog({ title: "Mark this task done?", body: task.title, confirmLabel: "Mark done" })) { await move(task, "done"); setSwipeTaskId(null); } }}>Mark done</button>}<button type="button" onClick={() => setSwipeTaskId(null)}>Close</button></div>}
+              {swipeTaskId === task.id && !programCard.trackerOwned && <div className="task-swipe-actions" aria-label={`Quick actions for ${task.title}`} style={{ display: "flex", gap: ".5rem", flexWrap: "wrap", marginBlockStart: ".5rem", padding: ".5rem", borderRadius: ".75rem", background: "var(--green-tint)" }}><button type="button" onClick={() => { setSwipeTaskId(null); edit(task); }}>Edit</button>{task.status !== "done" && <button type="button" onClick={async () => { if (await confirmDialog({ title: "Mark this task done?", body: task.title, confirmLabel: "Mark done" })) { await move(task, "done"); setSwipeTaskId(null); } }}>Mark done</button>}<button type="button" onClick={() => setSwipeTaskId(null)}>Close</button></div>}
             </article>
           );
         })
@@ -1177,7 +1183,7 @@ function TaskForm({
   const [priority, setPriority] = useState<TaskPriority>(
     task?.priority ?? savedDraft?.priority ?? "normal",
   );
-  const submitLock = useRef(createSubmitLock());
+  const submitLock = useDraftLock("task:" + (task?.id ?? "new"));
   const form = useRef<HTMLFormElement>(null);
   function remember(nextPriority = priority) {
     if (!task && form.current) {
@@ -1244,7 +1250,7 @@ function TaskForm({
     }
   }
   return (
-    <form ref={form} className="equipment-form task-form" onChange={() => remember()} onSubmit={submit}>
+    <form ref={form} inert={submitLock.current.locked} className="equipment-form task-form" onChange={() => remember()} onSubmit={submit}>
       <h2>{task ? "Edit task" : "Add task"}</h2>
       <NetworkStatusNote />
       {!task && !savedDraft && lastTask?.title && <button type="button" onClick={copyLastTask}>Use last task</button>}

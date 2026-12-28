@@ -1,8 +1,9 @@
+.change-field summary { cursor: pointer; color: var(--chrome-green); font-size: 16px; font-weight: 600; padding-block: 12px; min-height: 48px; }
 .field-picker { display: grid; gap: 8px; min-width: 0; margin: 12px 0; padding: 12px; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--surface); }
 .field-picker-search { display: grid; gap: 4px; color: var(--matte-gray); font-size: 14px; font-weight: 700; }
 .field-picker-search input { min-width: 0; width: 100%; min-height: 48px; padding: 8px 12px; border: 1px solid var(--hairline); border-radius: 9px; background: var(--surface); color: var(--charcoal); font: inherit; font-size: 16px; }
 .field-picker-group, .field-picker-results { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
-.field-picker-group > span { flex-basis: 100%; color: var(--matte-gray); font-size: 13px; font-weight: 700; }
+.field-picker-group > span { flex-basis: 100%; color: var(--matte-gray); font-size: 14px; font-weight: 600; }
 .field-picker-choice { display: inline-flex; align-items: stretch; max-width: 100%; min-height: 48px; overflow: hidden; border: 1px solid var(--hairline); border-radius: 999px; background: var(--cream); }
 .field-picker-open, .field-picker-favorite { min-width: 48px; min-height: 48px; border: 0; background: transparent; color: var(--chrome-green); font: inherit; font-weight: 600; }
 .field-picker-open { padding: 8px 10px 8px 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

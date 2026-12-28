@@ -19,6 +19,8 @@ import { FarmAccessProvider, useFarmAccess, type FarmAccessContextValue } from "
 import { settlePendingSettingsWork } from "./data/pendingSettingsWork";
 import { beginFarmReplayAuthorization, canAccessFarmModule, canEditFarmModule, canReplayFarmModule, createFarmAccessValidationGate, FarmAccessStorageUnsafeError, hasPendingFarmWork, loadFarmAccess, loadFarmAccessProfile, publishFarmReadyAuthorization, selectFarm, type FarmAccess, type FarmAppModule, type LoadedFarmAccessProfile } from "./auth/farmContext";
 import { RevokedFarmRecovery } from './components/RevokedFarmRecovery';
+import { FormDraftsProvider, useSavingRecord } from "./components/FormDrafts";
+import { FarmSearch } from "./components/FarmSearch";
 import { LazyRouteErrorBoundary } from "./components/LazyRouteErrorBoundary";
 import { GradeRxPage, isGradeRxPilot } from "./GradeRxPage";
 import { createSubmitLock } from "./lib/submitLock";
@@ -313,6 +315,9 @@ function AppLayout() {
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const signOutLock = useRef(createSubmitLock());
   const farmName = activeFarm.name;
+  const context = profile.operationContext;
+  const scopeKey = JSON.stringify([context?.projectRef, profile.userId, profile.farmId, profile.kind,
+    context?.serverEpoch, context?.generation, context?.token, profile.capabilities]);
   const content = useRef<HTMLDivElement>(null);
   const navigationType = useNavigationType();
   const positions = useRef(new Map<string, number>());
@@ -388,6 +393,7 @@ function AppLayout() {
             {source === "offline" && <span className="offline-context">Offline access</span>}
           </div>
           <div className="topbar-actions">
+            <FarmSearch key={scopeKey} />
             {canAccessFarmModule(profile, "notifications") && <NotificationBell repository={notificationsRepository} />}
             <button
               className="sign-out"
@@ -404,6 +410,7 @@ function AppLayout() {
             {signOutError}
           </p>
         )}
+        <FormDraftsProvider key={scopeKey}>
         <SyncNotice />
         <OfflineDataNotice />
         <div className="content-area" ref={content} tabIndex={-1}>
@@ -480,6 +487,7 @@ function AppLayout() {
             </Suspense>
           </LazyRouteErrorBoundary>
         </div>
+        </FormDraftsProvider>
       </main>
       <MobileNavigation />
     </div>
@@ -487,6 +495,7 @@ function AppLayout() {
 }
 
 export function SyncNotice() {
+  const saving = useSavingRecord();
   const { source, checkSignal } = useFarmAccess();
   const status = useSyncExternalStore(
     subscribeSyncStatus,
@@ -517,6 +526,7 @@ export function SyncNotice() {
         </button>
       </div>
     );
+  if (saving && notice.kind === "synced") return <div className="sync-notice pending" role="status">Saving…</div>;
   // Online and fully saved is the normal state, so it is a slim line rather than a coloured bar.
   if (notice.kind === "synced")
     return (

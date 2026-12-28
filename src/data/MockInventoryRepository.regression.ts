@@ -1,9 +1,14 @@
+import { applicationCostCents } from './decimal'
 import { fieldsSeedForRegression } from './MockFieldsRepository'
 import { INVENTORY_STORAGE_KEY, MockInventoryRepository } from './inventory'
 import type { FieldsRepository } from './fields'
 
 function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message) }
 class MemoryStorage implements Storage { private readonly values = new Map<string, string>(); get length() { return this.values.size }; clear() { this.values.clear() }; getItem(key: string) { return this.values.get(key) ?? null }; key(index: number) { return [...this.values.keys()][index] ?? null }; removeItem(key: string) { this.values.delete(key) }; setItem(key: string, value: string) { this.values.set(key, value) } }
+const priced = { quantity_in_inventory_unit: 0.1, unit_cost_per_inventory_unit_snapshot: 10.05 }
+assert(applicationCostCents([priced, priced]) === 202, 'Each $1.005 application line rounds separately to $1.01.')
+assert(applicationCostCents([priced, { ...priced, unit_cost_per_inventory_unit_snapshot: null }]) === null, 'Missing costs cannot read as a total.')
+assert(applicationCostCents([{ ...priced, quantity_in_inventory_unit: 0.00000001 }]) === 0, 'Small recorded quantities retain their scale.')
 const fields = fieldsSeedForRegression()
 const fieldsRepository = { getData: async () => structuredClone(fields) } as unknown as FieldsRepository
 function repo(storage = new MemoryStorage()) { let next = 0; return { storage, repository: new MockInventoryRepository(fieldsRepository, { storage, createId: () => `row-${++next}`, clock: () => '2026-07-11T12:00:00.000Z' }) } }

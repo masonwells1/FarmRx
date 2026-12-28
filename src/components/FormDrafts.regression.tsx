@@ -1,7 +1,7 @@
 import { Window } from 'happy-dom'
 import React, { createElement } from 'react'
 import { act } from 'react'
-import { FormDraftsProvider, useFormDrafts } from './FormDrafts'
+import { DraftBoundary, FormDraftsProvider, useDraftLock, useFormDrafts } from './FormDrafts'
 
 function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message) }
 const win = new Window({ url: 'http://farmrx.test/' })
@@ -27,6 +27,14 @@ await act(async () => { root.unmount() })
 const nextRoot = createRoot(container)
 await act(async () => { nextRoot.render(createElement(FormDraftsProvider, null, createElement(Probe))) })
 assert(readObserved() === 'empty', 'A new provider session must not inherit the prior session draft.')
+let original!: ReturnType<typeof useDraftLock>
+function Saving() { original = useDraftLock('rain'); return null }
+await act(async () => { nextRoot.render(<FormDraftsProvider><Saving /></FormDraftsProvider>) })
+await act(async () => { assert(original.current.acquire() && !original.current.acquire(), 'Only one save may start.') })
+await act(async () => { nextRoot.render(<FormDraftsProvider><DraftBoundary name="rain"><Probe /></DraftBoundary></FormDraftsProvider>) })
+assert(container.textContent?.includes('Finishing'), 'A remounted form waits for the first request.')
+await act(async () => { original.current.release() })
+assert(container.textContent === 'empty', 'The new form renders once the first request finishes.')
 await act(async () => { nextRoot.unmount() })
 container.remove()
 win.close()
