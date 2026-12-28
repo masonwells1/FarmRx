@@ -76,7 +76,7 @@ async function installDeterminismAndFence(page: Page, requests: ReturnType<typeo
 async function signIn(page: Page) {
   const password = process.env.FARMRX_SEASON_OWNER_PASSWORD
   if (!password) throw new Error('FARMRX_SEASON_OWNER_PASSWORD is required for the local synthetic owner.')
-  await page.goto('/login'); await page.getByLabel('Email address').fill(ownerEmail); await page.getByLabel('Password').fill(password)
+  await page.goto('/fields'); await page.getByLabel('Email address').fill(ownerEmail); await page.getByLabel('Password').fill(password)
   await page.getByRole('button', { name: 'Sign in' }).click(); await expect(page).toHaveURL(/\/fields(?:$|\/)/)
 }
 
@@ -96,7 +96,7 @@ test('@june-write records one exact manual Maple application after a read-only W
   await page.getByRole('link', { name: 'Inventory' }).click(); await page.getByRole('button', { name: 'Spray record' }).click()
   const form = page.locator('form.spray-form')
   await form.getByLabel('Field').selectOption({ label: 'Maple East 160' })
-  await form.getByLabel('Crop', { exact: true }).selectOption({ label: 'Yellow Corn · 160 ac' })
+  await form.getByRole('combobox', { name: 'Crop', exact: true }).selectOption({ label: 'Yellow Corn · 2027 · 160 ac' })
   await form.getByLabel('Applied acres').fill('160'); await form.getByLabel('Date').fill('2027-06-18'); await form.getByLabel('Time sprayed').fill('08:20')
   await form.getByLabel('Target pest').fill('Synthetic broadleaf')
   const product = form.locator('.spray-product-row').first(); await product.getByLabel('Product').selectOption({ label: 'Synthetic Herbicide 41 — Maple' })
@@ -111,7 +111,9 @@ test('@june-write records one exact manual Maple application after a read-only W
     const identity = await page.evaluate(() => ({ observations: window.__farmRxJuneIdentityObservations, consumptions: window.__farmRxJuneIdentityConsumptions }))
     throw new Error(`June save failed before durable confirmation: ${JSON.stringify({ identity, targetRpcs: requests.observedTargetMutationRpcs, unexpectedRpcs: requests.unexpectedRpcs, blocked: requests.blockedNonReadRequests })}`)
   }
-  await expect(page.locator('.inventory-success')).toHaveText('Spray record saved.')
+  await expect(page.locator('.inventory-success')).toContainText('Spray record saved.')
+  const programLink = page.getByRole('link', { name: 'Link to a program pass' })
+  await expect(programLink).toHaveAttribute('href', `/programs?application=${applicationId}`)
   await page.evaluate(() => window.__farmRxJuneLockManifestIds())
   await page.getByRole('button', { name: 'On hand', exact: true }).click(); await expect(page.getByText('90 gal', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Spray record' }).click()

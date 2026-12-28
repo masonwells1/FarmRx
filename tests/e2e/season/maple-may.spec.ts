@@ -58,7 +58,7 @@ async function installDeterminismAndFence(page: Page, requests: ReturnType<typeo
 async function signIn(page: Page) {
   const password = process.env.FARMRX_SEASON_OWNER_PASSWORD
   if (!password) throw new Error('FARMRX_SEASON_OWNER_PASSWORD is required for the local synthetic owner.')
-  await page.goto('/login'); await page.getByLabel('Email address').fill(ownerEmail); await page.getByLabel('Password').fill(password)
+  await page.goto('/fields'); await page.getByLabel('Email address').fill(ownerEmail); await page.getByLabel('Password').fill(password)
   await page.getByRole('button', { name: 'Sign in' }).click(); await expect(page).toHaveURL(/\/fields(?:$|\/)/)
 }
 
