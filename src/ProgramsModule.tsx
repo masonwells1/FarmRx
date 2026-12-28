@@ -31,6 +31,7 @@ import {
   type ProgramPassDraft,
   type ProgramProductDraft,
   type ProgramsRepository,
+  uuid,
 } from "./data/programs";
 import { farmerError } from "./lib/farmerErrors";
 import { farmLocalCalendarDate } from "./data/farmDates";
@@ -76,6 +77,8 @@ export function ProgramsPage({
   const [searchParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
+  const applicationId = searchParams.get("application");
+  const clearApplicationHandoff = () => navigate(location.pathname, { replace: true });
   const [programs, setPrograms] = useState<Program[]>([]);
   const [assignments, setAssignments] = useState<ProgramAssignment[]>([]);
   const [crops, setCrops] = useState<CropAssignmentChoice[]>([]);
@@ -93,10 +96,10 @@ export function ProgramsPage({
   const [loadFailed, setLoadFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<"templates" | "assign" | "progress">(() =>
-    searchParams.has("pass") ? "progress" : "templates",
+    searchParams.has("pass") || searchParams.has("application") ? "progress" : "templates",
   );
   useEffect(() => {
-    if (searchParams.has("pass")) setView("progress");
+    if (searchParams.has("pass") || searchParams.has("application")) setView("progress");
   }, [location.key]);
   const reload = async () => {
     setLoading(true);
@@ -142,6 +145,7 @@ export function ProgramsPage({
             Try again
           </button>
         </section>
+        {applicationId && <ApplicationHandoffNotice handoff={{ status: "failed" }} clear={clearApplicationHandoff} retry={() => void reload()} />}
       </section>
     );
   if (editing)
@@ -157,6 +161,14 @@ export function ProgramsPage({
       />
     );
   const editable = canEditPrograms(role as never);
+  const applicationHandoff = resolveApplicationHandoff({
+    applicationId,
+    loadFailed,
+    editable,
+    records: applicationRecords,
+    crops,
+    assignments,
+  });
   const startNewProgram = () =>
     setEditing({
       ...emptyProgram(),
@@ -250,6 +262,7 @@ export function ProgramsPage({
         </header>
         {tabs}
         {error && <p className="form-error">{error}</p>}
+        {applicationId && <ApplicationHandoffNotice handoff={applicationHandoff} clear={clearApplicationHandoff} retry={() => void reload()} />}
         {searchParams.has("pass") && !assignments.some((a) => a.passes.some((pass) => pass.id === searchParams.get("pass"))) && (
           <p role="status">This pass isn’t on your current list. Check the farm and season, or choose another pass below.</p>
         )}
@@ -259,6 +272,7 @@ export function ProgramsPage({
           applicationRecords={applicationRecords}
           costRollups={costRollups}
           inventoryProducts={inventoryProducts}
+          applicationHandoff={applicationHandoff?.status === "ready" ? applicationHandoff : null}
           canEdit={editable}
           repository={repository}
           onChanged={reload}
@@ -355,6 +369,67 @@ export function ProgramsPage({
     </section>
   );
 }
+
+type ApplicationHandoff =
+  | { status: "ready"; record: ProgramApplicationRecord; cropLabel: string; candidatePassIds: string[] }
+  | { status: "failed" | "unavailable" | "wrong-scope" | "not-completed" | "no-permission" | "no-matches"; record?: ProgramApplicationRecord }
+  | { status: "already-linked"; record: ProgramApplicationRecord; passName: string; cropLabel: string };
+
+function resolveApplicationHandoff({ applicationId, loadFailed, editable, records, crops, assignments }: {
+  applicationId: string | null;
+  loadFailed: boolean;
+  editable: boolean;
+  records: ProgramApplicationRecord[];
+  crops: CropAssignmentChoice[];
+  assignments: ProgramAssignment[];
+}): ApplicationHandoff | null {
+  if (!applicationId) return null;
+  if (loadFailed) return { status: "failed" };
+  if (!uuid.test(applicationId)) return { status: "unavailable" };
+  const record = records.find((item) => item.id === applicationId);
+  if (!record) return { status: "unavailable" };
+  const crop = crops.find((item) => item.id === record.crop_assignment_id && item.farm_id === record.farm_id);
+  if (!crop) return { status: "wrong-scope" };
+  if (record.status !== "completed") return { status: "not-completed", record };
+  const linked = assignments
+    .filter((assignment) => assignment.farm_id === record.farm_id && assignment.id === record.crop_assignment_id)
+    .flatMap((assignment) => assignment.passes)
+    .find((pass) => pass.application_record_id === record.id);
+  if (linked) return { status: "already-linked", record, passName: linked.name, cropLabel: cropLabel(crop) };
+  if (!editable) return { status: "no-permission", record };
+  const candidatePassIds = assignments
+    .filter((assignment) => assignment.farm_id === record.farm_id && assignment.id === record.crop_assignment_id && assignment.assignment_status === "active" && !assignment.pending)
+    .flatMap((assignment) => assignment.passes)
+    .filter((pass) => pass.activity_type === "spray" && pass.status === "planned" && pass.application_record_id === null && !pass.pending)
+    .map((pass) => pass.id);
+  return candidatePassIds.length
+    ? { status: "ready", record, cropLabel: cropLabel(crop), candidatePassIds }
+    : { status: "no-matches", record };
+}
+
+function ApplicationHandoffNotice({ handoff, clear, retry }: { handoff: ApplicationHandoff | null; clear: () => void; retry: () => void }) {
+  if (!handoff) return null;
+  const details = handoff.record
+    ? `Completed spray · ${formatFarmDate(handoff.record.application_date)} · ${handoff.record.applied_acres} acres`
+    : null;
+  let message: string;
+  if (handoff.status === "ready") message = `${handoff.cropLabel}. Choose the program pass that matches this spray. Farm Rx will attach the existing completed record; saving the pass will not create another spray record or take inventory out a second time.`;
+  else if (handoff.status === "failed") message = "Farm Rx could not check this spray record. Check your connection, try again, or clear the link.";
+  else if (handoff.status === "unavailable") message = "This completed spray record is not available in the current farm. Refresh the page or clear the link.";
+  else if (handoff.status === "wrong-scope") message = "This spray record does not match a crop in the current farm, so it cannot be linked here.";
+  else if (handoff.status === "not-completed") message = "This spray record is still a draft. Complete it in Inventory before linking it to a program pass.";
+  else if (handoff.status === "no-permission") message = "You can view season progress, but your farm role cannot link this spray record.";
+  else if (handoff.status === "already-linked") message = `This spray record is already linked to ${handoff.passName} on ${handoff.cropLabel}. No second link was made.`;
+  else message = "There is no unlinked planned spray pass for this record’s crop. Clear the link to view all season progress.";
+  return <section className="inventory-panel" aria-label="Completed spray handoff">
+    <div className="card-heading">Link completed spray to a program</div>
+    {details && <p><strong>{details}</strong></p>}
+    <p role="status">{message}</p>
+    {handoff.status === "failed" && <button className="secondary-action" type="button" onClick={retry}>Try again</button>}
+    <button className="secondary-action" type="button" onClick={clear}>Clear spray link</button>
+  </section>;
+}
+
 function ProgramBuilder({
   program,
   canEdit,
@@ -1320,6 +1395,7 @@ function SeasonTracker({
   applicationRecords,
   costRollups,
   inventoryProducts,
+  applicationHandoff,
   canEdit,
   repository,
   onChanged,
@@ -1330,6 +1406,7 @@ function SeasonTracker({
   applicationRecords: ProgramApplicationRecord[];
   costRollups: ProgramCropCostRollup[];
   inventoryProducts: ProgramInventoryProduct[];
+  applicationHandoff: Extract<ApplicationHandoff, { status: "ready" }> | null;
   canEdit: boolean;
   repository: ProgramsRepository;
   onChanged: () => Promise<void>;
@@ -1350,6 +1427,9 @@ function SeasonTracker({
         assignment,
       ]),
     );
+  const visibleTracks = applicationHandoff
+    ? [...byCrop.values()].filter((tracks) => tracks[0].id === applicationHandoff.record.crop_assignment_id && tracks[0].farm_id === applicationHandoff.record.farm_id)
+    : [...byCrop.values()];
   async function unassign(assignment: ProgramAssignment) {
     const affected = assignment.passes.filter(
       (pass) => pass.status === "planned",
@@ -1395,7 +1475,7 @@ function SeasonTracker({
           )}
         </section>
       )}
-      {[...byCrop.values()].map((tracks) => (
+      {visibleTracks.map((tracks) => (
         <section className="crop-tracker" key={tracks[0].id}>
           <h2>{cropLabel(tracks[0])}</h2>
           <CropRollup
@@ -1481,13 +1561,14 @@ function SeasonTracker({
                   )}
               </header>
               <AssignmentCost assignment={assignment} />
-              {assignment.passes.map((pass) => (
+              {assignment.passes.filter((pass) => !applicationHandoff || applicationHandoff.candidatePassIds.includes(pass.id)).map((pass) => (
                 <TrackerPass
                   key={pass.id}
                   pass={pass}
                   assignment={assignment}
                   applicationRecords={applicationRecords}
                   inventoryProducts={inventoryProducts}
+                  handoffRecord={applicationHandoff?.candidatePassIds.includes(pass.id) ? applicationHandoff.record : null}
                   canEdit={
                     canEdit &&
                     assignment.assignment_status === "active" &&
@@ -1602,6 +1683,7 @@ function TrackerPass({
   assignment,
   applicationRecords,
   inventoryProducts,
+  handoffRecord,
   canEdit,
   repository,
   onChanged,
@@ -1611,6 +1693,7 @@ function TrackerPass({
   assignment: ProgramAssignment;
   applicationRecords: ProgramApplicationRecord[];
   inventoryProducts: ProgramInventoryProduct[];
+  handoffRecord: ProgramApplicationRecord | null;
   canEdit: boolean;
   repository: ProgramsRepository;
   onChanged: () => Promise<void>;
@@ -1774,6 +1857,12 @@ function TrackerPass({
         </div>
         {canEdit && pass.status === "planned" && !pass.pending && (
           <div className="tracker-actions">
+            {handoffRecord && <button className="secondary-action" type="button" onClick={() => {
+              setRecordChoice(handoffRecord.id as ProgramApplyRecordChoice);
+              setDate(handoffRecord.application_date);
+              setAcres(String(handoffRecord.applied_acres));
+              setMode("apply");
+            }}>Link completed spray record</button>}
             <button
               className="primary-action"
               onClick={() => {
