@@ -21,6 +21,7 @@ import { OPERATIONAL_INTEGRITY_UPDATE_MESSAGE } from "./data/operationalIntegrit
 import { SaveReceipt } from "./components/SaveReceipt";
 import { useSaveReceipt } from "./lib/saveReceipt";
 import { NeedsAttentionList } from "./components/NeedsAttentionList";
+import { useFormDrafts } from "./components/FormDrafts";
 const today = () => farmLocalCalendarDate();
 const money = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -788,6 +789,7 @@ export function TasksPage({
 }) {
   const { workspace, error, loading, reload, attentionQueueKey } = useWorkspace(repository);
   const location = useLocation();
+  const formDrafts = useFormDrafts();
   const [filter, setFilter] = useState<TaskBoardFilter>(null);
   // A Today "Task" tile arrives with a record intent: open the new-task form at once, exactly as the Add task button would.
   const [adding, setAdding] = useState(false);
@@ -843,6 +845,7 @@ export function TasksPage({
           repository={repository}
           workspace={workspace}
           task={editing}
+          formDrafts={formDrafts}
           done={(receiptId) => {
             setLastReceiptId(receiptId);
             setAdding(false);
@@ -850,6 +853,7 @@ export function TasksPage({
             void reload();
           }}
           cancel={() => {
+            formDrafts?.clear("task:new");
             setAdding(false);
             setEditing(null);
           }}
@@ -938,6 +942,8 @@ function TaskColumn({
 }) {
   const navigate = useNavigate();
   const [more, setMore] = useState(false);
+  const [swipeTaskId, setSwipeTaskId] = useState<string | null>(null);
+  const touchStartX = useRef<number | null>(null);
   const taskLocks = useRef(createSubmitLockMap());
   const rows = [...tasks].sort(
     status === "done"
@@ -1011,10 +1017,18 @@ function TaskColumn({
           const programHref = programCard.href;
           return (
             <article
-              className={`task-card ${severity}${programCard.trackerOwned ? " program-task" : ""}`}
+              className={`task-card ${severity}${programCard.trackerOwned ? " program-task" : ""}${swipeTaskId === task.id ? " task-swipe-open" : ""}`}
               key={task.id}
               tabIndex={-1}
               ref={task.id === targetId ? focusReminder : undefined}
+              onTouchStart={(event) => { touchStartX.current = event.changedTouches[0]?.clientX ?? null; }}
+              onTouchEnd={(event) => {
+                const start = touchStartX.current;
+                const end = event.changedTouches[0]?.clientX;
+                touchStartX.current = null;
+                if (start !== null && end !== undefined && start - end > 45) setSwipeTaskId(task.id);
+                else if (start !== null && end !== undefined && end - start > 45) setSwipeTaskId(null);
+              }}
             >
               {programHref ? (
                 <button
@@ -1095,6 +1109,7 @@ function TaskColumn({
                 )}
                 </>}
               </div>
+              {swipeTaskId === task.id && !programCard.trackerOwned && <div className="task-swipe-actions" aria-label={`Quick actions for ${task.title}`} style={{ display: "flex", gap: ".5rem", flexWrap: "wrap", marginBlockStart: ".5rem", padding: ".5rem", borderRadius: ".75rem", background: "var(--surface-raised, #f3f5f4)" }}><button type="button" onClick={() => { setSwipeTaskId(null); edit(task); }}>Edit</button>{task.status !== "done" && <button type="button" onClick={async () => { if (await confirmDialog({ title: "Mark this task done?", body: task.title, confirmLabel: "Mark done" })) { await move(task, "done"); setSwipeTaskId(null); } }}>Mark done</button>}<button type="button" onClick={() => setSwipeTaskId(null)}>Close</button></div>}
             </article>
           );
         })
@@ -1132,20 +1147,62 @@ function TaskForm({
   task,
   done,
   cancel,
+  formDrafts,
 }: {
   repository: EquipmentTasksRepository;
   workspace: EquipmentTasksWorkspace;
   task: FarmTask | null;
   done: (receiptId: string) => void;
   cancel: () => void;
+  formDrafts?: ReturnType<typeof useFormDrafts>;
 }) {
+  type TaskDraft = { title: string; details: string; priority: TaskPriority; assigned: string; due: string; field: string; equipment: string };
+  const validPriorities: readonly TaskPriority[] = ["normal", "high", "urgent"];
+  const rawDraft = !task ? formDrafts?.get<TaskDraft>("task:new") : null;
+  const savedDraft: TaskDraft | null = rawDraft && typeof rawDraft.title === "string" && typeof rawDraft.details === "string"
+    ? {
+      title: rawDraft.title,
+      details: rawDraft.details,
+      priority: validPriorities.includes(rawDraft.priority) ? rawDraft.priority : "normal",
+      assigned: workspace.members.some(member => member.user_id === rawDraft.assigned) ? rawDraft.assigned : "",
+      due: /^\d{4}-\d{2}-\d{2}$/.test(rawDraft.due) ? rawDraft.due : "",
+      field: workspace.fields.fields.some(field => field.id === rawDraft.field) ? rawDraft.field : "",
+      equipment: workspace.equipment.some(item => item.id === rawDraft.equipment) ? rawDraft.equipment : "",
+    }
+    : null;
   const [error, setError] = useState<string | null>(null);
   const [lastSaveId, setLastSaveId] = useState<string | null>(null);
   const receipt = useSaveReceipt(lastSaveId);
   const [priority, setPriority] = useState<TaskPriority>(
-    task?.priority ?? "normal",
+    task?.priority ?? savedDraft?.priority ?? "normal",
   );
   const submitLock = useRef(createSubmitLock());
+  const form = useRef<HTMLFormElement>(null);
+  function remember(nextPriority = priority) {
+    if (!task && form.current) {
+      const fields = new FormData(form.current);
+      formDrafts?.set("task:new", {
+        title: String(fields.get("title") ?? ""),
+        details: String(fields.get("details") ?? ""),
+        priority: nextPriority,
+        assigned: String(fields.get("assigned") ?? ""),
+        due: String(fields.get("due") ?? ""),
+        field: String(fields.get("field") ?? ""),
+        equipment: String(fields.get("equipment") ?? ""),
+      });
+    }
+  }
+  const lastTask = !task ? formDrafts?.get<{ title: string; details: string; priority: TaskPriority }>("task:last") : null;
+  function copyLastTask() {
+    if (!lastTask || !form.current) return;
+    const title = form.current.elements.namedItem("title");
+    const details = form.current.elements.namedItem("details");
+    if (!(title instanceof HTMLInputElement) || !(details instanceof HTMLTextAreaElement)) return;
+    title.value = lastTask.title;
+    details.value = lastTask.details;
+    setPriority(validPriorities.includes(lastTask.priority) ? lastTask.priority : "normal");
+    remember(validPriorities.includes(lastTask.priority) ? lastTask.priority : "normal");
+  }
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!submitLock.current.acquire()) return;
@@ -1170,6 +1227,14 @@ function TaskForm({
         program_cycle_key: task?.program_cycle_key ?? null,
         expected_updated_at: task?.updated_at ?? null,
       });
+      if (!task) {
+        formDrafts?.set("task:last", {
+          title: String(f.get("title")).trim(),
+          details: String(f.get("details")).trim(),
+          priority,
+        });
+        formDrafts?.clear("task:new");
+      }
       done(id);
     } catch (caught) {
       setError(farmerError(caught, "save this task"));
@@ -1178,15 +1243,16 @@ function TaskForm({
     }
   }
   return (
-    <form className="equipment-form task-form" onSubmit={submit}>
+    <form ref={form} className="equipment-form task-form" onChange={() => remember()} onSubmit={submit}>
       <h2>{task ? "Edit task" : "Add task"}</h2>
+      {!task && lastTask?.title && <button type="button" onClick={copyLastTask}>Use last task</button>}
       <label className="wide">
         Task
-        <input autoFocus name="title" defaultValue={task?.title} required />
+        <input autoFocus name="title" defaultValue={task?.title ?? savedDraft?.title ?? ""} required />
       </label>
       <label className="wide">
         Details
-        <textarea name="details" defaultValue={task?.details ?? ""} />
+        <textarea name="details" defaultValue={task?.details ?? savedDraft?.details ?? ""} />
       </label>
       <fieldset>
         <legend>Priority</legend>
@@ -1195,7 +1261,7 @@ function TaskForm({
             type="button"
             className={priority === x ? "active" : ""}
             key={x}
-            onClick={() => setPriority(x)}
+            onClick={() => { setPriority(x); remember(x); }}
           >
             {x}
           </button>
@@ -1203,7 +1269,7 @@ function TaskForm({
       </fieldset>
       <label>
         Assigned to
-        <select name="assigned" defaultValue={task?.assigned_to ?? ""}>
+        <select name="assigned" defaultValue={task?.assigned_to ?? savedDraft?.assigned ?? ""}>
           <option value="">Unassigned</option>
           {workspace.members.map((x) => (
             <option key={x.user_id} value={x.user_id}>
@@ -1214,11 +1280,11 @@ function TaskForm({
       </label>
       <label>
         Due date
-        <input name="due" type="date" defaultValue={task?.due_on ?? ""} />
+        <input name="due" type="date" defaultValue={task?.due_on ?? savedDraft?.due ?? ""} />
       </label>
       <label>
         Linked field
-        <select name="field" defaultValue={task?.field_id ?? ""}>
+        <select name="field" defaultValue={task?.field_id ?? savedDraft?.field ?? ""}>
           <option value="">No field</option>
           {workspace.fields.fields.map((x) => (
             <option key={x.id} value={x.id}>
@@ -1229,7 +1295,7 @@ function TaskForm({
       </label>
       <label>
         Linked machine
-        <select name="equipment" defaultValue={task?.equipment_id ?? ""}>
+        <select name="equipment" defaultValue={task?.equipment_id ?? savedDraft?.equipment ?? ""}>
           <option value="">No machine</option>
           {workspace.equipment.map((x) => (
             <option key={x.id} value={x.id}>
@@ -1242,7 +1308,7 @@ function TaskForm({
       <SaveReceipt state={receipt} />
       <div>
         <button className="primary-action">Save task</button>
-        <button type="button" onClick={cancel}>
+        <button type="button" onClick={() => { if (!task) formDrafts?.clear("task:new"); cancel(); }}>
           Cancel
         </button>
       </div>
