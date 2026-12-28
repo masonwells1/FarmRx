@@ -1,10 +1,12 @@
+import { isIncompleteBudget } from './budgetInputCosts'
 import type { PositionScope } from './grain'
 import type { CropBudget, ProfitabilityData } from './profitability'
 
 export function marketingBudget(data: ProfitabilityData, scope: PositionScope): CropBudget | null {
   const budgets = data.budgets.filter((budget) => budget.farm_id === scope.farm_id && budget.crop_year === scope.crop_year && budget.commodity_id === scope.commodity_id && budget.operating_entity_id === scope.operating_entity_id && budget.enterprise_label === scope.enterprise_label)
   const active = budgets.filter((budget) => budget.marketing_active === true)
-  return active.length === 1 ? active[0]! : active.length === 0 && budgets.length === 1 ? budgets[0]! : null
+  const selected = active.length === 1 ? active[0] : active.length === 0 && budgets.length === 1 ? budgets[0] : null
+  return selected && !isIncompleteBudget(selected) ? selected : null
 }
 
 export function marketingBreakeven(data: ProfitabilityData, scope: PositionScope, production?: { bushels: number; acres: number | null }): number | null {
@@ -23,6 +25,7 @@ export function marketingBreakeven(data: ProfitabilityData, scope: PositionScope
     if (cost === null) return null
     costPerAcre += cost
   }
+  if (costPerAcre === 0n) return null
   const delivery = scaled(budget.delivery_cost_per_bushel ?? 0, 10_000)
   if (delivery === null) return null
   const asDollars = (amount: bigint) => {

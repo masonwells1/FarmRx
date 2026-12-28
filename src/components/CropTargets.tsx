@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { useFarmAccess } from '../auth/FarmAccessContext'
 import { canAccessFarmModule } from '../auth/farmContext'
 import { grainServices } from '../data'
+import { isIncompleteBudget } from '../data/budgetInputCosts'
 import { cropResult, elevatorPrice, productionCost, targetBid, type PricedCrop, type ProfitUnit } from '../data/cropTargets'
 import { farmCalendarDate } from '../data/farmDates'
 import { sameScope } from '../data/grain'
@@ -95,8 +96,8 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
   const current = view === 'price' || view === 'sales'
   const [operatingSelection, setOperatingSelection] = useState<string[] | null>(null)
   const variable = lines.filter(l => operatingSelection ? operatingSelection.includes(l.id)
-    : !['land','equipment_depreciation','labor'].includes(l.category) && !/depreciation|non-land operating/i.test(l.name))
-  const compared = workspace.budgets.filter(b => b.crop_year === budget.crop_year && b.farm_id === budget.farm_id
+    : !['land','equipment_depreciation','labor'].includes(l.category) && !/depreciation|published non-land/i.test(l.name))
+  const compared = workspace.budgets.filter(b => !isIncompleteBudget(b) && b.crop_year === budget.crop_year && b.farm_id === budget.farm_id
     && b.operating_entity_id === budget.operating_entity_id && b.enterprise_label === budget.enterprise_label)
   const edit = <Link to={'/profitability/budgets?budget=' + budget.id} className="text-action">Edit budget</Link>
   if (!cost) return <section className="profitability-card crop-targets" id="targets"><h2>{budget.name} · Add your costs</h2>

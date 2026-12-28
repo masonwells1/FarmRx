@@ -1,0 +1,56 @@
+export type SeedBagCost = {
+  pricePerBag: number
+  seedsPerBag: number
+  plantingPopulationPerAcre: number
+}
+
+export type FertilizerCost = {
+  pricePerTon: number
+  poundsPerAcre: number
+}
+
+export function isIncompleteBudget(budget: { name: string }) {
+  return budget.name.startsWith('SETUP INCOMPLETE — ')
+}
+
+export function missingPresetCostLines<T extends { name: string }>(expected: T[], existing: Array<{ name: string }>) {
+  const savedNames = new Set(existing.map((line) => line.name))
+  return expected.filter((line) => !savedNames.has(line.name))
+}
+
+function cents(value: number, label: string) {
+  if (!Number.isFinite(value) || value < 0 || value > 1_000_000) {
+    throw new Error(`Enter a valid ${label}.`)
+  }
+  return Math.round(value * 100)
+}
+
+function positiveWhole(value: number, label: string) {
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new Error(`Enter a whole number greater than zero for ${label}.`)
+  }
+  return value
+}
+
+export function seedCostPerAcreCents(input: SeedBagCost) {
+  const pricePerBagCents = cents(input.pricePerBag, 'seed price per bag')
+  const seedsPerBag = positiveWhole(input.seedsPerBag, 'seeds per bag')
+  const population = positiveWhole(input.plantingPopulationPerAcre, 'planting population')
+  return Math.round(pricePerBagCents * population / seedsPerBag)
+}
+
+export function fertilizerCostPerAcreCents(input: FertilizerCost) {
+  const pricePerTonCents = cents(input.pricePerTon, 'fertilizer price per ton')
+  if (!Number.isFinite(input.poundsPerAcre) || input.poundsPerAcre < 0 || input.poundsPerAcre > 2000) {
+    throw new Error('Enter fertilizer pounds per acre from 0 to 2,000.')
+  }
+  return Math.round(pricePerTonCents * input.poundsPerAcre / 2000)
+}
+
+export function chemicalProgramCostPerAcreCents(amountPerAcre: number) {
+  return cents(amountPerAcre, 'chemical program cost per acre')
+}
+
+export function dollarsFromCents(amountCents: number) {
+  return amountCents / 100
+}

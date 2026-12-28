@@ -1,0 +1,25 @@
+import { chemicalProgramCostPerAcreCents, fertilizerCostPerAcreCents, isIncompleteBudget, missingPresetCostLines, seedCostPerAcreCents } from './budgetInputCosts'
+
+function assert(value: unknown, message: string): asserts value {
+  if (!value) throw new Error(message)
+}
+
+assert(seedCostPerAcreCents({ pricePerBag: 350, seedsPerBag: 80_000, plantingPopulationPerAcre: 34_000 }) === 14_875, 'Seed bag calculation must round to cents.')
+assert(fertilizerCostPerAcreCents({ pricePerTon: 680, poundsPerAcre: 180 }) === 6_120, 'Fertilizer ton calculation must use 2,000 pounds per ton and round to cents.')
+assert(chemicalProgramCostPerAcreCents(73.42) === 7_342, 'Chemical program cost must preserve cents per acre.')
+assert(isIncompleteBudget({ name: 'SETUP INCOMPLETE — 2027 Corn — Purdue average-soil' }), 'A partially saved preset must be marked incomplete after reload.')
+assert(!isIncompleteBudget({ name: '2027 Corn — Purdue average-soil' }), 'A fully saved preset must clear its incomplete marker.')
+assert(missingPresetCostLines([{ name: 'Seed' }, { name: 'Land' }], [{ name: 'Seed' }]).map((line) => line.name).join(',') === 'Land', 'Retry should restore only missing preset lines and preserve saved edits.')
+
+for (const invalid of [
+  () => seedCostPerAcreCents({ pricePerBag: 350, seedsPerBag: 0, plantingPopulationPerAcre: 34_000 }),
+  () => seedCostPerAcreCents({ pricePerBag: 350, seedsPerBag: 80_000, plantingPopulationPerAcre: 34_000.5 }),
+  () => fertilizerCostPerAcreCents({ pricePerTon: 680, poundsPerAcre: 2_001 }),
+  () => chemicalProgramCostPerAcreCents(-0.01),
+]) {
+  let rejected = false
+  try { invalid() } catch { rejected = true }
+  assert(rejected, 'Invalid input should be rejected before a cost line can be saved.')
+}
+
+console.log('Budget input cost conversion regression passed.')

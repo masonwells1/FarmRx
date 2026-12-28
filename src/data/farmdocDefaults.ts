@@ -124,7 +124,7 @@ export const ILLINOIS_2027 = {
     expected_yield_per_acre: 245,
     expected_price_per_bushel: 5,
     lines: [
-      { name: 'Published non-land operating costs', category: 'custom', amount_per_acre: 885 },
+      { name: 'Published non-land costs — replace before itemizing', category: 'custom', amount_per_acre: 885 },
       { name: 'Cash rent', category: 'land', amount_per_acre: 321 },
     ],
   },
@@ -132,13 +132,13 @@ export const ILLINOIS_2027 = {
     expected_yield_per_acre: 77,
     expected_price_per_bushel: 12,
     lines: [
-      { name: 'Published non-land operating costs', category: 'custom', amount_per_acre: 534 },
+      { name: 'Published non-land costs — replace before itemizing', category: 'custom', amount_per_acre: 534 },
       { name: 'Cash rent', category: 'land', amount_per_acre: 321 },
     ],
   },
 } as const satisfies Record<FarmdocCropKind, { expected_yield_per_acre: number; expected_price_per_bushel: number; lines: FarmdocLine[] }>
 
-export const ILLINOIS_2027_SOURCE_NOTE = 'University of Illinois farmdoc 2027 crop budget, Central Illinois high-productivity farmland. Published costs are grouped into operating costs and cash rent; ARC/PLC payments are excluded. September 2026 estimates. Replace with your own costs.'
+export const ILLINOIS_2027_SOURCE_NOTE = 'University of Illinois farmdoc 2027 crop budget, Central Illinois high-productivity farmland. Non-land costs are one bundled line: replace it before adding itemized costs, or those costs will be counted twice. ARC/PLC payments are excluded. September 2026 estimates.'
 export const ILLINOIS_2027_SOURCE_URL = 'https://farmdocdaily.illinois.edu/2026/09/illinois-crop-budgets-for-2027.html'
 
 /** Typical $/ac for a category (corn budget), quoted by the "what am I forgetting?" coach. */
