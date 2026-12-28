@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { Field } from '../data/fields'
 import { fieldChoiceStorage, readFieldChoices, rememberField, toggleFieldFavorite, type FieldChoiceScope, type FieldChoices } from '../data/fieldChoices'
-import './FieldPicker.css'
 
 export function FieldPicker({ fields, scope, selectedFieldId, onSelect, label = 'Find a field' }: {
   fields: readonly Field[]
