@@ -26,10 +26,11 @@ export type ProfitUnit = 'ac' | 'bu' | 'total'
 export type PricedCrop = { acres: number; priced: number; committed: number; revenue: number; deductionsCents: number }
 
 // A price scenario changes only grain without a final price. A short crop has no assumed buyout cost.
-export function cropResult(cost: number, yieldPerAcre: number, price: number, delivery: number,
+export function cropResult(cost: number, production: number | { bushels: number }, price: number, delivery: number,
   goal: number, acres: number, display: ProfitUnit, sales?: PricedCrop) {
   const area = scaled(sales?.acres ?? (acres || 1))
-  const bushels = scaled(yieldPerAcre) * area
+  // A harvest has a measured total. Dividing by acres first can move an exact target up a cent.
+  const bushels = typeof production === 'number' ? scaled(production) * area : scaled(production.bushels) * unit
   if (area <= 0n || bushels <= 0n || bushels < scaled(sales?.committed ?? 0) * unit || (display === 'total' && !sales && !acres)) return null
   const open = bushels - scaled(sales?.priced ?? 0) * unit
   const fixed = scaled(sales?.revenue ?? 0) - BigInt(sales?.deductionsCents ?? 0) * (unit / 100n)
