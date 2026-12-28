@@ -45,6 +45,22 @@
     color: var(--on-dark);
   }
 
+  .phone-form-save-bar button { padding-inline: 10px; font-size: 14px; }
+  .inventory-page .inventory-panel { margin-top: 12px; }
+  .inventory-page .inventory-panel > .panel-note { padding: 10px 14px; font-size: 14px; }
+  .inventory-page .inventory-form { padding: 12px 14px; gap: 12px; }
+  .inventory-page .inventory-form label { font-size: 14px; gap: 4px; min-width: 0; }
+  .inventory-page .inventory-form :is(select, input) { min-width: 0; padding-inline: 8px; }
+  .inventory-page .inventory-form fieldset, .inventory-page .spray-product-row { padding: 10px; gap: 10px; }
+  .inventory-form.spray-form, .inventory-form:has([name=vendor]) {
+    grid-template-columns: minmax(0, 1fr) minmax(144px, 1.25fr);
+  }
+  .inventory-form:is(.spray-form, :has([name=vendor])) > * { grid-column: 1 / -1; }
+  .inventory-form:is(.spray-form, :has([name=vendor])) > label:has(:is([name=acres], [name=time], [name=pest], [name=quantity], [name=unit])),
+  .inventory-form.spray-form > label:has([name=date]) { grid-column: auto; }
+  .inventory-page .spray-product-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .spray-product-row > :is(label:first-of-type, label:last-of-type, .rate-basis, button) { grid-column: 1 / -1; }
+
   .task-swipe-open .task-actions { display: none; }
   .task-swipe-actions { display: flex; gap: 8px; flex-wrap: wrap; padding: 8px; border-radius: 12px; background: var(--green-tint); }
   .task-swipe-actions button { min-height: 48px; min-width: 48px; }
