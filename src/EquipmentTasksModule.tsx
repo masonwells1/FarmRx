@@ -859,7 +859,6 @@ export function TasksPage({
             void reload();
           }}
           cancel={() => {
-            if (!editing) formDrafts?.clear("task:new");
             setAdding(false);
             setEditing(null);
           }}
@@ -1184,7 +1183,10 @@ function TaskForm({
 }) {
   type TaskDraft = { title: string; details: string; priority: TaskPriority; assigned: string; due: string; field: string; equipment: string };
   const validPriorities: readonly TaskPriority[] = ["normal", "high", "urgent"];
-  const rawDraft = !task ? formDrafts?.get<TaskDraft>("task:new") : null;
+  const draftKey = "task:" + (task?.id ?? "new");
+  const stored = formDrafts?.get<TaskDraft & { updatedAt?: string }>(draftKey);
+  const changed = task && stored && stored.updatedAt !== task.updated_at;
+  const rawDraft = changed ? null : stored;
   const savedDraft: TaskDraft | null = rawDraft && typeof rawDraft.title === "string" && typeof rawDraft.details === "string"
     ? {
       title: rawDraft.title,
@@ -1200,14 +1202,15 @@ function TaskForm({
   const [lastSaveId, setLastSaveId] = useState<string | null>(null);
   const receipt = useSaveReceipt(lastSaveId);
   const [priority, setPriority] = useState<TaskPriority>(
-    task?.priority ?? savedDraft?.priority ?? "normal",
+    savedDraft?.priority ?? task?.priority ?? "normal",
   );
-  const submitLock = useDraftLock("task:" + (task?.id ?? "new"));
+  const submitLock = useDraftLock(draftKey);
   const form = useRef<HTMLFormElement>(null);
   function remember(nextPriority = priority) {
-    if (!task && form.current) {
+    if (form.current) {
       const fields = new FormData(form.current);
-      formDrafts?.set("task:new", {
+      formDrafts?.set(draftKey, {
+        updatedAt: task?.updated_at,
         title: String(fields.get("title") ?? ""),
         details: String(fields.get("details") ?? ""),
         priority: nextPriority,
@@ -1261,9 +1264,9 @@ function TaskForm({
           details: String(f.get("details")).trim(),
           priority,
         });
-        formDrafts?.clear("task:new");
         formDrafts?.clear("task:id");
       }
+      formDrafts?.clear(draftKey);
       done(id);
     } catch (caught) {
       setError(farmerError(caught, "save this task"));
@@ -1275,14 +1278,15 @@ function TaskForm({
     <form ref={form} inert={submitLock.current.locked} className="equipment-form task-form" onChange={() => remember()} onSubmit={submit}>
       <h2>{task ? "Edit task" : "Add task"}</h2>
       <NetworkStatusNote />
+      {changed && <p className="wide" role="status">This task changed while you were away. You're seeing the latest saved version.</p>}
       {!task && !savedDraft && lastTask?.title && <button type="button" onClick={copyLastTask}>Use last task</button>}
       <label className="wide">
         Task
-        <input autoFocus name="title" defaultValue={task?.title ?? savedDraft?.title ?? ""} required />
+        <input autoFocus name="title" defaultValue={savedDraft?.title ?? task?.title ?? ""} required />
       </label>
       <label className="wide">
         Details
-        <textarea name="details" defaultValue={task?.details ?? savedDraft?.details ?? ""} />
+        <textarea name="details" defaultValue={savedDraft?.details ?? task?.details ?? ""} />
       </label>
       <fieldset>
         <legend>Priority</legend>
@@ -1299,7 +1303,7 @@ function TaskForm({
       </fieldset>
       <label>
         Assigned to
-        <select name="assigned" defaultValue={task?.assigned_to ?? savedDraft?.assigned ?? ""}>
+        <select name="assigned" defaultValue={savedDraft?.assigned ?? task?.assigned_to ?? ""}>
           <option value="">Unassigned</option>
           {workspace.members.map((x) => (
             <option key={x.user_id} value={x.user_id}>
@@ -1310,11 +1314,11 @@ function TaskForm({
       </label>
       <label>
         Due date
-        <input name="due" type="date" defaultValue={task?.due_on ?? savedDraft?.due ?? ""} />
+        <input name="due" type="date" defaultValue={savedDraft?.due ?? task?.due_on ?? ""} />
       </label>
       <label>
         Linked field
-        <select name="field" defaultValue={task?.field_id ?? savedDraft?.field ?? ""}>
+        <select name="field" defaultValue={savedDraft?.field ?? task?.field_id ?? ""}>
           <option value="">No field</option>
           {workspace.fields.fields.map((x) => (
             <option key={x.id} value={x.id}>
@@ -1325,7 +1329,7 @@ function TaskForm({
       </label>
       <label>
         Linked machine
-        <select name="equipment" defaultValue={task?.equipment_id ?? savedDraft?.equipment ?? ""}>
+        <select name="equipment" defaultValue={savedDraft?.equipment ?? task?.equipment_id ?? ""}>
           <option value="">No machine</option>
           {workspace.equipment.map((x) => (
             <option key={x.id} value={x.id}>
@@ -1338,7 +1342,7 @@ function TaskForm({
       <SaveReceipt state={receipt} />
       <div className="phone-form-save-bar">
         <button className="primary-action">Save task</button>
-        <button type="button" onClick={() => { if (!task) { formDrafts?.clear("task:new"); formDrafts?.clear("task:id"); } cancel(); }}>
+        <button type="button" onClick={() => { formDrafts?.clear(draftKey); if (!task) formDrafts?.clear("task:id"); cancel(); }}>
           Cancel
         </button>
       </div>
