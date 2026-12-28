@@ -1,0 +1,44 @@
+.crop-targets {
+  padding: 20px;
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  font-variant-numeric: tabular-nums;
+}
+.crop-targets :is(h2,h3,p,dl,dd) { margin: 0; }
+.crop-targets :is(h2,h3,strong,dd) { overflow-wrap: anywhere; }
+.crop-targets .text-action { display: inline-flex; align-items: center; min-height: 48px; }
+.crop-targets label { display: grid; gap: 6px; min-width: 0; font-weight: 700; }
+.crop-targets :is(input,select) { width: 100%; padding: 8px 10px; border: 2px solid var(--hairline); background: var(--surface); color: var(--charcoal); border-radius: 9px; }
+.crop-targets .target-inputs, .target-prices { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); }
+.target-prices div { background: var(--cream); border-radius: 8px; padding: 12px 16px; }
+.target-prices div:last-child { background: var(--deep-green); color: var(--on-dark); }
+.target-prices dd { font: 700 26px/1.3 var(--brand-font); }
+.target-actions, .target-key { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.target-actions { justify-content: space-between; }
+.target-actions .primary-action { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; text-decoration: none; }
+.target-key span { padding: 4px 10px; border-radius: 6px; font-weight: 600; }
+.crop-targets [data-status="Loss"], .target-key span:first-child { background: #f9d8d2; }
+.crop-targets [data-status="Below goal"], .target-key span:nth-child(2) { background: #fbe8bf; }
+.crop-targets [data-status="Goal met"], .target-key span:last-child { background: #ccecd7; }
+.crop-targets .matrix-scroll { padding: 0 0 8px; }
+.crop-targets .profit-matrix { min-width: 100%; }
+.crop-targets .profit-matrix tr > th:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+.crop-targets .profit-matrix td:last-child { font-weight: 700; padding-inline: 6px; text-align: center; }
+.crop-targets .profit-matrix .below-insurance-floor button { box-shadow: inset 0 0 0 3px #8c6525; }
+.crop-targets .matrix-answer { padding: 14px 0 0; }
+.crop-targets summary { display: flex; align-items: center; cursor: pointer; min-height: 48px; color: var(--deep-green); font-weight: 700; }
+.crop-targets summary::before { content: '+ '; margin-right: 8px; }
+.crop-targets [open] summary::before { content: '− '; }
+.crop-targets .matrix-controls { padding-inline: 0; }
+@media (max-width: 680px) {
+  .crop-targets { padding: 14px; gap: 12px; }
+  .crop-targets .target-prices { grid-template-columns: 1fr; gap: 5px; }
+  .target-prices div { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px; padding: 10px; }
+  .target-prices dd { font-size: 21px; }
+  .target-key { gap: 6px; }
+  .target-key span { padding: 4px 6px; }
+  .crop-targets .profit-matrix th { padding-inline: 4px; }
+  .crop-targets .profit-matrix button { min-width: 76px; }
+}

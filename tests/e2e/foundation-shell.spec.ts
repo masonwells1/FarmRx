@@ -478,6 +478,7 @@ async function mockSupabase(page: Page, accessible = farms, notifications: unkno
     if (url.pathname === '/auth/v1/user') { await fulfillJson(route, session(activeUserId).user); return }
     if (url.pathname === '/auth/v1/logout') { await fulfillJson(route, {}); return }
     if (rest && Object.hasOwn(grainReadQueries, rest)) { const farm = requestedFarm(url); const expected = grainReadQueries[rest]!(farm); const shapes = Array.isArray(expected) ? expected : [expected]; if (route.request().method() !== 'GET' || !shapes.some((shape) => exactQuery(url, shape))) { await rejectShape(`${rest} query`); return }; await fulfillJson(route, moduleRows[rest] ?? grainRows(rest, farm)); return }
+    if (emptyUnknownReads && rest === 'crop_budgets' && route.request().method() === 'GET' && exactQuery(url, { select: 'marketing_active,profit_goal_per_acre,delivery_cost_per_bushel', farm_id: `eq.${requestedFarm(url).id}`, limit: '1' })) { await fulfillJson(route, []); return }
     // The profitability workspace load probes for the U of I badge column when the farm has no cost lines (an undefined column answers 42703 live); the mock's schema has it.
     if (emptyUnknownReads && rest === 'budget_cost_lines' && route.request().method() === 'GET' && exactQuery(url, { select: 'university_default_amount', farm_id: `eq.${requestedFarm(url).id}`, limit: '1' })) { await fulfillJson(route, []); return }
     if (emptyUnknownReads && rest && Object.hasOwn(profitabilityReadQueries, rest)) { const farm = requestedFarm(url); if (route.request().method() !== 'GET' || !exactQuery(url, profitabilityReadQueries[rest]!(farm))) { await rejectShape(`${rest} query`); return }; await fulfillJson(route, moduleRows[rest] ?? []); return }
@@ -1870,6 +1871,70 @@ test('A populated budget fits a small phone and keeps field columns for printing
   await page.emulateMedia({ media: 'print' })
   await expect(fields).toHaveCSS('display', 'table')
   await expect(fields).toHaveCSS('visibility', 'visible')
+  expect(unexpected).toEqual([])
+})
+
+test('Preplant targets use the chosen budget and preserve sales while exploring each chart', async ({ page, context }) => {
+  await seedSession(context)
+  const id = '00000000-0000-4000-8000-000000007201'
+  const row = { farm_id: farmA, created_at: now, updated_at: now, notes: null }
+  const base = { ...row, id, crop_year: 2026, commodity_id: commodityId, operating_entity_id: null, enterprise_label: null,
+    name: 'Preplant corn', expected_yield_per_acre: 200, expected_price_per_bushel: 4.75, rp_coverage_pct: null, rp_aph_yield: null,
+    rp_projected_price: null, rp_premium_per_acre: null, copied_from_budget_id: null, marketing_active: false, profit_goal_per_acre: 0, delivery_cost_per_bushel: 0 }
+  const costs = { ...row, id: '00000000-0000-4000-8000-000000007203', budget_id: id, category: 'land', label: 'Illustrative budget',
+    university_default_amount: null, amount_per_acre: 900, source_kind: 'manual', source_record_id: null, sort_order: 0, equipment_period_start: null,
+    equipment_period_end: null, equipment_total_source_amount: null, equipment_allocation_acres: null, equipment_included_row_count: null,
+    equipment_excluded_null_cost_count: null, equipment_captured_at: null }
+  const other = { ...base, id: '00000000-0000-4000-8000-000000007202', name: 'Alternative' }
+  const rows = todayRows(farms[0])
+  const steps = [4.6,4.9,5.2,180,200,220].map((value, i) => ({ ...row,
+    id: '00000000-0000-4000-8000-00000000721' + i, budget_id: id, axis: i < 3 ? 'price' : 'yield', step_order: i%3, value }))
+  const unexpected = await mockSupabase(page,[farms[0]],[],true,1,ownerProfile,userId,{},{
+    ...rows, crop_budgets: [base,other], profitability_matrix_steps: steps,
+    budget_cost_lines: [costs,{ ...costs, id: '00000000-0000-4000-8000-000000007204', budget_id: other.id, amount_per_acre: 840 }],
+  })
+  await page.route('**/rest/v1/rpc/replace_profitability_matrix_steps', route => route.fulfill({ status: 403, json: { code: '42501', message: 'Permission to edit this farm' } }))
+  let writes = 0
+  await page.route('**/rest/v1/rpc/set_active_marketing_budget', async route => {
+    expect(route.request().postDataJSON()).toMatchObject({ p_farm_id: farmA, p_budget_id: id, p_profit_goal_per_acre: 50, p_delivery_cost_per_bushel: 0.15, p_expected_active_budget_id: null, p_expected_updated_at: now })
+    writes++
+    Object.assign(base, { marketing_active: true, profit_goal_per_acre: 50, delivery_cost_per_bushel: 0.15, updated_at: '2026-07-16T10:00:00.000Z' })
+    await fulfillJson(route,base)
+  })
+  const errors: string[] = []
+  page.on('pageerror', e => errors.push(e.message))
+  await page.goto('/profitability?budget=' + id + '#targets')
+  const target = page.locator('#targets')
+  await expect(target).toContainText('Preplant corn')
+  const extra = target.getByLabel('Extra hauling')
+  await extra.fill('-1')
+  await expect(target.getByRole('alert')).toBeVisible()
+  await extra.fill('.15')
+  await expect(target.locator('.target-prices dd')).toHaveText(['$4.50/bu','$4.75/bu','$4.90/bu'])
+  await target.getByRole('button',{ name: /180 bu\/ac, \$4.90/ }).click()
+  await expect(target.locator('.matrix-answer')).toContainText('$805.00/ac')
+  await expect(target.locator('.matrix-answer')).toContainText('Loss')
+  const explore = target.getByLabel('Explore')
+  await explore.selectOption('cost')
+  await expect(target).toContainText('by production cost')
+  await explore.selectOption('goals')
+  await target.getByLabel('Cash obligations').fill('800')
+  await expect(target).toContainText('$4.15/bu')
+  await explore.selectOption('crops')
+  await expect(target).toContainText('Alternative')
+  await explore.selectOption('sales')
+  await expect(target).toContainText('Use this budget for marketing')
+  await explore.selectOption('price')
+  expect(writes).toBe(0)
+  await target.getByRole('button',{ name: 'Use for marketing' }).click()
+  await expect(target.getByRole('link',{ name: 'Build my marketing plan' })).toBeVisible()
+  await page.reload()
+  await expect(target.locator('.target-prices dd')).toHaveText(['$4.50/bu','$4.75/bu','$4.90/bu'])
+  await target.getByLabel('Explore').selectOption('sales')
+  await expect(target).toContainText('5,320 bu priced')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1)
+  expect(writes).toBe(1)
+  expect(errors).toEqual([])
   expect(unexpected).toEqual([])
 })
 

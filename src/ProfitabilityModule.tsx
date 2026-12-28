@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { profitabilityRepository, programsRepository } from "./data";
+import { CropTargets } from "./components/CropTargets";
 import { BudgetRecords } from "./components/BudgetRecords";
 import { BankerReport, calculateReportFieldRows, LandlordReport } from "./ProfitabilityReport";
 import { SectionTabs } from "./SectionTabs";
@@ -26,10 +27,7 @@ import { NeedsAttentionList } from "./components/NeedsAttentionList";
 import { insurancePendingDraftKey, restoreInsurancePendingDraft, settleInsurancePendingDraft, writeInsurancePendingDraft } from './data/insurancePendingDraft';
 import { setSaveReceipt, useSaveReceipt } from "./lib/saveReceipt";
 import {
-  breakevenCellKeys,
   budgetAnalysis,
-  matrixCells,
-  matrixProfitPerAcre,
   nonLandCostPerAcre,
   settlementArrangementForCropYear,
   totalCostPerAcre,
@@ -156,15 +154,6 @@ function universityBudget(
   return { budget, lines };
 }
 
-function matrixColor(value: number, max: number) {
-  const intensity = Math.min(1, Math.abs(value) / Math.max(max, 1));
-  if (value < 0)
-    return `rgb(${198 + Math.round(45 * (1 - intensity))} ${40 + Math.round(75 * (1 - intensity))} ${40 + Math.round(45 * (1 - intensity))})`;
-  if (value > 0)
-    return `rgb(${40 + Math.round(130 * (1 - intensity))} ${128 + Math.round(34 * (1 - intensity))} ${88 + Math.round(64 * (1 - intensity))})`;
-  return "var(--warn-bg)";
-}
-
 function stepsFromRange(
   budgetId: string,
   axis: "price" | "yield",
@@ -215,10 +204,6 @@ export function ProfitabilityPage() {
   const [selectedId, setSelectedId] = useState(() => new URLSearchParams(location.search).get("budget") ?? "");
   const [error, setError] = useState("");
   const receipt = useSaveReceipt(selectedId || null);
-  const [pickedCell, setPickedCell] = useState<{
-    price: number;
-    yield: number;
-  } | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
   const [landlordReportOpen, setLandlordReportOpen] = useState(false);
   const [landlordName, setLandlordName] = useState("all");
@@ -260,10 +245,12 @@ export function ProfitabilityPage() {
       setDurabilityAvailable(durable);
       setAttentionQueueKey(queueKey);
       setInsuranceDraftContext(draftContext);
+      const latest = Math.max(...data.budgets.map(item => item.crop_year));
+      const candidates = data.budgets.filter(b => b.crop_year === latest);
       setSelectedId((current) =>
         data.budgets.some((budget) => budget.id === current)
           ? current
-          : (data.budgets[0]?.id ?? ""),
+          : (candidates.find(b => b.marketing_active)?.id ?? candidates[0]?.id ?? ""),
       );
       setError("");
     } catch (caught) {
@@ -279,23 +266,17 @@ export function ProfitabilityPage() {
     void refresh();
   }, []);
   useEffect(() => {
-    const budget = workspace?.budgets.find((item) => item.id === selectedId);
-    if (budget)
-      setPickedCell({
-        price: budget.expected_price_per_bushel,
-        yield: budget.expected_yield_per_acre,
-      });
-  }, [selectedId]);
+    const requested = new URLSearchParams(location.search).get("budget");
+    if (requested && workspace?.budgets.some(b => b.id === requested)) setSelectedId(requested);
+    if (location.hash === "#targets" && workspace) {
+      const frame = requestAnimationFrame(() => document.getElementById("targets")?.scrollIntoView());
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [location.key, !!workspace]);
   useEffect(() => {
-    const years = [
-      ...new Set(workspace?.budgets.map((item) => item.crop_year) ?? []),
-    ].sort((left, right) => right - left);
-    setOverviewYear((current) =>
-      current !== null && years.includes(current)
-        ? current
-        : (years[0] ?? null),
-    );
-  }, [workspace]);
+    const current = workspace?.budgets.find(b => b.id === selectedId);
+    if (current) setOverviewYear(current.crop_year);
+  }, [selectedId, workspace]);
   // Badge provenance kept in this browser (see src/data/universityDefaultProvenance.ts) for lines the live database could not
   // store it for yet: shown as the badge meanwhile, forgotten once the rows carry it, and written into their lines once.
   const legacyBadgeAttempts = useRef(new Set<string>());
@@ -451,15 +432,6 @@ export function ProfitabilityPage() {
   const costsPerAcre = totalCostPerAcre(costs);
   const prices = sortedSteps(workspace, budget.id, "price");
   const yields = sortedSteps(workspace, budget.id, "yield");
-  const selected = pickedCell ?? {
-    price: budget.expected_price_per_bushel,
-    yield: budget.expected_yield_per_acre,
-  };
-  const selectedProfit = matrixProfitPerAcre(
-    selected.price,
-    selected.yield,
-    costsPerAcre,
-  );
   const selectedAcres = workspace.allocations
     .filter((item) => item.budget_id === budget.id)
     .reduce((sum, item) => sum + item.allocated_acres, 0);
@@ -693,18 +665,20 @@ export function ProfitabilityPage() {
         />
       )}
       {tabPath === "" && (
-        <section
-          className="profitability-card matrix-card"
-          aria-labelledby="matrix-title"
+        <CropTargets
+          key={budget.id + budget.updated_at}
+          workspace={workspace}
+          budget={budget}
+          lines={costs}
+          acres={selectedAcres}
+          prices={prices.map(step => step.value)}
+          yields={yields.map(step => step.value)}
+          guarantee={revenueProtectionMath(budget, costsPerAcre, selectedAcres || null)?.minimumRevenueGuaranteePerAcre ?? null}
+          onSave={canEditProfitability && profitabilityRepository.saveMarketingBudget
+            ? (goal, delivery, activeId) => save(budget.id, () =>
+                profitabilityRepository.saveMarketingBudget!(budget, goal, delivery, activeId, budget.updated_at))
+            : undefined}
         >
-          <div className="section-heading">
-            <div>
-              <h2 id="matrix-title">Profit at each price and yield</h2>
-              <p>
-                Showing {budget.name}. Tap any square to see what it means.
-              </p>
-            </div>
-          </div>
           <MatrixControls
             budget={budget}
             prices={prices}
@@ -720,28 +694,7 @@ export function ProfitabilityPage() {
             onError={setError}
             durabilityAvailable={durabilityAvailable}
           />
-          <ProfitabilityMatrix
-            prices={prices}
-            yields={yields}
-            cost={costsPerAcre}
-            minimumRevenueGuaranteePerAcre={
-              revenueProtectionMath(budget, costsPerAcre, selectedAcres || null)
-                ?.minimumRevenueGuaranteePerAcre ?? null
-            }
-            selected={selected}
-            onPick={setPickedCell}
-          />
-          <p className="matrix-answer" aria-live="polite">
-            At {money.format(selected.price)}/bu and{" "}
-            {whole.format(selected.yield)} bu/ac you{" "}
-            {selectedProfit >= 0 ? "make" : "lose"}{" "}
-            {money.format(Math.abs(selectedProfit))}/ac
-            {selectedAcres > 0
-              ? `, ${money.format(Math.abs(selectedProfit) * selectedAcres)} on ${decimal.format(selectedAcres)} ac`
-              : ""}
-            .
-          </p>
-        </section>
+        </CropTargets>
       )}
       {tabPath === "budgets" && (
         <>
@@ -1267,12 +1220,13 @@ function OverviewBudgetCard({
         <header>
           <span>{commodity?.name ?? "Crop"}</span>
           <h3>{budget.name}</h3>
+          {budget.marketing_active && <strong>Marketing budget</strong>}
         </header>
         <div
           className={`overview-profit${analysis.expectedProfitPerAcre < 0 ? " negative" : ""}`}
         >
           <span>Profit / ac</span>
-          <strong>{money.format(analysis.expectedProfitPerAcre)}</strong>
+          <strong>{costs.length ? money.format(analysis.expectedProfitPerAcre) : "Add costs"}</strong>
         </div>
         <dl className="overview-budget-metrics">
           <div>
@@ -1282,15 +1236,15 @@ function OverviewBudgetCard({
           <div>
             <dt>Break-even price</dt>
             <dd>
-              {money.format(analysis.breakevenPricePerBushel)}/bu
-              {nonLandBreakeven !== null && (
+              {costs.length ? money.format(analysis.breakevenPricePerBushel) + "/bu" : "—"}
+              {costs.length > 0 && nonLandBreakeven !== null && (
                 <em>{money.format(nonLandBreakeven)}/bu before land</em>
               )}
             </dd>
           </div>
           <div>
             <dt>Break-even yield</dt>
-            <dd>{decimal.format(analysis.breakevenYieldPerAcre)} bu/ac</dd>
+            <dd>{costs.length ? decimal.format(analysis.breakevenYieldPerAcre) + " bu/ac" : "—"}</dd>
           </div>
         </dl>
         <div className="overview-cost-bars" aria-label="Top cost categories">
@@ -1318,7 +1272,7 @@ function OverviewBudgetCard({
         <span>
           {decimal.format(allocatedAcres)} ac in this budget ·{" "}
           {decimal.format(budget.expected_yield_per_acre)} bu/ac ·{" "}
-          {money.format(budget.expected_price_per_bushel)}/bu
+          {money.format(budget.expected_price_per_bushel)}/bu net
         </span>
         <button className="overview-view-budget" type="button" onClick={onView}>
           View budget →
@@ -1487,7 +1441,7 @@ function BudgetControls({
         />
       </label>
       <label>
-        Expected price ($/bu)
+        Expected net price ($/bu)
         <input
           key={`${budget.id}-price`}
           defaultValue={budget.expected_price_per_bushel}
@@ -1939,99 +1893,6 @@ function MatrixControls({
       </button>
       {!durabilityAvailable && <p className="durability-update-message">{SAVE_DURABILITY_UPDATE_MESSAGE}</p>}
     </div>
-  );
-}
-
-function ProfitabilityMatrix({
-  prices,
-  yields,
-  cost,
-  minimumRevenueGuaranteePerAcre,
-  selected,
-  onPick,
-}: {
-  prices: ProfitabilityMatrixStep[];
-  yields: ProfitabilityMatrixStep[];
-  cost: number;
-  minimumRevenueGuaranteePerAcre: number | null;
-  selected: { price: number; yield: number };
-  onPick: (cell: { price: number; yield: number }) => void;
-}) {
-  const cells = matrixCells(prices, yields, cost);
-  const max = Math.max(...cells.map((cell) => Math.abs(cell.profit)), 1);
-  const breakeven = breakevenCellKeys(cells);
-  return (
-    <>
-      <p className="phone-only-hint">Swipe sideways to see more prices. Tap a cell to use it.</p>
-      <div className="matrix-scroll">
-        <table className="profit-matrix">
-          <thead>
-            <tr>
-              <th><span className="sr-only">Yield down the side, price across the top</span><span aria-hidden="true">Yield ↓ · Price →</span></th>
-              {prices.map((price) => (
-                <th key={price.id}>{money.format(price.value)}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {yields
-              .slice()
-              .reverse()
-              .map((yieldStep) => (
-                <tr key={yieldStep.id}>
-                  <th>{whole.format(yieldStep.value)} bu</th>
-                  {prices.map((price) => {
-                    const profit = matrixProfitPerAcre(
-                      price.value,
-                      yieldStep.value,
-                      cost,
-                    );
-                    const nearZero = breakeven.has(
-                      `${price.value}|${yieldStep.value}`,
-                    );
-                    const active =
-                      selected.price === price.value &&
-                      selected.yield === yieldStep.value;
-                    const belowInsurance =
-                      minimumRevenueGuaranteePerAcre !== null &&
-                      price.value * yieldStep.value <
-                        minimumRevenueGuaranteePerAcre;
-                    return (
-                      <td
-                        key={price.id}
-                        className={
-                          belowInsurance ? "below-insurance-floor" : ""
-                        }
-                      >
-                        <button
-                          type="button"
-                          className={`${nearZero ? "breakeven-cell " : ""}${active ? "active-cell" : ""}`}
-                          style={{ backgroundColor: matrixColor(profit, max) }}
-                          onClick={() =>
-                            onPick({
-                              price: price.value,
-                              yield: yieldStep.value,
-                            })
-                          }
-                          aria-label={`At ${money.format(price.value)} and ${whole.format(yieldStep.value)} bushels per acre, ${profit >= 0 ? "profit" : "loss"} ${money.format(Math.abs(profit))} per acre${belowInsurance ? ", below the insurance estimate from your entered numbers" : ""}`}
-                        >
-                          {profit < 0 ? "−" : ""}
-                          {money.format(Math.abs(profit))}
-                        </button>
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-          </tbody>
-        </table>
-      </div>
-      {minimumRevenueGuaranteePerAcre !== null && (
-        <p className="matrix-insurance-legend">
-          Outlined squares: price × yield (before costs) is below the insurance estimate from your entered numbers (APH × coverage × projected price). It is not your policy's actual minimum.
-        </p>
-      )}
-    </>
   );
 }
 
