@@ -2307,6 +2307,8 @@ function FirmOfferForm({
   onSave: (offer: FirmOffer) => Promise<void>;
 }) {
   const start = offer ?? initial;
+  const planned = start ? [] : workspace.marketing_plan_targets.filter(target => sameScope(target, scope) && target.target_price !== null)
+  const estimate = workspace.production_estimates.find(row => sameScope(row, scope))
   const [buyer, setBuyer] = useState(start?.buyer ?? "");
   const [type, setType] = useState<FirmOfferType>(start?.offer_type ?? "cash");
   const [amount, setAmount] = useState(start?.bushels.toString() ?? "");
@@ -2408,6 +2410,24 @@ function FirmOfferForm({
       <div>
         <h3>{offer ? "Edit firm offer" : "New firm offer"}</h3>
         <p className="offer-form-scope">{scopeLabel(workspace, scope)}</p>
+        {planned.length > 0 && estimate && !amount && !price && type === "cash" && (
+          <label>
+            Start from a cash target
+            <select defaultValue="" onChange={event => {
+              const target = planned.find(row => row.id === event.target.value)
+              if (!target || target.target_price === null) return
+              setPrice(String(target.target_price))
+              const quantity = activeProduction(estimate) * target.target_pct_of_production / 100
+              if (quantity > 0) setAmount(String(Number(quantity.toFixed(2))))
+            }}>
+              <option value="">Choose a month</option>
+              {planned.map(row => <option key={row.id} value={row.id}>
+                {monthLabel(row.target_month)} · {row.target_pct_of_production}% at {pricePerBu.format(row.target_price!)}
+              </option>)}
+            </select>
+          </label>
+        )}
+        {planned.length > 0 && type === "cash" && <small>Targets use the full monthly amount. Check unsold bushels and pending offers before saving.</small>}
       </div>
       <label>
         Buyer
@@ -5939,6 +5959,8 @@ export function TargetEditor({
         {(formError || error) && (
           <p className="form-error" role="alert">{formError || error}</p>
         )}
+        {target?.notes && <p className="panel-note">{target.notes}</p>}
+        {target?.target_price != null && <p className="panel-note">Grain checks saved cash targets against recent local bids for this crop year. You can also start a new firm offer from this target.</p>}
         <div className="target-modal-actions">
           <button className="primary-action" type="submit">
             Save target

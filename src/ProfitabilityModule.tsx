@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { profitabilityRepository, programsRepository } from "./data";
+import { targetBid } from "./data/cropTargets";
 import { CropTargets } from "./components/CropTargets";
 import { BudgetRecords } from "./components/BudgetRecords";
 import { BankerReport, calculateReportFieldRows, LandlordReport } from "./ProfitabilityReport";
@@ -1363,7 +1364,7 @@ function OverviewBudgetCard({
           className={`overview-profit${analysis.expectedProfitPerAcre < 0 ? " negative" : ""}`}
         >
           <span>Profit / ac</span>
-          <strong>{costs.length ? money.format(analysis.expectedProfitPerAcre) : "Add costs"}</strong>
+          <strong>{costPerAcre > 0 ? money.format(analysis.expectedProfitPerAcre) : "Add costs"}</strong>
         </div>
         <dl className="overview-budget-metrics">
           <div>
@@ -1371,9 +1372,9 @@ function OverviewBudgetCard({
             <dd>{money.format(costPerAcre)}</dd>
           </div>
           <div>
-            <dt>Break-even price</dt>
+            <dt>Net break-even price</dt>
             <dd>
-              {costs.length ? money.format(analysis.breakevenPricePerBushel) + "/bu" : "—"}
+              {costPerAcre > 0 ? money.format(targetBid(costPerAcre, budget.expected_yield_per_acre, 0, 0)) + "/bu" : "—"}
               {costs.length > 0 && nonLandBreakeven !== null && (
                 <em>{money.format(nonLandBreakeven)}/bu before land</em>
               )}
@@ -2621,7 +2622,7 @@ function PlanComparison({
                   </th>
                   <td className="numeric" data-label="Cost per acre">{money.format(cost)}</td>
                   <td className="numeric" data-label="Break-even price">
-                    {money.format(planNumbers.breakevenPricePerBushel)}
+                    {cost > 0 ? money.format(targetBid(cost, plan.expected_yield_per_acre, 0, 0)) : "—"}
                   </td>
                   <td className="numeric" data-label="Break-even yield">
                     {decimal.format(planNumbers.breakevenYieldPerAcre)} bu

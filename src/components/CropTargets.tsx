@@ -11,7 +11,6 @@ import { marketingBudget } from '../data/marketingBudget'
 import type { BudgetCostLine, CropBudget, ProfitabilityWorkspace } from '../data/profitability'
 import { breakevenCellKeys } from '../data/profitabilityCalculations'
 import { settlementSummary } from '../data/settlementSummary'
-import './CropTargets.css'
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 const amount = new Intl.NumberFormat('en-US', { maximumFractionDigits: 6 })
@@ -94,7 +93,9 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
   const unit = display === 'total' && !area ? 'ac' : display
   const saved = active?.id === budget.id && goal === budget.profit_goal_per_acre && delivery === budget.delivery_cost_per_bushel
   const current = view === 'price' || view === 'sales'
-  const variable = lines.filter(l => ['seed','chemical','fertilizer','fuel','repairs','crop_insurance','labor'].includes(l.category))
+  const [operatingSelection, setOperatingSelection] = useState<string[] | null>(null)
+  const variable = lines.filter(l => operatingSelection ? operatingSelection.includes(l.id)
+    : !['land','equipment_depreciation','labor'].includes(l.category) && !/depreciation|non-land operating/i.test(l.name))
   const compared = workspace.budgets.filter(b => b.crop_year === budget.crop_year && b.farm_id === budget.farm_id
     && b.operating_entity_id === budget.operating_entity_id && b.enterprise_label === budget.enterprise_label)
   const edit = <Link to={'/profitability/budgets?budget=' + budget.id} className="text-action">Edit budget</Link>
@@ -136,7 +137,7 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
       <label>Profit goal ($/ac)<input inputMode="decimal" value={goalText} disabled={saving} onChange={e => setGoal(e.target.value)} /></label>
       <label>Extra hauling &amp; fees ($/bu)<input inputMode="decimal" value={deliveryText} disabled={saving} onChange={e => setDelivery(e.target.value)} /></label>
     </div>
-    <p>Only add costs missing from the budget. Use your share of production and expenses together.</p>
+    <p>Only add costs missing from the budget. Targets round up to the next cent when needed.</p>
     {!lines.some(l => l.category === 'land') && <strong>Check land costs. No land expense is included.</strong>}
     {!valid ? <p role="alert">Enter a goal from $0 to $999,999 with up to two decimals and fees from $0 to $1,000 with up to four decimals.</p> : <>
       <dl className="target-prices" aria-live="polite">
@@ -169,7 +170,17 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
           <tbody>{Array.from(new Set([0,25,50,100,150,goal])).sort((a,b) => a-b).map(g => <tr key={g}>
             <th>{g ? show(unit === 'total' ? g * area : unit === 'bu' ? g / expected : g) : 'Break even'}{g === goal && ' · Goal'}</th>
             <td>{show(targetBid(cost,expected,g,0))}</td><td>{show(bid(expected,g))}</td></tr>)}</tbody></table></div>
-        <p>Operating estimate · {variable.length ? show(targetBid(productionCost(variable),expected,0,0)) + '/bu net' : 'No operating costs entered'}. Includes seed, fertilizer, chemicals, fuel, repairs, labor and crop insurance only.</p>
+        <details>
+          <summary>Operating breakeven · {variable.length ? show(targetBid(productionCost(variable),expected,0,0)) + '/bu net' : 'Choose expenses'}</summary>
+          <p>Check which expenses vary with this crop. This preview leaves the full budget unchanged. Split out grouped costs before including them.</p>
+          {lines.map(line => <label key={line.id} className="operating-line">
+            <input type="checkbox" checked={variable.includes(line)} onChange={e => {
+              const ids = variable.map(l => l.id)
+              setOperatingSelection(e.target.checked ? [...ids, line.id] : ids.filter(id => id !== line.id))
+            }} />
+            {line.name} · {show(line.amount_per_acre)}/ac
+          </label>)}
+        </details>
         <label>Cash obligations after other income ($/ac, preview only)<input inputMode="decimal" value={cashText} onChange={e => setCash(e.target.value)}/></label>
         {cashText && <p role="status">{cash === null ? 'Enter a non-negative amount in dollars and cents.' : 'Cash needed at the elevator · ' + show(targetBid(cash,expected,0,delivery)) + '/bu'}</p>}
       </> : view === 'crops' ? <>
@@ -187,7 +198,7 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
       </> : view === 'sales' && !sales ? <p role="status">{!selected ? 'Use this budget for marketing to include sales.' : typeof position === 'string' ? position : 'Grain unavailable.'}</p> : <>
         {sales && <p>{amount.format(sales.priced)} bu priced · {amount.format(sales.committed)} bu committed on {amount.format(area)} Grain acres. Each bid models the average on all bushels without a final price, including open contracts. Includes recorded fees and deductions. Extra costs apply to the entire crop.</p>}
         <h3>{view === 'cost' ? 'Profit at ' + show(price) + '/bu by production cost' : 'Profit at each price and yield'}</h3>
-        <p>Fixed costs per acre · {view === 'cost' ? 'Costs in $/ac' : 'Elevator bids in $/bu'} · Targets rounded up to cents. Tap a square to check your spending limit.</p>
+        <p>Fixed costs per acre · {view === 'cost' ? 'Costs in $/ac' : 'Elevator bids in $/bu'} · Tap a square to check your spending limit. {current && zeroes.size > 0 && 'Underlines show where profit crosses zero.'}</p>
         <div className="target-key"><span>Loss</span><span>Below goal</span><span>Goal met</span></div>
         <div className="matrix-scroll" role="region" aria-label="Profit scenarios" tabIndex={0}>
           <table className="profit-matrix"><thead><tr><th>bu/ac</th>

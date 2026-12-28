@@ -1,4 +1,14 @@
+.profitability-page:has(.budget-start-inputs) { max-width: 820px; margin-inline: auto; gap: 16px; }
+.profitability-page:has(.budget-start-inputs) p { margin: 0; }
+.profitability-page:has(.budget-start-inputs) label { display: grid; gap: 6px; font-weight: 700; }
+.profitability-page:has(.budget-start-inputs) :is(select, input) { width: 100%; min-width: 0; padding: 8px 12px; border: 2px solid var(--hairline); border-radius: 9px; color: var(--charcoal); background: var(--surface); }
+.budget-start-inputs, .budget-start-actions { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr)); }
+.budget-start-actions button { margin: 0; white-space: normal; }
+.profitability-page:has(.budget-start-inputs) .university-note { padding: 0; line-height: 1.55; }
+.crop-targets label.operating-line { display: flex; align-items: center; min-height: 48px; }
+.crop-targets .operating-line input { width: 24px; height: 24px; min-height: 0; flex: none; }
 .crop-targets {
+  scroll-margin-top: 94px;
   padding: 20px;
   display: grid;
   gap: 16px;
@@ -24,6 +34,7 @@
 .crop-targets [data-status="Goal met"], .target-key span:last-child { background: #ccecd7; }
 .crop-targets .matrix-scroll { padding: 0 0 8px; }
 .crop-targets .profit-matrix { min-width: 100%; }
+.crop-targets .profit-matrix .breakeven-cell { border-color: transparent; border-bottom: 3px solid var(--charcoal); box-shadow: none; }
 .crop-targets .profit-matrix tr > th:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); }
 .crop-targets .profit-matrix td:last-child { font-weight: 700; padding-inline: 6px; text-align: center; }
 .crop-targets .profit-matrix .below-insurance-floor button { box-shadow: inset 0 0 0 3px #8c6525; }
