@@ -4071,3 +4071,152 @@ test('completed spray handoff filters to the matching unlinked spray pass and ne
   expect(rpcCalls).toHaveLength(1)
   expect(unexpected).toEqual([])
 })
+
+function makeBudgetMutationRows() {
+  const moduleRows: Record<string, unknown[]> = {
+    crop_budgets: [], budget_cost_lines: [], profitability_matrix_steps: [], budget_field_allocations: [],
+  }
+  return { moduleRows, budgets: moduleRows.crop_budgets!, costs: moduleRows.budget_cost_lines! }
+}
+
+async function installBudgetMutationRoutes(page: Page, stores: ReturnType<typeof makeBudgetMutationRows>, failNextCostSave = false) {
+  let failCostSave = failNextCostSave
+  const attemptedCostWrites: Record<string, unknown>[] = []
+  const budgetWrites: Record<string, unknown>[] = []
+  const budgetPatches: Record<string, unknown>[] = []
+  await page.route('https://*.supabase.co/**', async (route) => {
+    const url = new URL(route.request().url())
+    const rest = url.pathname.match(/^\/rest\/v1\/([^/]+)$/)?.[1]
+    const method = route.request().method()
+    if (url.pathname === '/rest/v1/rpc/replace_profitability_matrix_steps' && method === 'POST') {
+      await route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ code: '42501', message: 'Permission to edit this farm' }) })
+      return
+    }
+    if (url.pathname === '/rest/v1/rpc/create_crop_budget_with_matrix' && method === 'POST') {
+      const payload = route.request().postDataJSON() as { p_farm_id: string; p_budget: Record<string, unknown>; p_matrix_steps: unknown[] }
+      expect(payload.p_farm_id).toBe(farmA)
+      expect(payload.p_matrix_steps.length).toBeGreaterThan(0)
+      budgetWrites.push(payload.p_budget)
+      const created = { ...payload.p_budget, farm_id: farmA, created_at: now, updated_at: now }
+      stores.budgets.push(created)
+      await fulfillJson(route, created)
+      return
+    }
+    if (rest === 'crop_budgets' && method === 'GET' && url.searchParams.has('id')) {
+      const id = url.searchParams.get('id')?.replace(/^eq\./, '')
+      await fulfillJson(route, stores.budgets.filter((row) => row.id === id))
+      return
+    }
+    if (rest === 'crop_budgets' && method === 'PATCH') {
+      const id = url.searchParams.get('id')?.replace(/^eq\./, '')
+      const current = stores.budgets.find((row) => row.id === id)
+      if (!current) { await fulfillJson(route, []); return }
+      const patch = route.request().postDataJSON() as Record<string, unknown>
+      budgetPatches.push(patch)
+      Object.assign(current, patch)
+      await fulfillJson(route, [current])
+      return
+    }
+    if (rest === 'budget_cost_lines' && method === 'GET' && url.searchParams.has('id')) {
+      const id = url.searchParams.get('id')?.replace(/^eq\./, '')
+      await fulfillJson(route, stores.costs.filter((row) => row.id === id))
+      return
+    }
+    if (rest === 'budget_cost_lines' && method === 'POST') {
+      const payload = route.request().postDataJSON() as Record<string, unknown>
+      attemptedCostWrites.push(payload)
+      if (failCostSave) {
+        failCostSave = false
+        await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: 'Synthetic one-time cost save failure' }) })
+        return
+      }
+      const created = { ...payload, created_at: now, updated_at: now, university_default_amount: payload.university_default_amount ?? null }
+      stores.costs.push(created)
+      await fulfillJson(route, [created])
+      return
+    }
+    await route.fallback()
+  })
+  return { attemptedCostWrites, budgetWrites, budgetPatches }
+}
+
+test('University 2027 presets create labeled corn budgets with their own assumptions', async ({ page, context }) => {
+  await seedSession(context)
+  const stores = makeBudgetMutationRows()
+  const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, stores.moduleRows)
+  const writes = await installBudgetMutationRoutes(page, stores)
+  await page.goto('/profitability/budgets')
+
+  await page.getByRole('button', { name: "Start from U of I's 2027 estimate" }).click()
+  await expect(page.getByLabel('Budget name')).toHaveValue('2027 Corn — U of I central high-productivity')
+  await expect.poll(() => stores.costs.length).toBe(2)
+  expect(stores.budgets).toHaveLength(1)
+  expect(stores.budgets[0]).toMatchObject({ crop_year: 2027, commodity_id: commodityId, name: '2027 Corn — U of I central high-productivity', expected_yield_per_acre: 245, expected_price_per_bushel: 5, notes: null })
+  expect(stores.costs.map((line) => [line.label, line.amount_per_acre])).toEqual([
+    ['[U of I 2027] Published non-land costs — replace before itemizing', 885],
+    ['[U of I 2027] Cash rent', 321],
+  ])
+
+  await page.getByRole('button', { name: 'Start from Purdue 2027' }).click()
+  await expect.poll(() => stores.budgets.length).toBe(2)
+  await expect.poll(() => stores.costs.length).toBe(14)
+  const purdue = stores.budgets.find((row) => String(row.name).includes('Purdue'))
+  expect(purdue).toMatchObject({ crop_year: 2027, commodity_id: commodityId, name: '2027 Corn — Purdue average-soil', expected_yield_per_acre: 200, expected_price_per_bushel: 5.1, notes: null })
+  expect(stores.costs.filter((line) => line.budget_id === purdue?.id).reduce((sum, line) => sum + Number(line.amount_per_acre), 0)).toBe(1178)
+  expect(stores.costs.filter((line) => line.budget_id === purdue?.id).every((line) => String(line.label).startsWith('[Purdue 2027] '))).toBe(true)
+  expect(writes.budgetWrites.map((row) => row.crop_year)).toEqual([2027, 2027])
+  expect(writes.budgetWrites.map((row) => row.notes)).toEqual([expect.stringMatching(/^farmrx:setup:U of I 2027$/), expect.stringMatching(/^farmrx:setup:Purdue 2027$/)])
+  expect(writes.budgetPatches.map((row) => row.notes)).toEqual([null, null])
+  expect(unexpected).toEqual([])
+})
+
+test('A failed university cost write stays marked incomplete and resumes missing lines', async ({ page, context }) => {
+  await seedSession(context)
+  const stores = makeBudgetMutationRows()
+  const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, stores.moduleRows)
+  const writes = await installBudgetMutationRoutes(page, stores, true)
+  await page.goto('/profitability/budgets')
+  await page.getByRole('button', { name: "Start from U of I's 2027 estimate" }).click()
+
+  await expect(page.getByRole('alert')).toContainText('SETUP INCOMPLETE')
+  await expect(page.getByRole('button', { name: 'Finish saving this preset' })).toBeVisible()
+  expect(stores.budgets).toHaveLength(1)
+  expect(stores.budgets[0]?.name).toBe('2027 Corn — U of I central high-productivity')
+  expect(stores.budgets[0]?.notes).toBe('farmrx:setup:U of I 2027')
+  expect(stores.costs).toHaveLength(0)
+  await page.getByRole('button', { name: 'Finish saving this preset' }).click()
+  await expect(page.getByLabel('Budget name')).toHaveValue('2027 Corn — U of I central high-productivity')
+  await expect.poll(() => stores.costs.length).toBe(2)
+  expect(stores.costs.map((line) => line.label)).toEqual([
+    '[U of I 2027] Published non-land costs — replace before itemizing',
+    '[U of I 2027] Cash rent',
+  ])
+  expect(stores.budgets[0]?.name).toBe('2027 Corn — U of I central high-productivity')
+  expect(stores.budgets[0]?.notes).toBeNull()
+  expect(writes.budgetWrites).toHaveLength(1)
+  expect(writes.attemptedCostWrites).toHaveLength(3)
+  expect(writes.budgetPatches.map((row) => row.notes)).toEqual([null])
+  expect(unexpected).toEqual([])
+})
+
+test('Seed bag and planting population calculate an auditable per-acre budget line', async ({ page, context }) => {
+  await seedSession(context)
+  const stores = makeBudgetMutationRows()
+  const budgetId = '00000000-0000-4000-8000-000000007151'
+  stores.budgets.push({ farm_id: farmA, id: budgetId, crop_year: 2027, commodity_id: commodityId, operating_entity_id: null, enterprise_label: null,
+    name: '2027 Corn budget', expected_yield_per_acre: 200, expected_price_per_bushel: 5, rp_coverage_pct: null, rp_aph_yield: null,
+    rp_projected_price: null, rp_premium_per_acre: null, copied_from_budget_id: null, notes: null, created_at: now, updated_at: now })
+  const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, stores.moduleRows)
+  const writes = await installBudgetMutationRoutes(page, stores)
+  await page.goto(`/profitability/budgets?budget=${budgetId}`)
+  await page.getByLabel('Input line name').fill('Hybrid A')
+  await page.getByLabel('Price per bag ($)').fill('350')
+  await page.getByLabel('Seeds per bag').fill('80000')
+  await page.getByLabel('Planting population (seeds/ac)').fill('34000')
+  await expect(page.getByRole('status').filter({ hasText: 'Calculated: $148.75/ac' })).toContainText('34,000 seeds/ac × 80,000 seeds/bag at $350.00/bag')
+  await page.getByRole('button', { name: 'Add calculated cost' }).click()
+  await expect.poll(() => stores.costs.length).toBe(1)
+  expect(stores.costs[0]).toMatchObject({ budget_id: budgetId, category: 'seed', label: 'Hybrid A — 34,000 seeds/ac × 80,000 seeds/bag at $350.00/bag', amount_per_acre: 148.75 })
+  expect(writes.attemptedCostWrites).toHaveLength(1)
+  expect(unexpected).toEqual([])
+})
