@@ -570,6 +570,7 @@ test('requesting a new link survives recovery-origin handoff with an ordinary se
   expect(unexpected).toEqual([])
 })
 
+
 async function mockRecoveryAuth(page: Page) {
   const recovery = session()
   let passwordUpdates = 0
@@ -1828,6 +1829,7 @@ test('a second delivery reuses the product just created', async ({ page, context
   expect(created).toHaveLength(1)
   expect(unexpected).toEqual([])
 })
+
 
 test('A populated budget fits a small phone and keeps field columns for printing', async ({ page, context }) => {
   await page.setViewportSize({ width: 320, height: 844 })
@@ -3311,5 +3313,81 @@ test('purchase contract entry persists sale terms and private contract documents
     expect(call.headers['x-farm-rx-expected-user-id']).toBe(userId)
     expect(call.headers['x-farm-rx-access-epochs']).toContain(farm.id)
   }
+  expect(unexpected).toEqual([])
+})
+
+test('completed spray handoff filters to the matching unlinked spray pass and never saves on selection', async ({ page, context }) => {
+  await seedSession(context)
+  const crop = '00000000-0000-4000-8000-000000000051'
+  const otherCrop = '00000000-0000-4000-8000-000000000052'
+  const assignment = '00000000-0000-4000-8000-000000000611'
+  const otherAssignment = '00000000-0000-4000-8000-000000000612'
+  const matchingPass = '00000000-0000-4000-8000-000000000621'
+  const unrelatedSpray = '00000000-0000-4000-8000-000000000622'
+  const nonSpray = '00000000-0000-4000-8000-000000000623'
+  const linkedPass = '00000000-0000-4000-8000-000000000624'
+  const application = '00000000-0000-4000-8000-000000000631'
+  const alreadyLinkedApplication = '00000000-0000-4000-8000-000000000632'
+  const staleApplication = '00000000-0000-4000-8000-000000000633'
+  const recordRows = [
+    { id: application, farm_id: farmA, crop_assignment_id: crop, application_date: '2026-07-14', applied_acres: 72, status: 'completed' },
+    { id: alreadyLinkedApplication, farm_id: farmA, crop_assignment_id: crop, application_date: '2026-07-12', applied_acres: 70, status: 'completed' },
+  ]
+  const assignedPass = (id: string, sequence: number, name: string, activity_type: 'spray' | 'fertility', status: 'planned' | 'applied', application_record_id: string | null = null) => ({
+    id, assignment_id: assignment, source_program_pass_id: null, source_revision: 1, sequence, name,
+    pass_type: activity_type === 'spray' ? 'post' : 'planter_fertility', activity_type,
+    timing_label: null, target_date: null, planting_offset_days: null, reminder_lead_days: 3, notes: null,
+    due_on: '2026-07-14', due_source: 'manual', is_field_override: false, status,
+    applied_on: status === 'applied' ? '2026-07-12' : null, applied_acres: status === 'applied' ? 70 : null,
+    skipped_on: null, skip_reason: null, cancelled_at: null, cancel_reason: null, application_record_id, products: [],
+  })
+  const assignmentRows = [
+    { assignment_id: assignment, farm_id: farmA, program_id: '00000000-0000-4000-8000-000000000641', program_name_snapshot: 'Corn protection', program_kind_snapshot: 'chemical', assignment_status: 'active', template_revision: 1, current_template_revision: 1, crop_assignment_id: crop, field_id: fieldA, field_name: 'North Forty', commodity_id: commodityId, commodity_name: 'Corn', crop_year: 2026, planting_sequence: 1, planting_date: '2026-04-20', planted_acres: 80, passes: [assignedPass(matchingPass, 1, 'Post-emerge spray', 'spray', 'planned'), assignedPass(nonSpray, 2, 'Side-dress', 'fertility', 'planned'), assignedPass(linkedPass, 3, 'Earlier spray', 'spray', 'applied', alreadyLinkedApplication)] },
+    { assignment_id: otherAssignment, farm_id: farmA, program_id: '00000000-0000-4000-8000-000000000642', program_name_snapshot: 'Other crop plan', program_kind_snapshot: 'chemical', assignment_status: 'active', template_revision: 1, current_template_revision: 1, crop_assignment_id: otherCrop, field_id: fieldA, field_name: 'North Forty', commodity_id: 'soybeans', commodity_name: 'Soybeans', crop_year: 2026, planting_sequence: 1, planting_date: '2026-04-21', planted_acres: 60, passes: [{ ...assignedPass(unrelatedSpray, 1, 'Soybean spray', 'spray', 'planned'), assignment_id: otherAssignment }] },
+  ]
+  const crops = [
+    { id: crop, farm_id: farmA, field_id: fieldA, commodity_id: commodityId, crop_year: 2026, planting_sequence: 1, planting_date: '2026-04-20', planted_acres: 80, fields: { name: 'North Forty', latitude: null, longitude: null, is_active: true }, commodities: { name: 'Corn' } },
+    { id: otherCrop, farm_id: farmA, field_id: fieldA, commodity_id: 'soybeans', crop_year: 2026, planting_sequence: 1, planting_date: '2026-04-21', planted_acres: 60, fields: { name: 'North Forty', latitude: null, longitude: null, is_active: true }, commodities: { name: 'Soybeans' } },
+  ]
+  const moduleRows: Record<string, unknown[]> = {
+    programs: [], program_assignment_tracker: assignmentRows, program_assignment_costs: [], program_crop_cost_rollups: [], program_inventory_matches: [],
+  }
+  const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, moduleRows)
+  const saveCalls: string[] = []
+  await page.route('https://*.supabase.co/**', async (route) => {
+    const url = new URL(route.request().url())
+    const rest = url.pathname.match(/^\/rest\/v1\/([^/]+)$/)?.[1]
+    if (route.request().method() === 'GET' && rest === 'application_records' && exactQuery(url, programsSharedShapes.application_records!(farms[0]))) { await fulfillJson(route, recordRows); return }
+    if (route.request().method() === 'GET' && rest === 'crop_assignments' && exactQuery(url, programsSharedShapes.crop_assignments!(farms[0]))) { await fulfillJson(route, crops); return }
+    if (route.request().method() === 'POST' && url.pathname.includes('/rpc/mark_program_pass_applied')) saveCalls.push(url.pathname)
+    if (route.request().method() === 'POST' && rest === 'application_records') saveCalls.push(url.pathname)
+    await route.fallback()
+  })
+
+  await page.goto(`/programs?application=${application}`)
+  await expect(page.getByRole('region', { name: 'Completed spray handoff' })).toContainText('Choose the program pass that matches this spray')
+  await expect(page.getByRole('heading', { name: 'Corn · North Forty · 2026' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: /North Forty/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Link completed spray record' })).toHaveCount(1)
+  await expect(page.getByRole('heading', { name: /Post-emerge spray/ })).toBeVisible()
+  await expect(page.getByText('Soybean spray')).toHaveCount(0)
+  await expect(page.getByText('Side-dress')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Link completed spray record' }).click()
+  await expect(page.getByRole('heading', { name: 'Confirm what was applied' })).toBeVisible()
+  await expect(page.getByLabel('Applied date')).toHaveValue('2026-07-14')
+  await expect(page.getByLabel('Applied acres')).toHaveValue('72')
+  await expect(page.getByLabel('Application record (optional)')).toHaveValue(application)
+  await expect(page.getByRole('status').filter({ hasText: 'links it to the spray record you picked' })).toBeVisible()
+  expect(saveCalls).toEqual([])
+
+  await page.goto(`/programs?application=${staleApplication}`)
+  await expect(page.getByRole('region', { name: 'Completed spray handoff' })).toContainText('not available in the current farm')
+  await expect(page.getByRole('button', { name: 'Link completed spray record' })).toHaveCount(0)
+  expect(saveCalls).toEqual([])
+
+  await page.goto(`/programs?application=${alreadyLinkedApplication}`)
+  await expect(page.getByRole('region', { name: 'Completed spray handoff' })).toContainText('already linked to Earlier spray')
+  await expect(page.getByRole('button', { name: 'Link completed spray record' })).toHaveCount(0)
+  expect(saveCalls).toEqual([])
   expect(unexpected).toEqual([])
 })
