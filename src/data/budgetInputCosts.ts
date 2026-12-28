@@ -1,3 +1,5 @@
+import { roundDecimalHalfUp } from './decimal'
+
 export type SeedBagCost = {
   pricePerBag: number
   seedsPerBag: number
@@ -23,7 +25,7 @@ function cents(value: number, label: string) {
   if (!Number.isFinite(value) || value < 0 || value > 1_000_000) {
     throw new Error(`Enter a valid ${label}.`)
   }
-  return Math.round(value * 100)
+  return Math.round(roundDecimalHalfUp(value, 2) * 100)
 }
 
 function positiveWhole(value: number, label: string) {

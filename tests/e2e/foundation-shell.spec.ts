@@ -4079,8 +4079,8 @@ function makeBudgetMutationRows() {
   return { moduleRows, budgets: moduleRows.crop_budgets!, costs: moduleRows.budget_cost_lines! }
 }
 
-async function installBudgetMutationRoutes(page: Page, stores: ReturnType<typeof makeBudgetMutationRows>, failNextCostSave = false) {
-  let failCostSave = failNextCostSave
+async function installBudgetMutationRoutes(page: Page, stores: ReturnType<typeof makeBudgetMutationRows>, failure?: 'cost' | 'create-response') {
+  let failCostSave = failure === 'cost'
   const attemptedCostWrites: Record<string, unknown>[] = []
   const budgetWrites: Record<string, unknown>[] = []
   const budgetPatches: Record<string, unknown>[] = []
@@ -4099,6 +4099,10 @@ async function installBudgetMutationRoutes(page: Page, stores: ReturnType<typeof
       budgetWrites.push(payload.p_budget)
       const created = { ...payload.p_budget, farm_id: farmA, created_at: now, updated_at: now }
       stores.budgets.push(created)
+      if (failure === 'create-response') {
+        await route.fulfill({ status: 502, json: { message: 'Lost response after commit' } })
+        return
+      }
       await fulfillJson(route, created)
       return
     }
@@ -4173,11 +4177,27 @@ test('University 2027 presets create labeled corn budgets with their own assumpt
   expect(unexpected).toEqual([])
 })
 
+test('Preplant setup finds a saved budget after a lost create response without duplicating it', async ({ page, context }) => {
+  await seedSession(context)
+  const stores = makeBudgetMutationRows()
+  const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, stores.moduleRows)
+  const writes = await installBudgetMutationRoutes(page, stores, 'create-response')
+  await page.goto('/profitability/budgets')
+  await page.getByRole('button', { name: "Start from U of I's 2027 estimate" }).click()
+  await page.getByRole('button', { name: 'Finish saving this preset' }).click()
+  await expect(page.getByLabel('Budget name')).toHaveValue('2027 Corn — U of I central high-productivity')
+  expect(writes.budgetWrites).toHaveLength(1)
+  expect(stores.budgets).toHaveLength(1)
+  expect(stores.budgets[0]?.notes).toBeNull()
+  expect(stores.costs).toHaveLength(2)
+  expect(unexpected).toEqual([])
+})
+
 test('A failed university cost write stays marked incomplete and resumes missing lines', async ({ page, context }) => {
   await seedSession(context)
   const stores = makeBudgetMutationRows()
   const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, stores.moduleRows)
-  const writes = await installBudgetMutationRoutes(page, stores, true)
+  const writes = await installBudgetMutationRoutes(page, stores, 'cost')
   await page.goto('/profitability/budgets')
   await page.getByRole('button', { name: "Start from U of I's 2027 estimate" }).click()
 

@@ -252,6 +252,7 @@ export function ProfitabilityPage() {
     Set<CostCategory>
   >(() => new Set());
   const writeLocks = useRef(createSubmitLockMap());
+  const pendingPresets = useRef(new Map<string, ReturnType<typeof presetBudget>>());
   const allocationLock = useRef(createSubmitLock());
   const navigate = useNavigate();
   const rawTab = location.pathname.split("/")[2] ?? "";
@@ -375,32 +376,41 @@ export function ProfitabilityPage() {
     if (workspace.capabilities?.university_default_amount === true || !farmAccess) return;
     retainSeededDefaults({ projectRef: supabaseConfig.projectRef, userId: farmAccess.profile.userId, farmId: workspace.fields.farm.id }, lines);
   };
-  const persistPresetBudget = async (created: ReturnType<typeof presetBudget>) => {
-    const incompleteBudget = created.budget;
-    let budgetCreated = false;
-    try {
-      retainSeededBadges(created.lines);
-      await profitabilityRepository.createBudget(incompleteBudget);
-      budgetCreated = true;
-      setSelectedId(incompleteBudget.id);
-      for (const line of created.lines)
-        await profitabilityRepository.saveCostLine(line);
-      const savedWorkspace = await profitabilityRepository.getWorkspace();
-      const savedRecord = savedWorkspace.budgets.find((item) => item.id === incompleteBudget.id);
-      if (!savedRecord) throw new Error("Farm Rx could not confirm the newly created budget.");
-      await profitabilityRepository.saveBudget({
-        ...savedRecord,
-        notes: null,
-      });
-    } catch (caught) {
-      if (budgetCreated) {
-        await refresh().catch(() => undefined);
-        throw new Error(
-          `The budget started, but Farm Rx could not save or finish all starting cost lines. Use Finish saving this preset to restore the missing lines. ${farmerError(caught, "save budget costs")}`,
-        );
+  const finishPreset = async (id: string, lines: BudgetCostLine[]) => {
+    const current = await profitabilityRepository.getWorkspace();
+    const record = current.budgets.find(item => item.id === id);
+    if (!record || !isIncompleteBudget(record)) throw new Error("Reopen this budget before continuing setup.");
+    const missing = missingPresetCostLines(lines, current.cost_lines.filter(line => line.budget_id === id));
+    for (const line of missing) await profitabilityRepository.saveCostLine({ ...line, budget_id: id });
+    const saved = await profitabilityRepository.getWorkspace();
+    const costs = saved.cost_lines.filter(line => line.budget_id === id);
+    if (missingPresetCostLines(lines, costs).length) throw new Error("Finish saving the missing costs before using this budget.");
+    return profitabilityRepository.saveBudget({ ...record, notes: null });
+  };
+  const createPreset = (suggested: ReturnType<typeof presetBudget>) => {
+    // A lost response may hide a successful create. Reuse its ID until we can check the farm.
+    const keyFor = (b: CropBudget) => JSON.stringify([b.farm_id, b.crop_year, b.commodity_id, b.operating_entity_id, b.enterprise_label, b.notes]);
+    const key = keyFor(suggested.budget);
+    const unfinished = workspace.budgets.find(b => isIncompleteBudget(b) && keyFor(b) === key);
+    if (unfinished) { setSelectedId(unfinished.id); return; }
+    const retry = pendingPresets.current.get(key);
+    const { budget: draft, lines } = retry ?? suggested;
+    void save(draft.id, async () => {
+      retainSeededBadges(lines);
+      pendingPresets.current.set(key, { budget: draft, lines });
+      try {
+        const existing = retry && (await profitabilityRepository.getWorkspace()).budgets.find(b => b.id === draft.id);
+        if (!existing) await profitabilityRepository.createBudget(draft);
+        setSelectedId(draft.id);
+        const result = existing && !isIncompleteBudget(existing) ? "saved" : await finishPreset(draft.id, lines);
+        pendingPresets.current.delete(key);
+        return result;
+      } catch (caught) {
+        setSelectedId(draft.id);
+        await refresh();
+        throw caught;
       }
-      throw caught;
-    }
+    }, "new-budget");
   };
   const presetSetupIncomplete = budget ? isIncompleteBudget(budget) : false;
   if (!budget) {
@@ -409,11 +419,6 @@ export function ProfitabilityPage() {
     const cropYear = budgetYearToPlan();
     const enteredYield = numberValue(startYield);
     const enteredPrice = numberValue(startPrice);
-    const createPreset = (created: ReturnType<typeof presetBudget>) => {
-      void save(created.budget.id, () => persistPresetBudget(created), "new-budget").then(
-        (saved) => saved && setSelectedId(created.budget.id),
-      );
-    };
     const createBlank = () => {
       if (!commodity) {
         setError("Add a crop in Fields before starting a budget.");
@@ -528,7 +533,7 @@ export function ProfitabilityPage() {
       FARMDOC_2026[kind],
       "U of I 2026",
     );
-    void save(created.budget.id, () => persistPresetBudget(created), "new-budget").then((saved) => saved && setSelectedId(created.budget.id));
+    createPreset(created);
   };
   const createPurdueBudget = (
     kind: FarmdocCropKind,
@@ -542,7 +547,7 @@ export function ProfitabilityPage() {
       PURDUE_2027[kind],
       "Purdue 2027",
     );
-    void save(created.budget.id, () => persistPresetBudget(created), "new-budget").then((saved) => saved && setSelectedId(created.budget.id));
+    createPreset(created);
   };
   const createIllinoisBudget = (
     kind: FarmdocCropKind,
@@ -556,7 +561,7 @@ export function ProfitabilityPage() {
       ILLINOIS_2027[kind],
       "U of I 2027",
     );
-    void save(created.budget.id, () => persistPresetBudget(created), "new-budget").then((saved) => saved && setSelectedId(created.budget.id));
+    createPreset(created);
   };
   const resumePresetSetup = () => {
     if (!presetSetupIncomplete) return;
@@ -583,20 +588,13 @@ export function ProfitabilityPage() {
       preset,
       sourceLabel,
     );
-    const existingLines = workspace.cost_lines.filter((line) => line.budget_id === budget.id);
-    const missing = missingPresetCostLines(expected.lines, existingLines);
     void save(budget.id, async () => {
-      for (const line of missing) {
-        await profitabilityRepository.saveCostLine({ ...line, budget_id: budget.id });
+      const result = await finishPreset(budget.id, expected.lines);
+      for (const [key, entry] of pendingPresets.current) {
+        if (entry.budget.id === budget.id) pendingPresets.current.delete(key);
       }
-      const savedWorkspace = await profitabilityRepository.getWorkspace();
-      const savedRecord = savedWorkspace.budgets.find((item) => item.id === budget.id);
-      if (!savedRecord) throw new Error("Farm Rx could not confirm this budget before finishing setup.");
-      await profitabilityRepository.saveBudget({
-        ...savedRecord,
-        notes: null,
-      });
-    }).then((saved) => saved && setSelectedId(budget.id));
+      return result;
+    });
   };
   return (
     <section className="page profitability-page">
