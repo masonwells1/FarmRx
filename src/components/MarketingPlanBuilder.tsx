@@ -133,8 +133,10 @@ export function MarketingPlanBuilder({
   const plannedTotal = planTargets.reduce((sum, row) => sum + row.percent, 0)
   const harvestDate = harvestMonth ? `${scope.crop_year}-${String(Number(harvestMonth)).padStart(2, '0')}-01` : ''
   const preHarvestPct = harvestDate ? plannedBeforeHarvest(planTargets, harvestDate) : 0
-  const invalidAmounts = additions.some(item => !Number.isFinite(item.percent) || item.percent <= 0 || item.percent !== Number(item.percent.toFixed(4)))
-  const invalidPrices = additions.some(item => !Number.isFinite(item.stagePrice) || item.stagePrice <= 0 || item.stagePrice > 999999 || item.stagePrice !== Number(item.stagePrice.toFixed(6)))
+  const invalidAmount = (item: typeof additions[number]) => !Number.isFinite(item.percent) || item.percent <= 0 || item.percent !== Number(item.percent.toFixed(4))
+  const invalidPrice = (item: typeof additions[number]) => !Number.isFinite(item.stagePrice) || item.stagePrice <= 0 || item.stagePrice > 999999 || item.stagePrice !== Number(item.stagePrice.toFixed(6))
+  const invalidAmounts = additions.some(invalidAmount)
+  const invalidPrices = additions.some(invalidPrice)
   const storageCapacityValue = storageCapacity.trim() === '' ? null : Number(storageCapacity)
   const invalidStorage = storageCapacityValue !== null && (!Number.isFinite(storageCapacityValue) || storageCapacityValue < 0)
   const limit = preHarvestLimit.trim() === '' ? null : Number(preHarvestLimit)
@@ -154,7 +156,8 @@ export function MarketingPlanBuilder({
     const stage = scheduled.find(item => item.targetMonth === row.targetMonth)
     return (stage?.stagePrice ?? selectedByMonth.get(row.targetMonth)?.target_price ?? null) === null
   })
-  const cashByDate = expectedBushels && cashDate && !invalidPrices && !invalidAmounts ? cashRowsByDate.reduce((sum, row) => {
+  const incompleteByDate = additions.some(item => item.targetMonth <= cashDate && (invalidAmount(item) || invalidPrice(item)))
+  const cashByDate = expectedBushels && cashDate && !incompleteByDate ? cashRowsByDate.reduce((sum, row) => {
     const stagePrice = scheduled.find(item => item.targetMonth === row.targetMonth)?.stagePrice
     const targetPrice = selectedByMonth.has(row.targetMonth) ? selectedByMonth.get(row.targetMonth)?.target_price ?? null : stagePrice ?? null
     return sum + (targetPrice === null ? 0 : expectedBushels * row.percent / 100 * (targetPrice - delivery))

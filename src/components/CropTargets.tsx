@@ -176,7 +176,7 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
       {view === 'goals' ? <>
         <div className="table-scroll"><table><thead><tr><th>Profit {label}</th><th>Net $/bu</th><th>Elevator $/bu</th></tr></thead>
           <tbody>{Array.from(new Set([0,25,50,100,150,goal])).sort((a,b) => a-b).map(g => <tr key={g}>
-            <th>{g ? show(unit === 'total' ? g * area : unit === 'bu' ? g / expected : g) : 'Break even'}{g === goal && ' · Goal'}</th>
+            <th>{!g ? 'Break even' : unit === 'bu' ? <>≈${amount.format(g / expected)}/bu · {show(g)}/ac</> : show(unit === 'total' ? g * area : g)}{g === goal && ' · Goal'}</th>
             <td>{show(targetBid(cost,expected,g,0))}</td><td>{show(bid(expected,g))}</td></tr>)}</tbody></table></div>
         <details>
           <summary>Operating breakeven · {variable.length ? show(targetBid(productionCost(variable),expected,0,0)) + '/bu net' : 'Choose expenses'}</summary>
