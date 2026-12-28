@@ -950,7 +950,7 @@ function TaskColumn({
   const navigate = useNavigate();
   const [more, setMore] = useState(false);
   const [swipeTaskId, setSwipeTaskId] = useState<string | null>(null);
-  const touchStartX = useRef<number | null>(null);
+  const startTouch = useRef<{ x: number; y: number } | null>(null);
   const taskLocks = useRef(createSubmitLockMap());
   const rows = [...tasks].sort(
     status === "done"
@@ -1028,13 +1028,19 @@ function TaskColumn({
               key={task.id}
               tabIndex={-1}
               ref={task.id === targetId ? focusReminder : undefined}
-              onTouchStart={(event) => { touchStartX.current = event.changedTouches[0]?.clientX ?? null; }}
+              onTouchStart={(event) => {
+                const point = event.touches[0];
+                startTouch.current = point && event.touches.length === 1 ? { x: point.clientX, y: point.clientY } : null;
+              }}
               onTouchEnd={(event) => {
-                const start = touchStartX.current;
-                const end = event.changedTouches[0]?.clientX;
-                touchStartX.current = null;
-                if (start !== null && end !== undefined && start - end > 45) setSwipeTaskId(task.id);
-                else if (start !== null && end !== undefined && end - start > 45) setSwipeTaskId(null);
+                const start = startTouch.current;
+                startTouch.current = null;
+                const end = event.changedTouches[0];
+                if (!start || !end || programCard.trackerOwned) return;
+                const dx = start.x - end.clientX;
+                if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(start.y - end.clientY)) {
+                  setSwipeTaskId(dx > 0 ? task.id : null);
+                }
               }}
             >
               {programHref ? (
@@ -1116,7 +1122,20 @@ function TaskColumn({
                 )}
                 </>}
               </div>
-              {swipeTaskId === task.id && !programCard.trackerOwned && <div className="task-swipe-actions" aria-label={`Quick actions for ${task.title}`} style={{ display: "flex", gap: ".5rem", flexWrap: "wrap", marginBlockStart: ".5rem", padding: ".5rem", borderRadius: ".75rem", background: "var(--green-tint)" }}><button type="button" onClick={() => { setSwipeTaskId(null); edit(task); }}>Edit</button>{task.status !== "done" && <button type="button" onClick={async () => { if (await confirmDialog({ title: "Mark this task done?", body: task.title, confirmLabel: "Mark done" })) { await move(task, "done"); setSwipeTaskId(null); } }}>Mark done</button>}<button type="button" onClick={() => setSwipeTaskId(null)}>Close</button></div>}
+              {swipeTaskId === task.id && !programCard.trackerOwned && (
+                <div className="task-swipe-actions" aria-label={`Quick actions for ${task.title}`}>
+                  <button type="button" className="secondary-action" onClick={() => { setSwipeTaskId(null); edit(task); }}>Edit</button>
+                  {task.status !== "done" && (
+                    <button type="button" className="primary-action" onClick={async () => {
+                      if (await confirmDialog({ title: "Mark this task done?", body: task.title, confirmLabel: "Mark done" })) {
+                        await move(task, "done");
+                        setSwipeTaskId(null);
+                      }
+                    }}>Mark done</button>
+                  )}
+                  <button type="button" className="text-action" onClick={() => setSwipeTaskId(null)}>Close</button>
+                </div>
+              )}
             </article>
           );
         })
@@ -1212,10 +1231,12 @@ function TaskForm({
   }
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!submitLock.current.acquire()) return;
-    const f = new FormData(e.currentTarget);
+    const lock = submitLock.current;
+    if (!lock.acquire()) return;
     try {
-      const id = task?.id ?? crypto.randomUUID();
+      const f = new FormData(e.currentTarget);
+      const id = task?.id ?? formDrafts?.get<{ id: string }>("task:id")?.id ?? crypto.randomUUID();
+      if (!task) formDrafts?.set("task:id", { id });
       setLastSaveId(id);
       await repository.saveTask({
         id,
@@ -1241,12 +1262,13 @@ function TaskForm({
           priority,
         });
         formDrafts?.clear("task:new");
+        formDrafts?.clear("task:id");
       }
       done(id);
     } catch (caught) {
       setError(farmerError(caught, "save this task"));
     } finally {
-      submitLock.current.release();
+      lock.release();
     }
   }
   return (
@@ -1316,7 +1338,7 @@ function TaskForm({
       <SaveReceipt state={receipt} />
       <div className="phone-form-save-bar">
         <button className="primary-action">Save task</button>
-        <button type="button" onClick={() => { if (!task) formDrafts?.clear("task:new"); cancel(); }}>
+        <button type="button" onClick={() => { if (!task) { formDrafts?.clear("task:new"); formDrafts?.clear("task:id"); } cancel(); }}>
           Cancel
         </button>
       </div>

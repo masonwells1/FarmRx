@@ -1910,6 +1910,60 @@ test('A budget shows cash and balance from the matching grain ledger without cha
   expect(unexpected).toEqual([])
 })
 
+test('A task save can be corrected, retried and opened again without duplicate records', async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await seedSession(context)
+  const rows = todayRows(farms[0])
+  const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, rows)
+  const saved: string[] = []
+  await page.route('**/rest/v1/farm_tasks?*', async route => {
+    const request = route.request()
+    if (request.method() === 'GET' && new URL(request.url()).searchParams.has('id')) return fulfillJson(route, [])
+    if (request.method() !== 'POST') return route.fallback()
+    const task = { ...request.postDataJSON(), created_by: userId, created_at: now, updated_at: now, completed_at: null, completed_by: null }
+    saved.push(task.title)
+    rows.farm_tasks!.push(task)
+    await fulfillJson(route, [task])
+  })
+  await page.goto('/today')
+  await page.locator('[data-record=task]').click()
+  const title = page.locator('.task-form input[name=title]')
+  const save = page.getByRole('button', { name: 'Save task' })
+  await title.fill('   ')
+  await save.click()
+  await expect(page.locator('.task-form')).not.toHaveAttribute('inert')
+  await expect(title).toBeEditable()
+  expect(saved).toEqual([])
+  await title.fill('Inspect the combine')
+  await save.click()
+  await expect(page.locator('.task-form')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Add task' }).click()
+  await expect(title).toHaveValue('')
+  await page.getByRole('button', { name: 'Use last task' }).click()
+  await expect(title).toHaveValue('Inspect the combine')
+  expect(saved).toEqual(['Inspect the combine'])
+  expect(unexpected).toEqual([])
+})
+
+test('Phone save buttons stay above navigation while recording', async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 664 })
+  await seedSession(context)
+  const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, todayRows(farms[0]))
+  const nav = page.getByRole('navigation', { name: 'Farm Rx navigation' })
+  await page.goto('/today')
+  for (const kind of ['spray', 'rain', 'scouting', 'task', 'harvest']) {
+    await page.locator('[data-record=' + kind + ']').click()
+    const form = page.locator('form:has(.phone-form-save-bar)').last()
+    await form.evaluate(node => node.scrollIntoView({ block: 'start' }))
+    const save = form.locator('.phone-form-save-bar .primary-action')
+    await expect(save).toBeInViewport({ ratio: 0.98 })
+    const box = (await save.boundingBox())!
+    expect(box.y + box.height, kind).toBeLessThanOrEqual((await nav.boundingBox())!.y + 1)
+    await nav.getByRole('link', { name: 'Today' }).click()
+  }
+  expect(unexpected).toEqual([])
+})
+
 test('A grower returning during a slow inventory save cannot submit a second delivery', async ({ page, context }) => {
   await seedSession(context)
   const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, todayRows(farms[0]))

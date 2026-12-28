@@ -15,13 +15,23 @@
 }
 
 @media (max-width: 760px) {
+  .inventory-panel, .harvest-card, .field-log-card, .scouting-card {
+    overflow: clip;
+  }
+
+  html:has(.phone-form-save-bar) {
+    scroll-padding-bottom: calc(80px + max(var(--keyboard-inset, 0px), 60px + env(safe-area-inset-bottom, 0px)));
+  }
+
   .phone-form-save-bar {
+    grid-column: 1 / -1;
+    gap: 8px;
     position: sticky;
     z-index: 5;
-    bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+    bottom: max(var(--keyboard-inset, 0px), 60px + env(safe-area-inset-bottom, 0px));
     display: flex;
     margin-inline: -0.35rem;
-    padding: 0.5rem 0.35rem calc(0.5rem + env(safe-area-inset-bottom, 0px));
+    padding: 0.4rem 0.35rem;
     border-top: 1px solid var(--hairline);
     background: color-mix(in srgb, var(--surface) 94%, transparent);
     backdrop-filter: blur(14px);
@@ -31,9 +41,13 @@
   .phone-form-save-bar .primary-action {
     flex: 1;
     width: 100%;
-    min-height: 52px;
+    min-height: 48px;
     color: var(--on-dark);
   }
+
+  .task-swipe-open .task-actions { display: none; }
+  .task-swipe-actions { display: flex; gap: 8px; flex-wrap: wrap; padding: 8px; border-radius: 12px; background: var(--green-tint); }
+  .task-swipe-actions button { min-height: 48px; min-width: 48px; }
 
   .task-form,
   .inventory-form {

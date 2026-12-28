@@ -319,6 +319,24 @@ function AppLayout() {
   const scopeKey = JSON.stringify([context?.projectRef, profile.userId, profile.farmId, profile.kind,
     context?.serverEpoch, context?.generation, context?.token, profile.capabilities]);
   const content = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    // Safari can leave the layout viewport behind the on-screen keyboard.
+    const style = document.documentElement.style;
+    const update = () => {
+      const inset = viewport.scale === 1 ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
+      style.setProperty("--keyboard-inset", inset + "px");
+    };
+    update();
+    viewport.addEventListener("resize", update);
+    viewport.addEventListener("scroll", update);
+    return () => {
+      viewport.removeEventListener("resize", update);
+      viewport.removeEventListener("scroll", update);
+      style.removeProperty("--keyboard-inset");
+    };
+  }, []);
   const navigationType = useNavigationType();
   const positions = useRef(new Map<string, number>());
   useLayoutEffect(() => {
