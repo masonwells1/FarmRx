@@ -1888,6 +1888,8 @@ test('Preplant short-crop calculation matches measured harvest on the same budge
     equipment_period_end: null, equipment_total_source_amount: null, equipment_allocation_acres: null, equipment_included_row_count: null,
     equipment_excluded_null_cost_count: null, equipment_captured_at: null }
   const unexpected = await mockSupabase(page,[farm],[],true,1,ownerProfile,userId,{},{
+    fields: [{ ...rowsFor('fields', farm)[0], total_acres: 1000 }],
+    crop_assignments: [{ ...rowsFor('crop_assignments', farm)[0], planted_acres: 1000, expected_yield_per_acre: 200 }],
     production_estimates:[estimate], grain_contracts:[contract], crop_budgets:[budget], budget_cost_lines:[cost],
   })
   await page.goto('/grain/plan')

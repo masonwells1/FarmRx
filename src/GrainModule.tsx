@@ -1,3 +1,5 @@
+import { cropResult, productionCost } from "./data/cropTargets";
+import { marketingBudget } from "./data/marketingBudget";
 import { AmendContract, ContractHistory, OpeningCrop } from "./GrainMarketing";
 import { Fragment, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Link, NavLink, useLocation } from "react-router";
@@ -20,7 +22,7 @@ import { canEditFarmModule } from "./auth/farmContext";
 import { normalizeGrainSaleLimit, stableGrainSaleLimitId } from "./data/grainSettings";
 import { GrainSettlements } from "./GrainSettlements";
 import { directSaleBushels, settlementSummary } from "./data/settlementSummary";
-import { averagePriceNeeded, lenderReportCsv, marketingCalendar, marketingPlanRows, replaceCalendarYearTargets, targetForMarketingMonth } from "./data/grainMarketingPlan";
+import { lenderReportCsv, marketingCalendar, marketingPlanRows, replaceCalendarYearTargets, targetForMarketingMonth } from "./data/grainMarketingPlan";
 // `base` is the row the editing session started from (the version the commit sends, so a row changed elsewhere conflicts);
 // `sent` is the last value this browser saved for the scope, kept so a replayed row of this browser's own is recognised.
 type SaleLimitDraft = { key: string; value: number | null; base: { id: string; updated_at: string } | null; sent?: number | null };
@@ -3769,14 +3771,21 @@ export function ActualVsPlan({
   const contractUndelivered = contracts.reduce((sum, contract) => sum + contractUndeliveredBushels(contract, workspace.grain_contract_deliveries), 0);
   const binsAreWholeFarm = scope.operating_entity_id !== null || scope.enterprise_label !== null;
   const deliveredUnpriced = ledger.deliveredUnpricedBushels;
-  const [breakeven, setBreakeven] = useState<number | null>(null);
+  const [economics, setEconomics] = useState<{ cost: number; goal: number; delivery: number; name: string } | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
   const [shortfall, setShortfall] = useState("10");
   useEffect(() => {
     let active = true;
-    if (services) void services.profitabilityRepository.getBreakeven(scope, workspace.fields).then((value) => { if (active) setBreakeven(value) }).catch(() => { if (active) setBreakeven(null) });
+    setEconomics(null);
+    if (services) void services.profitabilityRepository.getWorkspace().then(data => {
+      const budget = marketingBudget(data, scope);
+      if (!active || !budget) return;
+      const cost = productionCost(data.cost_lines.filter(line => line.budget_id === budget.id));
+      if (cost > 0) setEconomics({ cost, goal: budget.profit_goal_per_acre ?? 0, delivery: budget.delivery_cost_per_bushel ?? 0, name: budget.name });
+    }).catch(() => { if (active) setEconomics(null); });
     return () => { active = false };
   }, [services, scope.farm_id, scope.crop_year, scope.commodity_id, scope.operating_entity_id, scope.enterprise_label, workspace.fields]);
+  const profitGoalPerAcre = economics?.goal ?? 0;
   const downloadCsv = () => {
     const blob = new Blob([lenderReportCsv(scopeLabel(workspace, scope), scope.crop_year, production, plan, { committedBushels: contractUndelivered, inBinBushels: inventoryPosition.onHand, deliveredUnpricedBushels: deliveredUnpriced,
       asOf, basis: estimate.drives_math, fees, shares, wholeFarmBins: binsAreWholeFarm, directBushels: position.directBushels,
@@ -3788,10 +3797,15 @@ export function ActualVsPlan({
   };
   const reduction = shortfall.trim() === "" ? NaN : Number(shortfall);
   const stressed = Number.isFinite(reduction) && reduction >= 0 && reduction <= 100 ? production * (1 - reduction / 100) : null;
-  const neededPrice = (profitPerAcre: number, scenarioProduction = production) =>
-    averagePriceNeeded(scenarioProduction, estimate.planted_acres,
-      breakeven === null || scenarioProduction <= 0 ? null : breakeven * production / scenarioProduction,
-      position.finalRevenue, position.finalBushels, profitPerAcre);
+  const neededPrice = (profitPerAcre = profitGoalPerAcre, scenarioProduction = production) => {
+    const acres = estimate.planted_acres;
+    if (!economics || !acres || shares > 0) return null;
+    return cropResult(economics.cost, { bushels: scenarioProduction }, 0, economics.delivery, profitPerAcre, acres, 'ac', {
+      acres, committed: sold, priced: position.finalBushels, revenue: position.finalRevenue,
+      deductionsCents: fees + ledger.discountsCents + ledger.checkoffCents,
+    })?.goalBid ?? null;
+  };
+  const neededGoals = [...new Set([0, 25, 50, profitGoalPerAcre])].sort((a,b) => a-b);
   const priceText = (value: number | null) => value === null ? "Not available" : value <= 0 ? "$0 or less per bu" : `${pricePerBu.format(value)} per bu`;
   return (
     <section className="grain-section actual-plan-card">
@@ -3871,13 +3885,18 @@ export function ActualVsPlan({
       {plan.outsideWindowBushels > 0 && <p className="panel-note">{displayBushels(plan.outsideWindowBushels)} contracted bushels are dated outside this plan window and stay in the total only.</p>}
       <section className="grain-plan-goals" aria-label="Average price still needed">
         <h3>Average price still needed across unpriced bushels</h3>
-        <p>Uses priced contract value, current breakeven, and current production. Only the portions with a final price count toward priced revenue. Fees and deductions are excluded.</p>
-        {[0, 25, 50].map((profit) => <p key={profit}>{profit === 0 ? "To break even" : `For $${profit} profit per acre`}: <strong>{priceText(neededPrice(profit))}</strong></p>)}
+        {!economics ? <p>Choose a costed budget for this crop and year in Profitability.</p>
+          : !estimate.planted_acres ? <p>Add acres to the production estimate to calculate remaining prices.</p>
+          : shares > 0 ? <p>Check landlord shares before comparing sales with the full crop budget.</p>
+          : sold > production ? <p>Commitments exceed production. Check delivery obligations.</p>
+          : position.finalBushels >= production ? <p>No bushels remain to price.</p>
+          : <p>{economics.name} · {money.format(economics.cost)}/ac on {displayBushels(estimate.planted_acres)} acres. Includes recorded contract fees, settlement deductions and {pricePerBu.format(economics.delivery)}/bu in extra costs. Only final prices count as priced revenue.</p>}
+        {neededGoals.map((profit) => <p key={profit}>{profit === 0 ? "To break even" : `For ${money.format(profit)} profit per acre`}: <strong>{priceText(neededPrice(profit))}</strong></p>)}
         <label>What if production drops by (%)?
           <input type="number" min="0" max="100" step="any" value={shortfall} onChange={event => setShortfall(event.target.value)} />
         </label>
         <p aria-live="polite">{stressed === null ? "Enter a loss from 0 to 100 percent." : <>
-          {displayBushels(stressed)} bu available at the same total cost. {sold > stressed + 0.00001
+          {displayBushels(stressed)} bu available with the same production budget. {sold > stressed + 0.00001
             ? <strong>{displayBushels(sold - stressed)} bu short of commitments.</strong>
             : <>Break even at <strong>{priceText(neededPrice(0, stressed))}</strong> on unpriced bushels.</>}
         </>}</p>
