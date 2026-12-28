@@ -47,6 +47,12 @@ import {
 import {
   FARMDOC_2026,
   FARMDOC_SOURCE_NOTE,
+  ILLINOIS_2027,
+  ILLINOIS_2027_SOURCE_NOTE,
+  ILLINOIS_2027_SOURCE_URL,
+  PURDUE_2027,
+  PURDUE_2027_SOURCE_NOTE,
+  PURDUE_2027_SOURCE_URL,
   farmdocCropKind,
   farmdocTypicalLine,
   type FarmdocCropKind,
@@ -115,6 +121,10 @@ function readCoachDismissed(): string[] {
   }
 }
 
+function budgetYearToPlan(now = new Date()) {
+  return now.getFullYear() + (now.getMonth() >= 8 ? 1 : 0);
+}
+
 function universityBudget(
   farmId: string,
   commodity: Commodity,
@@ -131,6 +141,82 @@ function universityBudget(
     operating_entity_id: null,
     enterprise_label: null,
     name: `${cropYear} ${commodity.name} — U of I start`,
+    expected_yield_per_acre: preset.expected_yield_per_acre,
+    expected_price_per_bushel: preset.expected_price_per_bushel,
+    rp_coverage_pct: null,
+    rp_aph_yield: null,
+    rp_projected_price: null,
+    rp_premium_per_acre: null,
+    copied_from_budget_id: null,
+    created_at: at,
+    updated_at: at,
+  };
+  const lines: BudgetCostLine[] = preset.lines.map((line) => ({
+    id: crypto.randomUUID(),
+    budget_id: budget.id,
+    category: line.category,
+    name: line.name,
+    amount_per_acre: line.amount_per_acre,
+    university_default_amount: line.amount_per_acre,
+    created_at: at,
+    updated_at: at,
+  }));
+  return { budget, lines };
+}
+
+function purdueBudget(
+  farmId: string,
+  commodity: Commodity,
+  kind: FarmdocCropKind,
+) {
+  const preset = PURDUE_2027[kind];
+  const at = new Date().toISOString();
+  const budget: CropBudget = {
+    id: crypto.randomUUID(),
+    farm_id: farmId,
+    crop_year: 2027,
+    commodity_id: commodity.id,
+    operating_entity_id: null,
+    enterprise_label: null,
+    name: `2027 ${commodity.name} — Purdue average-soil start`,
+    expected_yield_per_acre: preset.expected_yield_per_acre,
+    expected_price_per_bushel: preset.expected_price_per_bushel,
+    rp_coverage_pct: null,
+    rp_aph_yield: null,
+    rp_projected_price: null,
+    rp_premium_per_acre: null,
+    copied_from_budget_id: null,
+    created_at: at,
+    updated_at: at,
+  };
+  const lines: BudgetCostLine[] = preset.lines.map((line) => ({
+    id: crypto.randomUUID(),
+    budget_id: budget.id,
+    category: line.category,
+    name: line.name,
+    amount_per_acre: line.amount_per_acre,
+    university_default_amount: line.amount_per_acre,
+    created_at: at,
+    updated_at: at,
+  }));
+  return { budget, lines };
+}
+
+function illinoisBudget(
+  farmId: string,
+  commodity: Commodity,
+  kind: FarmdocCropKind,
+) {
+  const preset = ILLINOIS_2027[kind];
+  const at = new Date().toISOString();
+  const budget: CropBudget = {
+    id: crypto.randomUUID(),
+    farm_id: farmId,
+    crop_year: 2027,
+    commodity_id: commodity.id,
+    operating_entity_id: null,
+    enterprise_label: null,
+    name: `2027 ${commodity.name} — U of I central high-productivity start`,
     expected_yield_per_acre: preset.expected_yield_per_acre,
     expected_price_per_bushel: preset.expected_price_per_bushel,
     rp_coverage_pct: null,
@@ -202,6 +288,9 @@ export function ProfitabilityPage() {
   const [insuranceDraftContext, setInsuranceDraftContext] = useState<{ projectRef: string; userId: string; farmId: string } | null>(null);
   const location = useLocation();
   const [selectedId, setSelectedId] = useState(() => new URLSearchParams(location.search).get("budget") ?? "");
+  const [startCommodityId, setStartCommodityId] = useState("");
+  const [startYield, setStartYield] = useState("");
+  const [startPrice, setStartPrice] = useState("");
   const [error, setError] = useState("");
   const receipt = useSaveReceipt(selectedId || null);
   const [reportOpen, setReportOpen] = useState(false);
@@ -345,7 +434,51 @@ export function ProfitabilityPage() {
     retainSeededDefaults({ projectRef: supabaseConfig.projectRef, userId: farmAccess.profile.userId, farmId: workspace.fields.farm.id }, lines);
   };
   if (!budget) {
-    const commodity = workspace.fields.commodities[0];
+    const commodity = workspace.fields.commodities.find((item) => item.id === startCommodityId) ?? workspace.fields.commodities[0];
+    const kind = farmdocCropKind(commodity?.crop_family ?? commodity?.name ?? "");
+    const cropYear = budgetYearToPlan();
+    const enteredYield = numberValue(startYield);
+    const enteredPrice = numberValue(startPrice);
+    const createPreset = (created: ReturnType<typeof purdueBudget>) => {
+      void save(created.budget.id, async () => {
+        retainSeededBadges(created.lines);
+        await profitabilityRepository.createBudget(created.budget);
+        for (const line of created.lines)
+          await profitabilityRepository.saveCostLine(line);
+      }).then((saved) => saved && setSelectedId(created.budget.id));
+    };
+    const createBlank = () => {
+      if (!commodity) {
+        setError("Add a crop in Fields before starting a budget.");
+        return;
+      }
+      const at = new Date().toISOString();
+      if (enteredYield <= 0 || enteredPrice <= 0) {
+        setError("Enter your expected yield and price to start a blank budget.");
+        return;
+      }
+      const next: CropBudget = {
+        id: crypto.randomUUID(),
+        farm_id: workspace.fields.farm.id,
+        crop_year: cropYear,
+        commodity_id: commodity.id,
+        operating_entity_id: null,
+        enterprise_label: null,
+        name: `${cropYear} ${commodity.name} budget`,
+        expected_yield_per_acre: enteredYield,
+        expected_price_per_bushel: enteredPrice,
+        rp_coverage_pct: null,
+        rp_aph_yield: null,
+        rp_projected_price: null,
+        rp_premium_per_acre: null,
+        copied_from_budget_id: null,
+        created_at: at,
+        updated_at: at,
+      };
+      void save(next.id, () => profitabilityRepository.createBudget(next)).then(
+        (saved) => saved && setSelectedId(next.id),
+      );
+    };
     return (
       <section className="page profitability-page">
         <h1>Profitability</h1>
@@ -354,75 +487,38 @@ export function ProfitabilityPage() {
             {error}
           </p>
         )}
-        <p>No budgets yet. Start one to see what each acre needs to earn.</p>
-        <button
-          className="primary-action"
-          type="button"
-          disabled={!commodity || !durabilityAvailable}
-          onClick={() => {
-            if (!commodity) {
-              setError("Add a crop in Fields before starting a budget.");
-              return;
-            }
-            const at = new Date().toISOString();
-            const next: CropBudget = {
-              id: crypto.randomUUID(),
-              farm_id: workspace.fields.farm.id,
-              crop_year: new Date().getFullYear(),
-              commodity_id: commodity.id,
-              operating_entity_id: null,
-              enterprise_label: null,
-              name: `${new Date().getFullYear()} ${commodity.name}`,
-              expected_yield_per_acre: 180,
-              expected_price_per_bushel: 4.5,
-              rp_coverage_pct: null,
-              rp_aph_yield: null,
-              rp_projected_price: null,
-              rp_premium_per_acre: null,
-              copied_from_budget_id: null,
-              created_at: at,
-              updated_at: at,
-            };
-            void save(next.id, () => profitabilityRepository.createBudget(next)).then(
-              (saved) => saved && setSelectedId(next.id),
-            );
-          }}
-        >
-          Create first budget
-        </button>
-        {!durabilityAvailable && <p className="durability-update-message">{SAVE_DURABILITY_UPDATE_MESSAGE}</p>}
-        {(() => {
-          const starter = workspace.fields.commodities
-            .map((item) => ({
-              item,
-              kind: farmdocCropKind(item.crop_family ?? item.name),
-            }))
-            .find((entry) => entry.kind !== null);
-          if (!starter) return null;
-          return (
-            <button
-              className="secondary-action"
-              type="button"
-              disabled={!durabilityAvailable}
-              onClick={() => {
-                const created = universityBudget(
-                  workspace.fields.farm.id,
-                  starter.item,
-                  starter.kind!,
-                  new Date().getFullYear(),
-                );
-                void save(created.budget.id, async () => {
-                  retainSeededBadges(created.lines);
-                  await profitabilityRepository.createBudget(created.budget);
-                  for (const line of created.lines)
-                    await profitabilityRepository.saveCostLine(line);
-                }).then((saved) => saved && setSelectedId(created.budget.id));
-              }}
+        <p>Build your {cropYear} crop budget. Start with your own numbers or edit a university estimate.</p>
+        {workspace.fields.commodities.length > 0 && (
+          <label>
+            Crop
+            <select
+              aria-label="Crop for new budget"
+              value={commodity?.id ?? ""}
+              onChange={(event) => setStartCommodityId(event.target.value)}
             >
-              Start from the 2026 U of I budget
-            </button>
-          );
-        })()}
+              {workspace.fields.commodities.map((item) => (
+                <option key={item.id} value={item.id}>{item.name}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        <div className="budget-start-inputs">
+          <label>
+            Expected yield (bu/ac)
+            <input aria-label="Expected yield (bu/ac)" inputMode="decimal" value={startYield} onChange={(event) => setStartYield(event.target.value)} />
+          </label>
+          <label>
+            Expected price ($/bu)
+            <input aria-label="Expected price ($/bu)" inputMode="decimal" value={startPrice} onChange={(event) => setStartPrice(event.target.value)} />
+          </label>
+        </div>
+        <div className="budget-start-actions">
+          <button className="primary-action" type="button" disabled={!commodity || enteredYield <= 0 || enteredPrice <= 0 || !durabilityAvailable} onClick={createBlank}>Start with my numbers</button>
+          {kind && <button className="secondary-action" type="button" disabled={!durabilityAvailable} onClick={() => createPreset(illinoisBudget(workspace.fields.farm.id, commodity!, kind))}>Start from U of I's 2027 estimate</button>}
+          {kind && <button className="secondary-action" type="button" disabled={!durabilityAvailable} onClick={() => createPreset(purdueBudget(workspace.fields.farm.id, commodity!, kind))}>Start from Purdue's 2027 estimate</button>}
+        </div>
+        {kind && <p className="university-note">{ILLINOIS_2027_SOURCE_NOTE} <a href={ILLINOIS_2027_SOURCE_URL} target="_blank" rel="noreferrer">Read U of I source</a><br />{PURDUE_2027_SOURCE_NOTE} <a href={PURDUE_2027_SOURCE_URL} target="_blank" rel="noreferrer">Read Purdue source</a></p>}
+        {!durabilityAvailable && <p className="durability-update-message">{SAVE_DURABILITY_UPDATE_MESSAGE}</p>}
       </section>
     );
   }
@@ -460,6 +556,38 @@ export function ProfitabilityPage() {
       forCommodity,
       kind,
       cropYear,
+    );
+    void save(created.budget.id, async () => {
+      retainSeededBadges(created.lines);
+      await profitabilityRepository.createBudget(created.budget);
+      for (const line of created.lines)
+        await profitabilityRepository.saveCostLine(line);
+    }).then((saved) => saved && setSelectedId(created.budget.id));
+  };
+  const createPurdueBudget = (
+    kind: FarmdocCropKind,
+    forCommodity: Commodity,
+  ) => {
+    const created = purdueBudget(
+      workspace.fields.farm.id,
+      forCommodity,
+      kind,
+    );
+    void save(created.budget.id, async () => {
+      retainSeededBadges(created.lines);
+      await profitabilityRepository.createBudget(created.budget);
+      for (const line of created.lines)
+        await profitabilityRepository.saveCostLine(line);
+    }).then((saved) => saved && setSelectedId(created.budget.id));
+  };
+  const createIllinoisBudget = (
+    kind: FarmdocCropKind,
+    forCommodity: Commodity,
+  ) => {
+    const created = illinoisBudget(
+      workspace.fields.farm.id,
+      forCommodity,
+      kind,
     );
     void save(created.budget.id, async () => {
       retainSeededBadges(created.lines);
@@ -528,6 +656,9 @@ export function ProfitabilityPage() {
               commodity &&
               createUniversityBudget(kind, commodity, budget.crop_year)
             }
+            onCreatePurdue={(kind) => commodity && createPurdueBudget(kind, commodity)}
+            onCreateIllinois={(kind) => commodity && createIllinoisBudget(kind, commodity)}
+            onPlanPrices={() => navigate(`/profitability?budget=${budget.id}#targets`)}
           />
           {farmAccess && <BudgetRecords key={budget.id} workspace={workspace} budget={budget} />}
           <InsuranceCalculator
@@ -715,7 +846,8 @@ export function ProfitabilityPage() {
                     <th>Cost</th>
                     <th>Category</th>
                     <th className="numeric">$/ac</th>
-                    <th className="numeric">Bushels to cover</th>
+                    <th className="numeric">$/bu</th>
+                    <th className="numeric">Total</th>
                     <th>
                       <span className="sr-only">Remove</span>
                     </th>
@@ -723,7 +855,8 @@ export function ProfitabilityPage() {
                 </thead>
                 <CostLineGroups
                   costs={costs}
-                  price={budget.expected_price_per_bushel}
+                  yieldPerAcre={budget.expected_yield_per_acre}
+                  acres={selectedAcres}
                   collapsed={collapsedCategories}
                   onToggle={(category) =>
                     setCollapsedCategories((current) => {
@@ -820,8 +953,12 @@ export function ProfitabilityPage() {
               <span>Total cost / acre</span>
               <strong>{money.format(costsPerAcre)}</strong>
             </div>
+            {selectedAcres > 0 && <div className="total-bar"><span>Total cost for {decimal.format(selectedAcres)} ac</span><strong>{money.format(costsPerAcre * selectedAcres)}</strong></div>}
+            {costs.length === 0 && <p role="status">Add your seed, fertilizer, chemicals, field work and land costs to see a useful break-even.</p>}
             {costs.some((line) => line.university_default_amount != null) && (
-              <p className="university-note">{FARMDOC_SOURCE_NOTE}</p>
+              <p className="university-note">
+                {budget.name.includes("Purdue") ? <>{PURDUE_2027_SOURCE_NOTE} <a href={PURDUE_2027_SOURCE_URL} target="_blank" rel="noreferrer">Read Purdue source</a></> : budget.name.includes("U of I central high-productivity") ? <>{ILLINOIS_2027_SOURCE_NOTE} <a href={ILLINOIS_2027_SOURCE_URL} target="_blank" rel="noreferrer">Read U of I source</a></> : FARMDOC_SOURCE_NOTE}
+              </p>
             )}
             <CoachNudge
               budget={budget}
@@ -1284,14 +1421,16 @@ function OverviewBudgetCard({
 
 function CostLineGroups({
   costs,
-  price,
+  yieldPerAcre,
+  acres,
   collapsed,
   onToggle,
   onSave,
   onRemove,
 }: {
   costs: BudgetCostLine[];
-  price: number;
+  yieldPerAcre: number;
+  acres: number;
   collapsed: Set<CostCategory>;
   onToggle: (category: CostCategory) => void;
   onSave: (line: BudgetCostLine) => void;
@@ -1317,7 +1456,13 @@ function CostLineGroups({
               <td className="numeric" data-label="Subtotal $ per acre">
                 {money.format(subtotal)}
               </td>
-              <td colSpan={2}>
+              <td className="numeric" data-label="Subtotal $ per bushel">
+                {money.format(subtotal / yieldPerAcre)}
+              </td>
+              <td className="numeric" data-label="Subtotal total">
+                {acres > 0 ? money.format(subtotal * acres) : "—"}
+              </td>
+              <td>
                 <button
                   className="cost-category-toggle"
                   type="button"
@@ -1338,7 +1483,8 @@ function CostLineGroups({
                 <CostLine
                   key={line.id}
                   line={line}
-                  price={price}
+                  yieldPerAcre={yieldPerAcre}
+                  acres={acres}
                   defaultAmount={line.university_default_amount ?? undefined}
                   onSave={onSave}
                   onRemove={() => onRemove(line.id)}
@@ -1361,6 +1507,9 @@ function BudgetControls({
   onCopy,
   cropKind,
   onCreateUniversity,
+  onCreateIllinois,
+  onCreatePurdue,
+  onPlanPrices,
   durabilityAvailable,
 }: {
   workspace: ProfitabilityWorkspace;
@@ -1372,9 +1521,16 @@ function BudgetControls({
   onCopy: (sourceId: string, copy: CropBudget) => void;
   cropKind: FarmdocCropKind | null;
   onCreateUniversity: (kind: FarmdocCropKind) => void;
+  onCreateIllinois: (kind: FarmdocCropKind) => void;
+  onCreatePurdue: (kind: FarmdocCropKind) => void;
+  onPlanPrices: () => void;
   durabilityAvailable: boolean;
 }) {
   const [copyFrom, setCopyFrom] = useState("");
+  const [copyPreviousFrom, setCopyPreviousFrom] = useState("");
+  const commodity = workspace.fields.commodities.find(
+    (item) => item.id === budget.commodity_id,
+  );
   const update = (patch: Partial<CropBudget>) =>
     onSave({ ...budget, ...patch });
   return (
@@ -1468,16 +1624,26 @@ function BudgetControls({
           });
         }}
       >
-        New budget
+        New blank budget
       </button>
-      {cropKind && (
+      {cropKind && budget.crop_year === 2026 && (
         <button
           className="secondary-action"
           type="button"
           disabled={!durabilityAvailable}
           onClick={() => onCreateUniversity(cropKind)}
         >
-          Start from 2026 U of I budget
+          Start from 2026 U of I costs
+        </button>
+      )}
+      {cropKind && budget.crop_year <= 2027 && (
+        <button className="secondary-action" type="button" disabled={!durabilityAvailable} onClick={() => onCreateIllinois(cropKind)}>
+          Start from U of I 2027
+        </button>
+      )}
+      {cropKind && budget.crop_year <= 2027 && (
+        <button className="secondary-action" type="button" disabled={!durabilityAvailable} onClick={() => onCreatePurdue(cropKind)}>
+          Start from Purdue 2027
         </button>
       )}
       <label>
@@ -1516,6 +1682,46 @@ function BudgetControls({
       >
         Copy budget
       </button>
+      <label>
+        Last year's budget for this crop
+        <select
+          aria-label="Last year's budget for this crop"
+          value={copyPreviousFrom}
+          onChange={(event) => setCopyPreviousFrom(event.target.value)}
+        >
+          <option value="">Choose a prior-year budget</option>
+          {workspace.budgets
+            .filter((item) => item.id !== budget.id
+              && item.crop_year < budget.crop_year
+              && item.commodity_id === budget.commodity_id
+              && item.operating_entity_id === budget.operating_entity_id
+              && item.enterprise_label === budget.enterprise_label)
+            .sort((left, right) => right.crop_year - left.crop_year)
+            .map((item) => <option key={item.id} value={item.id}>{item.crop_year} · {item.name}</option>)}
+        </select>
+      </label>
+      <button
+        className="secondary-action"
+        type="button"
+        disabled={!copyPreviousFrom || !durabilityAvailable}
+        onClick={() => {
+          const source = workspace.budgets.find((item) => item.id === copyPreviousFrom && item.commodity_id === budget.commodity_id && item.crop_year < budget.crop_year && item.operating_entity_id === budget.operating_entity_id && item.enterprise_label === budget.enterprise_label);
+          if (!source) return;
+          const at = new Date().toISOString();
+          onCopy(source.id, {
+            ...source,
+            id: crypto.randomUUID(),
+            crop_year: budget.crop_year,
+            name: `${budget.crop_year} ${commodity?.name ?? "crop"} from ${source.crop_year}`,
+            copied_from_budget_id: source.id,
+            created_at: at,
+            updated_at: at,
+          });
+        }}
+      >
+        Copy last year to this crop year
+      </button>
+      <button className="secondary-action" type="button" onClick={onPlanPrices}>Plan prices</button>
       {!durabilityAvailable && <p className="durability-update-message">{SAVE_DURABILITY_UPDATE_MESSAGE}</p>}
     </section>
   );
@@ -1898,13 +2104,15 @@ function MatrixControls({
 
 function CostLine({
   line,
-  price,
+  yieldPerAcre,
+  acres,
   defaultAmount,
   onSave,
   onRemove,
 }: {
   line: BudgetCostLine;
-  price: number;
+  yieldPerAcre: number;
+  acres: number;
   defaultAmount?: number;
   onSave: (line: BudgetCostLine) => void;
   onRemove: () => void;
@@ -1930,8 +2138,11 @@ function CostLine({
             ?.label ?? line.category}
         </td>
         <td className="numeric" data-label="$ per acre">{money.format(line.amount_per_acre)}</td>
-        <td className="numeric" data-label="Bushels to cover">
-          {decimal.format(line.amount_per_acre / price)} bu
+        <td className="numeric" data-label="$ per bushel">
+          {yieldPerAcre > 0 ? money.format(line.amount_per_acre / yieldPerAcre) : "—"}
+        </td>
+        <td className="numeric" data-label="Total">
+          {acres > 0 ? money.format(line.amount_per_acre * acres) : "—"}
         </td>
         <td>
           <button
@@ -1959,7 +2170,7 @@ function CostLine({
         />
         {defaultAmount !== undefined &&
           defaultAmount === line.amount_per_acre && (
-            <span className="default-badge">U of I default</span>
+            <span className="default-badge">University starting estimate</span>
           )}
       </td>
       <td data-label="Category">
@@ -1988,8 +2199,11 @@ function CostLine({
           }}
         />
       </td>
-      <td className="numeric" data-label="Bushels to cover">
-        {decimal.format(line.amount_per_acre / price)} bu
+      <td className="numeric" data-label="$ per bushel">
+        {yieldPerAcre > 0 ? money.format(line.amount_per_acre / yieldPerAcre) : "—"}
+      </td>
+      <td className="numeric" data-label="Total">
+        {acres > 0 ? money.format(line.amount_per_acre * acres) : "—"}
       </td>
       <td>
         <button
