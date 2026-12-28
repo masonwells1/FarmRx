@@ -67,7 +67,9 @@ export class SupabaseProfitabilityDataGateway implements ProfitabilityDataGatewa
     if (permission.error) throw permission.error
     if (permission.data !== true) throw new Error('PROFITABILITY_PRIVATE_ACCESS_DENIED')
     const lines = rows(cost_lines.data, cost_lines.error)
-    return { budgets: rows(budgets.data, budgets.error), cost_lines: lines, matrix_steps: rows(matrix_steps.data, matrix_steps.error), allocations: rows(allocations.data, allocations.error), equipment: rows(equipment.data, equipment.error), capabilities: { university_default_amount: await this.badgeColumnPresent(farmId, lines) } }
+    const budgetRows = rows(budgets.data, budgets.error)
+    const marketingSettingsCapability = budgetRows.length === 0 ? null : Object.hasOwn(budgetRows[0] as object, 'marketing_active') && Object.hasOwn(budgetRows[0] as object, 'profit_goal_per_acre') && Object.hasOwn(budgetRows[0] as object, 'delivery_cost_per_bushel')
+    return { budgets: budgetRows, cost_lines: lines, matrix_steps: rows(matrix_steps.data, matrix_steps.error), allocations: rows(allocations.data, allocations.error), equipment: rows(equipment.data, equipment.error), capabilities: { university_default_amount: await this.badgeColumnPresent(farmId, lines), marketing_budget_settings: marketingSettingsCapability } }
   }
   /** Whether the badge column exists: read off a loaded line when there is one, otherwise a one-column probe (an undefined column answers 42703). */
   private async badgeColumnPresent(farmId: string, lines: unknown[]): Promise<boolean | null> {
@@ -80,6 +82,12 @@ export class SupabaseProfitabilityDataGateway implements ProfitabilityDataGatewa
   }
   async upsertBudget(farmId: string, value: CropBudget, context: FarmOperationContext) { return optimisticSave('crop_budgets', farmId, value.id, budgetColumns({ ...value, farm_id: farmId }), value.updated_at, context) }
   async patchBudgetInsurance(farmId: string, budgetId: string, patch: InsuranceBudgetPatch, expectedUpdatedAt: string | null | undefined, context: FarmOperationContext) { return optimisticSave('crop_budgets', farmId, budgetId, insuranceColumns(patch), expectedUpdatedAt, context) }
+  async saveMarketingBudget(farmId: string, budgetId: string, profitGoalPerAcre: number, deliveryCostPerBushel: number, expectedActiveBudgetId: string | null, expectedUpdatedAt: string, context: FarmOperationContext) {
+    const { data, error } = await bindFarmOperationRequest(supabase.rpc('set_active_marketing_budget', { p_farm_id: farmId, p_budget_id: budgetId, p_profit_goal_per_acre: profitGoalPerAcre, p_delivery_cost_per_bushel: deliveryCostPerBushel, p_expected_active_budget_id: expectedActiveBudgetId, p_expected_updated_at: expectedUpdatedAt }), context)
+    if (error && (error.code === 'PGRST202' || error.code === '42883')) throw new Error('MARKETING_BUDGET_UPDATE_REQUIRED')
+    if (error?.code === 'P0001' && /MARKETING_BUDGET_CHANGED/.test(error.message)) throw new Error('MARKETING_BUDGET_CHANGED')
+    return row(data, error)
+  }
   async upsertCostLine(farmId: string, value: BudgetCostLineWrite, context: FarmOperationContext) {
     const columns = costLineColumns({ ...value, farm_id: farmId })
     return saveCostLineWithBadgeFallback((attempt) => optimisticSave('budget_cost_lines', farmId, value.id, attempt, value.updated_at, context), columns, value.university_default_amount ?? null, (lineId, amount) => rememberLegacyDefault({ projectRef: supabaseConfig.projectRef, userId: context.userId, farmId }, lineId, amount))

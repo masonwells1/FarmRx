@@ -169,7 +169,27 @@ export class QueuedProfitabilityRepository implements ProfitabilityRepository {
     this.validateInsurance(normalizedCopy)
     return this.save({ ...this.queuedBase('copyBudget', context), kind: 'copyBudget', sourceBudgetId, budget: normalizedCopy, costLines, matrixSteps }, memoryGuard.fence)
   }
-  async getBreakeven(scope: PositionScope, fields: FieldsData): Promise<number | null> { return this.writer.getBreakeven(scope, fields) }
+  async saveMarketingBudget(budget: CropBudget, profitGoalPerAcre: number, deliveryCostPerBushel: number, expectedActiveBudgetId: string | null, expectedUpdatedAt: string) {
+    if (this.dependencies.isOffline()) throw new Error('MARKETING_BUDGET_CONNECT_REQUIRED')
+    const { context, operationContext, queue, memoryGuard } = await this.contextAndQueue()
+    await this.verifyDirect(context, operationContext, memoryGuard)
+    const pending = await this.locked(queue, () => Promise.resolve(queue.read().entries.length))
+    if (pending) throw new Error('MARKETING_BUDGET_SYNC_REQUIRED')
+    setSaveReceipt(budget.id, 'saving')
+    try {
+      const saved = await this.writer.saveMarketingBudgetOperation(budget, profitGoalPerAcre, deliveryCostPerBushel, expectedActiveBudgetId, expectedUpdatedAt, operationContext)
+      await this.verifyDirect(context, operationContext, memoryGuard)
+      this.workspace = null
+      this.rawCostLineCache = []
+      this.syncOrParked(queue)
+      setSaveReceipt(saved.id, 'saved')
+      return 'saved' as const
+    } catch (error) {
+      setSaveReceipt(budget.id, 'needs attention')
+      throw error
+    }
+  }
+  async getBreakeven(scope: PositionScope, fields: FieldsData, production?: { bushels: number; acres: number | null }): Promise<number | null> { return this.writer.getBreakeven(scope, fields, production) }
 
   private validateInsurance(budget: CropBudget) { const errors = validateRevenueProtectionInputs(budget); if (errors.length) throw new Error(errors[0]) }
 

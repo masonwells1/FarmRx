@@ -58,6 +58,22 @@ class FakeGateway implements ProfitabilityDataGateway {
     if (!current) throw new Error('missing budget')
     const response = { ...current, ...patch }; this.afterInsuranceMutation?.(); return response
   }
+  async saveMarketingBudget(_farmId: string, budgetId: string, profitGoalPerAcre: number, deliveryCostPerBushel: number, expectedActiveBudgetId: string | null, expectedUpdatedAt: string) {
+    this.guard()
+    const budgets = this.state.bundle.budgets as Array<Record<string, unknown>>
+    const target = budgets.find((item) => item.id === budgetId && item.farm_id === this.state.scope.farm_id)
+    if (!target) throw new Error('missing budget')
+    const sameScope = (item: Record<string, unknown>) => item.farm_id === target.farm_id && item.crop_year === target.crop_year && item.commodity_id === target.commodity_id && item.operating_entity_id === target.operating_entity_id && item.enterprise_label === target.enterprise_label
+    const active = budgets.find((item) => sameScope(item) && item.marketing_active === true)
+    const currentActive = typeof active?.id === 'string' ? active.id : null
+    if (currentActive === budgetId && target.marketing_active === true && target.profit_goal_per_acre === profitGoalPerAcre && target.delivery_cost_per_bushel === deliveryCostPerBushel) return structuredClone(target)
+    if (currentActive !== expectedActiveBudgetId || target.updated_at !== expectedUpdatedAt) throw new Error('MARKETING_BUDGET_CHANGED')
+    for (const item of budgets) if (sameScope(item)) item.marketing_active = false
+    target.marketing_active = true
+    target.profit_goal_per_acre = profitGoalPerAcre
+    target.delivery_cost_per_bushel = deliveryCostPerBushel
+    return structuredClone(target)
+  }
   async upsertCostLine(_farmId: string, row: BudgetCostLineWrite) {
     this.guard(); this.costLineInputs.push(structuredClone(row))
     const siblings = this.state.bundle.cost_lines as Array<Record<string, unknown>>
@@ -170,6 +186,16 @@ async function run() {
   assert(insuranceError instanceof InvalidInsurancePatchError && gateway.insuranceCalls === insuranceCallsBefore, 'An insurance patch with an extra key must throw InvalidInsurancePatchError before reaching the fake gateway.')
   await repo.saveBudget(savedBudget)
   assert(gateway.budgetInputs.at(-1)?.rp_coverage_pct === 80 && gateway.budgetInputs.at(-1)?.rp_aph_yield === 180 && gateway.budgetInputs.at(-1)?.rp_projected_price === 4.62 && gateway.budgetInputs.at(-1)?.rp_premium_per_acre === 0, 'Saving a budget must preserve every RP column.')
+  assert(await repo.saveMarketingBudget(savedBudget, 100, 0.15, null, savedBudget.updated_at) === 'saved', 'Marketing budget settings must report a confirmed save.')
+  const marketingRow = gateway.state.bundle.budgets[0] as Record<string, unknown>
+  assert(marketingRow.marketing_active === true && marketingRow.profit_goal_per_acre === 100 && marketingRow.delivery_cost_per_bushel === 0.15, 'Marketing settings did not save the active selection, goal, and delivery allowance.')
+  assert(await repo.saveMarketingBudget(savedBudget, 100, 0.15, savedBudget.id, savedBudget.updated_at) === 'saved', 'Retrying a completed same-budget save must be idempotent.')
+  const beforeScopeMove = gateway.budgetInputs.length
+  await rejects(() => repo.saveBudget({ ...savedBudget, crop_year: savedBudget.crop_year + 1 }), 'An active marketing budget must not move to another crop year during an ordinary budget save.')
+  assert(gateway.budgetInputs.length === beforeScopeMove, 'A refused active-budget scope move must never reach the generic update gateway.')
+  const activeRow = marketingRow; activeRow.updated_at = microStamp
+  await rejects(() => repo.saveMarketingBudget(savedBudget, 125, 0.2, savedBudget.id, savedBudget.updated_at), 'A stale same-budget settings edit must require a refresh before saving.')
+  activeRow.updated_at = savedBudget.updated_at
   gateway.mutate.budget = (row) => ({ ...row, id: uid(500) })
   await rejects(() => repo.saveBudget(savedBudget), 'A budget response with a wrong id must reject.')
   gateway.mutate = {}
