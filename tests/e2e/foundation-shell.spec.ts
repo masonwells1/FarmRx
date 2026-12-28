@@ -2125,6 +2125,23 @@ test('A grower chooses the right field before recording and can repeat a rain am
   expect(unexpected).toEqual([])
 })
 
+test('Today waits for a harvest total and counts a recorded zero as a real harvest', async ({ page, context }) => {
+  await seedSession(context)
+  const farm = farms[0]
+  const day = farmToday()
+  const crop = { ...rowsFor('crop_assignments', farm)[0], crop_year: Number(day.slice(0, 4)), planting_date: day, harvest_date: day, harvested_bushels: null as number | null }
+  const unexpected = await mockSupabase(page, [farm], [], true, 1, ownerProfile, userId, {}, { ...todayRows(farm), crop_assignments: [crop] })
+  for (const [bushels, acres] of [[null, '0'], [0, '80']] as const) {
+    crop.harvested_bushels = bushels
+    await page.goto('/today')
+    await page.getByRole('button', { name: 'My day and farm setup' }).click()
+    const progress = page.locator('.day-progress')
+    await expect(progress.getByText('Planted').locator('strong')).toHaveText('80')
+    await expect(progress.getByText('Harvested').locator('strong')).toHaveText(acres)
+  }
+  expect(unexpected).toEqual([])
+})
+
 test('Today priorities and unfinished entries stay with the selected farm', async ({ page, context }) => {
   await seedSession(context)
   const unexpected = await mockSupabase(page)

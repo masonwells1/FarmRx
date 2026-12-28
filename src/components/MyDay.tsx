@@ -84,7 +84,7 @@ function Season({ data, current, inventory }: { data: FieldsData; current: strin
   const crops = data.crop_assignments.filter((row) => row.crop_year === year && active.has(row.field_id))
   const assigned = new Set(crops.map((row) => row.id))
   const planted = crops.reduce((n, row) => n + (row.planting_date && row.planting_date <= current ? row.planted_acres : 0), 0)
-  const harvested = crops.reduce((n, row) => n + (row.harvest_date && row.harvest_date <= current ? row.planted_acres : 0), 0)
+  const harvested = crops.reduce((n, row) => n + (row.harvested_bushels != null && row.harvest_date && row.harvest_date <= current ? row.planted_acres : 0), 0)
   const applications = inventory?.applications.filter((row) => row.status === 'completed' && assigned.has(row.crop_assignment_id) && row.application_date <= current)
   const applied = applications?.reduce((n, row) => n + row.applied_acres, 0)
   return <>
@@ -94,7 +94,7 @@ function Season({ data, current, inventory }: { data: FieldsData; current: strin
       {applied !== undefined && <Link to="/inventory">Applied<strong>{acres.format(applied)}</strong></Link>}
       <Link to="/fields">Harvested<strong>{acres.format(harvested)}</strong></Link>
     </div>
-    <p>Each crop counts separately. Applied acres count each completed pass.</p>
+    <p>Applied acres count each pass. Harvested acres require a date and bushels.</p>
   </>
 }
 
