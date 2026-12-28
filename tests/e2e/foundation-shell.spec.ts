@@ -1988,7 +1988,7 @@ test('A grower returning during a slow inventory save cannot submit a second del
   await page.getByRole('button', { name: 'Save delivery' }).click()
   try {
     await expect.poll(() => saves).toBe(1)
-    await page.getByRole('navigation', { name: 'Farm Rx navigation' }).getByRole('link', { name: 'Today' }).click()
+    await page.getByRole('link', { name: 'Today', exact: true }).click()
     await page.locator('[data-record=spray]').click()
     await expect(page.locator('.inventory-page')).toBeVisible()
     await expect(page.locator('.sync-notice')).toContainText('Saving…')
@@ -2065,6 +2065,7 @@ test('Farm search opens the chosen machine, product, buyer and field, and rememb
   }
   await find('Deere')
   await expect(page).toHaveURL('/equipment?machine=' + equipmentA)
+  await expect(page.getByRole('heading', { name: 'John Deere 8R 340', exact: true })).toBeVisible()
   await find('Atrazine')
   await expect(page.locator('.shelf-card').filter({ hasText: 'Atrazine 4L' })).toBeFocused()
   await find('Cargill')
