@@ -328,12 +328,6 @@ async function mockSupabase(page: Page, accessible = farms, notifications: unkno
     if (rest === 'equipment' && route.request().method() === 'GET' && exactQuery(url, { select: 'id,name', farm_id: `eq.${requestedFarm(url).id}`, category: 'eq.truck', status: 'eq.active', order: 'name.asc,id.asc' })) { await fulfillJson(route, moduleRows.load_trucks ?? []); return }
     if (rest && Object.hasOwn(equipmentReadQueries, rest)) {
       const farm = requestedFarm(url)
-      if ((rest === 'field_log_entries' || rest === 'scouting_notes') && url.searchParams.has('field_id')) {
-        const fields = (moduleRows.fields ?? rowsFor('fields', farm)) as { id: string; farm_id: string }[]
-        const field = fields.find((row) => row.farm_id === farm.id && 'eq.' + row.id === url.searchParams.get('field_id'))
-        if (route.request().method() !== 'GET' || !field || !exactQuery(url, { ...equipmentReadQueries[rest]!(farm), field_id: 'eq.' + field.id })) { await rejectShape(rest + ' field query'); return }
-        await fulfillJson(route, (moduleRows[rest] ?? []).filter((row) => (row as { field_id: string }).field_id === field.id)); return
-      }
       // Profitability reads equipment names through a narrower exact shape than the Equipment workspace.
       const profitabilityEquipment = rest === 'equipment' && exactQuery(url, { select: 'id,farm_id,name,status', farm_id: `eq.${farm.id}`, order: 'name.asc,id.asc' })
       if (route.request().method() !== 'GET' || !(profitabilityEquipment || exactQuery(url, equipmentReadQueries[rest]!(farm)))) { await rejectShape(`${rest} query`); return }
@@ -2235,6 +2229,36 @@ test('A grower chooses the right field before recording and can repeat a rain am
   await expect(page.locator('.scouting-card').filter({ hasText: 'River Bottom' }).locator('.scouting-form')).toBeVisible()
   await page.goto('/field-log?field=missing')
   await expect(page.getByRole('heading', { name: 'Add rain' })).toBeHidden()
+  expect(unexpected).toEqual([])
+})
+
+test('Field history can use downloaded rain and scouting for only this field after signal drops', async ({ page, context }) => {
+  await seedSession(context)
+  const farm = farms[0]
+  const otherId = '00000000-0000-4000-8000-000000000870'
+  const entries = [farm.fieldId, otherId].map((field_id, index) => ({
+    farm_id: farm.id, field_id, observed_on: '2026-05-12', created_by: userId, created_at: now, updated_at: now,
+    note: index ? 'Other field' : 'North fence',
+  }))
+  const unexpected = await mockSupabase(page, [farm], [], true, 1, ownerProfile, userId, {}, {
+    fields: [...rowsFor('fields', farm), { ...rowsFor('fields', farm)[0], id: otherId, name: 'River Bottom' }],
+    field_log_entries: entries.map((row, i) => ({ ...row, id: '00000000-0000-4000-8000-00000000088' + i, entry_type: 'rainfall', rainfall_in: 0.63 })),
+    scouting_notes: entries.map((row, i) => ({ ...row, id: '00000000-0000-4000-8000-00000000089' + i, note: row.note + ' weeds', category: 'weed', latitude: null, longitude: null })),
+  })
+  await page.goto('/field-log')
+  await expect(page.locator('.field-log-page')).toContainText('Other field')
+  await page.goto('/scouting')
+  await expect(page.locator('.scouting-page')).toContainText('Other field weeds')
+  await page.goto('/fields/' + farm.fieldId)
+  const history = page.locator('.field-activity')
+  await expect(history).toBeVisible()
+  await page.route(/\/rest\/v1\/(field_log_entries|scouting_notes)\?/, route => route.abort('internetdisconnected'))
+  await context.setOffline(true)
+  await history.locator('summary').click()
+  await expect(history).toContainText('0.63 in rain', { timeout: 15000 })
+  await expect(history).toContainText('Saved copy')
+  await expect(history).toContainText('North fence weeds')
+  await expect(history).not.toContainText('Other field')
   expect(unexpected).toEqual([])
 })
 

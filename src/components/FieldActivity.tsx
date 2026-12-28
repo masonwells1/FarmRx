@@ -16,7 +16,8 @@ async function activity(profile: LoadedFarmAccessProfile, fieldId: string) {
   const costs = canAccessFarmModule(profile, 'profitability')
   const sources: [string, () => Promise<Event[]>][] = []
   if (canAccessFarmModule(profile, 'field_log')) sources.push(['Field log', async () => {
-    const log = await fieldLogRepository.getData(fieldId)
+    // Share the module pages’ downloaded copies, then show only this field.
+    const log = await fieldLogRepository.getData()
     return log.entries.filter(here).map((row) => ({
       id: 'log' + row.id, date: row.observed_on, to: '/field-log' + field,
       title: row.entry_type === 'rainfall' ? row.rainfall_in + ' in rain' : 'Field note',
@@ -24,7 +25,7 @@ async function activity(profile: LoadedFarmAccessProfile, fieldId: string) {
     }))
   }])
   if (canAccessFarmModule(profile, 'scouting')) sources.push(['Scouting', async () =>
-    (await scoutingRepository.getData(fieldId)).notes.filter(here).map((row) => ({
+    (await scoutingRepository.getData()).notes.filter(here).map((row) => ({
       id: 'scout' + row.id, date: row.observed_on, to: '/scouting' + field,
       title: 'Scouting · ' + row.category, detail: [by(row.created_by, row.pending), row.note].filter(Boolean).join(' · '),
     }))])
