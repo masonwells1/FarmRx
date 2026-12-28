@@ -102,7 +102,6 @@ export function MarketingPlanBuilder({
   const plan = strategies[strategy]
   const estimate = workspace.production_estimates.find(row => sameScope(row, scope))
   const selectedTargets = workspace.marketing_plan_targets.filter(row => sameScope(row, scope))
-  const selectedYear = selectedTargets.filter(row => Number(row.target_month.slice(0, 4)) >= scope.crop_year - 1 && Number(row.target_month.slice(0, 4)) <= scope.crop_year + 1)
   const selectedByMonth = new Map(selectedTargets.map(row => [row.target_month, row]))
   const activeBushels = estimate?.drives_math === 'actual' && estimate.actual_bushels !== null ? estimate.actual_bushels : estimate?.expected_bushels ?? 0
   const expectedBushels = activeBushels > 0 ? activeBushels : null
@@ -180,7 +179,10 @@ export function MarketingPlanBuilder({
     if (estimateSignature(freshEstimate) !== estimateSignature(estimate)) throw new Error('Production changed. Review the new bushels before saving targets.')
     const freshTargets = latestGrain.marketing_plan_targets.filter(row => sameScope(row, scope))
     const targetSignature = (rows: MarketingPlanTarget[]) => rows.map(row => [row.id, row.updated_at, row.target_month, row.target_pct_of_production, row.target_price, row.deadline, row.notes].join(':')).sort().join('|')
-    if (targetSignature(freshTargets) !== targetSignature(selectedTargets)) throw new Error('These marketing targets changed. Review the current plan before saving.')
+    if (targetSignature(freshTargets) !== targetSignature(selectedTargets)) {
+      await onSaved()
+      throw new Error('These marketing targets changed. Review the current plan before saving.')
+    }
     return { budget: budgetSignature(freshBudget), costs: lineSignature(latestBudgetData.cost_lines), estimate: estimateSignature(freshEstimate), targets: targetSignature(freshTargets) }
   }
 
@@ -201,7 +203,7 @@ export function MarketingPlanBuilder({
     catch (error) { setFormError(farmerError(error, 'check the current budget and marketing plan')); return }
     if (!(await confirmDialog({
       title: 'Add monthly targets for ' + scope.crop_year + '?',
-      body: 'This adds ' + additions.length + ' new month ' + (additions.length === 1 ? 'target' : 'targets') + ' from the ' + plan.name.toLowerCase() + ' pattern. Your ' + selectedYear.length + ' existing targets and their details are kept. The resulting plan totals ' + plannedTotal.toFixed(1) + '%. Prices and amounts are the values shown in the preview. Cash targets start from ' + budget.name + '.',
+      body: 'This adds ' + additions.length + ' new month ' + (additions.length === 1 ? 'target' : 'targets') + ' from the ' + plan.name.toLowerCase() + ' pattern. Your ' + selectedTargets.length + ' existing targets and their details are kept. The resulting plan totals ' + plannedTotal.toFixed(1) + '%. Prices and amounts are the values shown in the preview. Cash targets start from ' + budget.name + '.',
       confirmLabel: 'Add new targets',
       destructive: false,
     }))) return

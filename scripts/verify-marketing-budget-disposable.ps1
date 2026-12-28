@@ -53,6 +53,8 @@ begin
   begin perform public.set_active_marketing_budget('00000000-0000-4000-8000-000000000010',second_id,50,0,second_id,original_stamp - interval '1 second'); raise exception 'stale same-budget edit was accepted'; exception when others then if position('MARKETING_BUDGET_CHANGED' in sqlerrm)=0 then raise; end if; end;
   begin perform public.set_active_marketing_budget('00000000-0000-4000-8000-000000000020','00000000-0000-4000-8000-000000000200',25,0,null,original_stamp); raise exception 'another farmer budget was writable'; exception when others then if position('MARKETING_BUDGET_CHANGED' in sqlerrm)=0 then raise; end if; end;
   begin update public.crop_budgets set marketing_active=true where id=first_id; raise exception 'unique active-scope constraint was bypassed'; exception when unique_violation then null; end;
+  begin update public.crop_budgets set delivery_cost_per_bushel='NaN'::numeric where id=second_id; raise exception 'NaN delivery cost was accepted'; exception when check_violation then null; end;
+  begin perform public.set_active_marketing_budget('00000000-0000-4000-8000-000000000010',second_id,'NaN'::numeric,0,second_id,original_stamp); raise exception 'NaN profit goal was accepted'; exception when others then if position('invalid marketing budget settings' in sqlerrm)=0 then raise; end if; end;
   begin update public.crop_budgets set profit_goal_per_acre=-1 where id=second_id; raise exception 'negative goal was accepted'; exception when check_violation then null; end;
 end $$;
 do $append_test$

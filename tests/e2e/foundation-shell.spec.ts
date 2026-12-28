@@ -1978,7 +1978,7 @@ test('Preplant budget starts with the farmer’s own costs and generates price s
   expect(unexpected).toEqual([])
 })
 
-test('Preplant targets use the chosen budget and preserve sales while exploring each chart', async ({ page, context }) => {
+test('Preplant targets use the chosen budget and preserve sales while exploring each chart', async ({ page, context }, testInfo) => {
   await seedSession(context)
   const id = '00000000-0000-4000-8000-000000007201'
   const row = { farm_id: farmA, created_at: now, updated_at: now, notes: null }
@@ -2048,6 +2048,10 @@ test('Preplant targets use the chosen budget and preserve sales while exploring 
     expect(p_targets[1]).toMatchObject({target_price: 4.9})
     planWrites++
     for (const item of p_targets) rows.marketing_plan_targets!.push({ ...item, created_at: now, updated_at: now })
+    if (testInfo.project.name === 'chromium-phone') {
+      await route.fulfill({ status: 502, json: { message: 'Saved, but the confirmation was lost' } })
+      return
+    }
     await fulfillJson(route, rows.marketing_plan_targets)
   })
   await target.getByRole('link', { name: 'Build my marketing plan' }).click()

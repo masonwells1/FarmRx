@@ -1,9 +1,9 @@
 alter table public.crop_budgets
   add column marketing_active boolean not null default false,
   add column profit_goal_per_acre numeric(14,2) not null default 0
-    check (profit_goal_per_acre >= 0),
+    check (profit_goal_per_acre >= 0 and profit_goal_per_acre < 'Infinity'::numeric),
   add column delivery_cost_per_bushel numeric(12,4) not null default 0
-    check (delivery_cost_per_bushel >= 0);
+    check (delivery_cost_per_bushel >= 0 and delivery_cost_per_bushel < 'Infinity'::numeric);
 
 create unique index crop_budgets_one_marketing_budget_per_scope
   on public.crop_budgets (farm_id, crop_year, commodity_id, operating_entity_id, enterprise_label) nulls not distinct
@@ -28,8 +28,8 @@ declare
 begin
   -- Serialize before taking budget row locks so two switches cannot deadlock while deactivating each other.
   perform pg_advisory_xact_lock(hashtextextended(p_farm_id::text, 0));
-  if p_profit_goal_per_acre is null or p_profit_goal_per_acre < 0
-    or p_delivery_cost_per_bushel is null or p_delivery_cost_per_bushel < 0
+  if p_profit_goal_per_acre is null or p_profit_goal_per_acre < 0 or p_profit_goal_per_acre >= 'Infinity'::numeric
+    or p_delivery_cost_per_bushel is null or p_delivery_cost_per_bushel < 0 or p_delivery_cost_per_bushel >= 'Infinity'::numeric
     or p_expected_updated_at is null then
     raise exception 'invalid marketing budget settings';
   end if;
