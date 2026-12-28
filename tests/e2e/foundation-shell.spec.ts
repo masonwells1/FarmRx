@@ -3560,14 +3560,18 @@ test('completed spray handoff filters to the matching unlinked spray pass and ne
     programs: [], program_assignment_tracker: assignmentRows, program_assignment_costs: [], program_crop_cost_rollups: [], program_inventory_matches: [],
   }
   const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, moduleRows)
-  const saveCalls: string[] = []
+  const rpcCalls: Array<Record<string, unknown>> = []
   await page.route('https://*.supabase.co/**', async (route) => {
     const url = new URL(route.request().url())
     const rest = url.pathname.match(/^\/rest\/v1\/([^/]+)$/)?.[1]
     if (route.request().method() === 'GET' && rest === 'application_records' && exactQuery(url, programsSharedShapes.application_records!(farms[0]))) { await fulfillJson(route, recordRows); return }
     if (route.request().method() === 'GET' && rest === 'crop_assignments' && exactQuery(url, programsSharedShapes.crop_assignments!(farms[0]))) { await fulfillJson(route, crops); return }
-    if (route.request().method() === 'POST' && url.pathname.includes('/rpc/mark_program_pass_applied')) saveCalls.push(url.pathname)
-    if (route.request().method() === 'POST' && rest === 'application_records') saveCalls.push(url.pathname)
+    if (route.request().method() === 'POST' && url.pathname === '/rest/v1/rpc/mark_program_pass_applied') {
+      rpcCalls.push(route.request().postDataJSON() as Record<string, unknown>)
+      await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ message: 'Synthetic handoff refusal for browser regression' }) })
+      return
+    }
+    if (route.request().method() === 'POST' && rest === 'application_records') throw new Error('A linked pass must not directly create an application record.')
     await route.fallback()
   })
 
@@ -3585,16 +3589,27 @@ test('completed spray handoff filters to the matching unlinked spray pass and ne
   await expect(page.getByLabel('Applied acres')).toHaveValue('72')
   await expect(page.getByLabel('Application record (optional)')).toHaveValue(application)
   await expect(page.getByRole('status').filter({ hasText: 'links it to the spray record you picked' })).toBeVisible()
-  expect(saveCalls).toEqual([])
+  await page.getByRole('button', { name: 'Confirm applied' }).click()
+  await expect(page.locator('.form-error')).toContainText('Farm Rx could not mark this pass applied right now. Please try again.')
+  expect(rpcCalls).toHaveLength(1)
+  expect(rpcCalls[0]).toMatchObject({
+    p_farm_id: farmA,
+    p_assigned_pass_id: matchingPass,
+    p_applied_on: '2026-07-14',
+    p_applied_acres: 72,
+    p_application_record_id: application,
+    p_create_application_record: false,
+    p_actual_products: [],
+  })
 
   await page.goto(`/programs?application=${staleApplication}`)
   await expect(page.getByRole('region', { name: 'Completed spray handoff' })).toContainText('not available in the current farm')
   await expect(page.getByRole('button', { name: 'Link completed spray record' })).toHaveCount(0)
-  expect(saveCalls).toEqual([])
+  expect(rpcCalls).toHaveLength(1)
 
   await page.goto(`/programs?application=${alreadyLinkedApplication}`)
   await expect(page.getByRole('region', { name: 'Completed spray handoff' })).toContainText('already linked to Earlier spray')
   await expect(page.getByRole('button', { name: 'Link completed spray record' })).toHaveCount(0)
-  expect(saveCalls).toEqual([])
+  expect(rpcCalls).toHaveLength(1)
   expect(unexpected).toEqual([])
 })
