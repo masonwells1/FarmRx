@@ -1,0 +1,188 @@
+/* Import after app.css. Phone additions share Farm Rx's existing brand tokens. */
+:root {
+  --surface-raised: var(--premix-bg);
+}
+
+.phone-offline-note {
+  margin: 0;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--amber);
+  border-radius: 0.65rem;
+  background: var(--warn-bg);
+  color: var(--charcoal);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+@media (max-width: 760px) {
+  .inventory-panel, .harvest-card, .field-log-card, .scouting-card {
+    overflow: clip;
+  }
+
+  html:has(.phone-form-save-bar) {
+    scroll-padding-bottom: calc(80px + max(var(--keyboard-inset, 0px), 60px + env(safe-area-inset-bottom, 0px)));
+  }
+
+  .phone-form-save-bar {
+    grid-column: 1 / -1;
+    gap: 8px;
+    position: sticky;
+    z-index: 5;
+    bottom: max(var(--keyboard-inset, 0px), 60px + env(safe-area-inset-bottom, 0px));
+    display: flex;
+    margin-inline: -0.35rem;
+    padding: 0.4rem 0.35rem;
+    border-top: 1px solid var(--hairline);
+    background: color-mix(in srgb, var(--surface) 94%, transparent);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+
+  .phone-form-save-bar .primary-action {
+    flex: 1;
+    width: 100%;
+    min-height: 48px;
+    color: var(--on-dark);
+  }
+
+  .phone-form-save-bar button { padding-inline: 10px; font-size: 14px; }
+  .inventory-page .inventory-panel { margin-top: 12px; }
+  .inventory-page .inventory-panel > .panel-note { padding: 10px 14px; font-size: 14px; }
+  .inventory-page .inventory-form { padding: 12px 14px; gap: 12px; }
+  .inventory-page .inventory-form label { font-size: 14px; gap: 4px; min-width: 0; }
+  .inventory-page .inventory-form :is(select, input) { min-width: 0; padding-inline: 8px; }
+  .inventory-page .inventory-form fieldset, .inventory-page .spray-product-row { padding: 10px; gap: 10px; }
+  .inventory-form.spray-form, .inventory-form:has([name=vendor]) {
+    grid-template-columns: minmax(0, 1fr) minmax(144px, 1.25fr);
+  }
+  .inventory-form:is(.spray-form, :has([name=vendor])) > * { grid-column: 1 / -1; }
+  .inventory-form:is(.spray-form, :has([name=vendor])) > label:has(:is([name=acres], [name=time], [name=pest], [name=quantity], [name=unit])),
+  .inventory-form.spray-form > label:has([name=date]) { grid-column: auto; }
+  .inventory-page .spray-product-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .spray-product-row > :is(label:first-of-type, label:last-of-type, .rate-basis, button) { grid-column: 1 / -1; }
+
+  .task-swipe-open .task-actions { display: none; }
+  .task-swipe-actions { display: flex; gap: 8px; flex-wrap: wrap; padding: 8px; border-radius: 12px; background: var(--green-tint); }
+  .task-swipe-actions button { min-height: 48px; min-width: 48px; }
+
+  .task-form,
+  .inventory-form {
+    scroll-margin-bottom: 7rem;
+  }
+
+  .inventory-form :is(input, select),
+  .task-form :is(input, select, textarea) {
+    font-size: 16px;
+  }
+
+  .inventory-form input[inputmode="decimal"],
+  .task-form input[inputmode="decimal"] {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media screen and (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --crx-green: #166340;
+    --deep-green: #7fe1a8;
+    --charcoal: #edf4ef;
+    --matte-gray: #b9c6be;
+    --light-green: #253a2e;
+    --green-tint: #202e26;
+    --premix-bg: #202722;
+    --warn-red: #ff827a;
+    --warn-bg: #382b20;
+    --chrome-green: #7fe1a8;
+    --action-bg: #166340;
+    --amber: #e8ad55;
+    --hairline: #39453e;
+    --surface: #202823;
+    --surface-raised: #29332c;
+    --on-dark: #ffffff;
+    --on-dark-accent: #c3f0d3;
+    --nav-dark: #151b17;
+    --nav-hover: #29312c;
+    --nav-muted: #aebbb2;
+    --cream: #141a16;
+    --cream-dark: #1b231d;
+    --shadow-card: 0 1px 3px rgb(0 0 0 / 24%);
+    --shadow-card-hover: 0 4px 18px rgb(0 0 0 / 35%);
+  }
+
+  .mobile-navigation .mobile-nav { background: var(--surface); border-color: var(--hairline); }
+  .mobile-nav .nav-link.active { background: var(--light-green) padding-box; }
+  .today-chevron { color: var(--matte-gray); }
+  .mobile-nav .mobile-record-toggle .nav-icon, .today-record-tile:not([data-record="program_pass"]) .today-record-icon,
+  .app-shell .primary-action:hover, .today-options[aria-expanded="true"], .program-tabs strong, .total-bar,
+  .grain-page .math-toggle button.active, .carry-toggle button.active, .category-chips button.active,
+  .grain-settlement-grid button:not(.text-action), .privacy-status, .privacy-switch[aria-checked="true"],
+  .banker-report .report-total-bar, .winner-badge { background: var(--action-bg); color: var(--on-dark); }
+  .app-shell .alert-bell b { background: #b73031; color: white; }
+  .app-shell .danger-action, .task-card.critical :is(h3, .task-title-link), .grain-next a strong { color: var(--warn-red); }
+  .notification-category.task, .shelf-card.low p, .shelf-card em { color: #ffc775; }
+  .privacy-card.is-shared .privacy-status { background: #82560b; }
+  .program-kind.chemical, .program-kind.fertilizer, .program-kind.seed { color: var(--chrome-green); background: var(--light-green); }
+  .grain-lender-report, .plan-status, .grain-settlement-grid > section, .grain-settlement-summary > div,
+  .grain-settlement-grid input, .grain-settlement-grid select { background: var(--surface); border-color: var(--hairline); }
+  .app-shell .task-swipe-actions { background: var(--light-green); }
+  .today-next-up-row.is-overdue .today-badge, .today-next-up-icon.is-overdue { color: #ffb3ad; background: #4b211e; }
+
+  html,
+  body {
+    background: var(--cream);
+    color: var(--charcoal);
+  }
+
+  :is(.topbar, .farm-switcher select, .powered-by, .equipment-form input,
+    .equipment-form select, .equipment-form textarea, .inventory-search input,
+    .inventory-form input, .inventory-form select, .confirm-dialog,
+    .task-card, .machine-card, .task-column, .inventory-panel, .inventory-group,
+    .shelf-card, .card, .modal-card, .dialog-card) {
+    border-color: var(--hairline);
+    background-color: var(--surface);
+    color: var(--charcoal);
+  }
+
+  :is(.primary-action, .app-shell .table-total,
+    .app-shell :is(.program-tabs button.selected, .inventory-tabs button.active),
+    .equipment-form fieldset button.active, .task-kpis button.active) {
+    background-color: var(--action-bg);
+    color: var(--on-dark);
+  }
+
+  :is(input, select, textarea) {
+    color-scheme: dark;
+    accent-color: var(--crx-green);
+  }
+
+  :is(input, select, textarea)::placeholder {
+    color: var(--matte-gray);
+    opacity: 0.85;
+  }
+
+  .phone-form-save-bar {
+    border-color: var(--hairline);
+    background: color-mix(in srgb, var(--surface) 94%, transparent);
+  }
+
+  .phone-offline-note {
+    border-color: var(--amber);
+    background: var(--warn-bg);
+    color: var(--charcoal);
+  }
+
+  :is(.due-chip, .priority-chip, .equipment-error, .inventory-error) {
+    background-color: var(--warn-bg);
+    color: var(--warn-red);
+  }
+
+  :is(.offline-context, .offline-data-notice) {
+    color: var(--charcoal);
+  }
+
+  :is(.task-card p, .task-card small, .machine-card > span,
+    .equipment-form label, .inventory-form label, .panel-note) {
+    color: var(--matte-gray);
+  }
+}

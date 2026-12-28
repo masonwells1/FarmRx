@@ -16,6 +16,10 @@ const workspace={fields:{farm:{id:farm} as never,entities:[],fields:[{id:field,n
 let mutationCalls=0;const setShowIncomplete=()=>{mutationCalls++};const container=document.createElement('div');document.body.append(container);const root=createRoot(container)
 try{
   await act(async()=>{root.render(createElement(ComplianceView,{workspace,showIncomplete:false,setShowIncomplete}));await Promise.resolve()})
+  await act(async () => { root.render(createElement(ComplianceView, { workspace, showIncomplete: false, setShowIncomplete, targetApplication: completed, targetField: field })) })
+  assert(document.activeElement?.textContent?.includes('Synthetic Herbicide 41') && document.activeElement.tagName === 'ARTICLE', 'History should focus the selected application.')
+  await act(async () => { root.render(createElement(ComplianceView, { workspace, showIncomplete: false, setShowIncomplete, targetApplication: completed, targetField: 'another' })) })
+  assert(container.querySelector('[role="status"]')?.textContent?.includes('isn’t available'), 'A mismatched field must not select a record.')
   const text=container.textContent??''
   for(const expected of ['Prairie South 120','14:10','Synthetic broadleaf','Scenario Operator','PRESENCE-ONLY-2027','0 mph · CALM','0 °F','0%','Synthetic Herbicide 41','0.0625 gal per acre','7.5 gal','00000-000','caution','12 hr','0 hr','0.125 gal per acre','Distinctive Drift Control','1 pt per 100 gal','2 pt','Not recorded','Complete pest'])assert(text.includes(expected),`Missing saved compliance fact: ${expected}`)
   const herbicide=container.querySelector('[aria-label="Saved product: Synthetic Herbicide 41"]')?.textContent??'';const adjuvant=container.querySelector('[aria-label="Saved product: Distinctive Drift Control"]')?.textContent??''

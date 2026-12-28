@@ -46,3 +46,27 @@ export function roundDecimalHalfUp(value: number | null, places: number): number
   const decimal = places ? `${padded.slice(0, -places)}.${padded.slice(-places)}` : padded
   return Number(`${value < 0 ? '-' : ''}${decimal}`)
 }
+
+/** The application_cost_lines view rounds each product to cents before totaling.
+ * Quantity has eight decimal places and the inventory unit price has six. */
+export function applicationCostCents(lines: readonly {
+  quantity_in_inventory_unit: number
+  unit_cost_per_inventory_unit_snapshot: number | null
+}[]): number | null {
+  if (!lines.length) return null
+  const scaled = (value: number, places: number) => {
+    const [whole, part = ''] = plainDecimal(value).split('.')
+    return part.length > places ? null : BigInt(whole + part.padEnd(places, '0'))
+  }
+  let cents = 0n
+  for (const line of lines) {
+    const amount = line.quantity_in_inventory_unit
+    const cost = line.unit_cost_per_inventory_unit_snapshot
+    if (cost == null || !Number.isFinite(cost) || cost < 0 || !Number.isFinite(amount) || amount <= 0) return null
+    const quantity = scaled(amount, 8)
+    const price = scaled(cost, 6)
+    if (quantity == null || price == null) return null
+    cents += (quantity * price + 500000000000n) / 1000000000000n
+  }
+  return Number.isSafeInteger(Number(cents)) ? Number(cents) : null
+}

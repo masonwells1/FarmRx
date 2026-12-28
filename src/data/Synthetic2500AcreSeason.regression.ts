@@ -3,7 +3,14 @@ import { fieldsSeedForRegression } from './MockFieldsRepository'
 import { activeProductionForScope, type GrainData, type GrainLoadDraft, type GrainSettlement, type GrainSettlementPayment, type GrainContract, type PositionScope, type ProductionEstimate } from './grain'
 import type { FieldsRepository } from './fields'
 import { deriveBinOnHand } from './binLedger'
+import { applicationCostCents } from './decimal'
 import { settlementSummary } from './settlementSummary'
+import { MockInventoryRepository, type ApplicationInput, type InventoryRepository, type InventoryWorkspace, type ReceiptInput } from './inventory'
+import { QueuedInventoryRepository } from './QueuedInventoryRepository'
+import type { InventoryOperationWriter } from './SupabaseInventoryRepository'
+import type { ReceiptBundleWrite } from './InventoryDataGateway'
+import type { FarmOperationContext } from './farmOperationContext'
+import type { StorageLike } from './writeQueue'
 
 function assert(condition: unknown, message: string): asserts condition { if (!condition) throw new Error(message) }
 const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, '0')}`
@@ -43,10 +50,70 @@ async function run() {
     const soyEstimate = estimate(soyScope, soyCrop.id, 1000, 65, 9122)
     await repository.saveProductionEstimate(cornEstimate)
     await repository.saveProductionEstimate(soyEstimate)
+    const januaryCornPlan = { ...cornScope, id: id(9123), target_month: '2027-01-01', target_pct_of_production: 5, target_price: 4.8, breakeven_relative_pct: null, deadline: '2027-01-31', notes: 'Synthetic January planning target.', created_at: stamp, updated_at: stamp }
+    await repository.saveMarketingPlanTarget(januaryCornPlan)
     let workspace = await repository.getData()
     assert(workspace.production_estimates.find((row) => row.id === cornEstimate.id)?.expected_bushels === 285000
       && workspace.production_estimates.find((row) => row.id === soyEstimate.id)?.expected_bushels === 65000
       && cornCrop.planted_acres + soyCrop.planted_acres === 2500, 'The 1,500-acre corn plus 1,000-acre soybean setup must total 2,500 acres and retain crop-specific production estimates.')
+    assert(workspace.marketing_plan_targets.some((row) => row.id === januaryCornPlan.id && row.target_month === '2027-01-01'), 'The January corn marketing target must persist in the same 2027 crop scope as its production estimate.')
+
+    // Spring spray costs and application history use the inventory repository's real mock ledger.
+    const inventoryStorage = new Map<string, string>()
+    let inventoryRow = 9200
+    const inventory = new MockInventoryRepository({ getData: async () => structuredClone(fields) } as unknown as FieldsRepository, {
+      storage: { getItem: (key) => inventoryStorage.get(key) ?? null, setItem: (key, value) => { inventoryStorage.set(key, String(value)) }, removeItem: (key) => { inventoryStorage.delete(key) } } as Storage,
+      createId: () => id(++inventoryRow), clock: () => '2027-04-01T12:00:00.000Z',
+    })
+    await inventory.receiveReceipt({ id: id(9211), product_id: 'inv-atrazine', quantity: 40, unit: 'gal', unit_cost: 23.75, date: '2027-03-20', status: 'received', vendor_name: 'Synthetic Supplier' })
+    const spray = (applicationId: string, applicator: string, acres: number, date: string): ApplicationInput => ({
+      id: applicationId, field_id: cornField.id, crop_assignment_id: cornCrop.id, status: 'completed', application_date: date,
+      applied_acres: acres, target_pest: 'Synthetic spring weed control', applicator_name: applicator,
+      products: [{ id: id(++inventoryRow), product_id: 'inv-atrazine', rate: 1, rate_unit: 'qt', rate_basis: 'acre', total_quantity: acres, total_unit: 'qt' }],
+    })
+    await inventory.saveApplication(spray(id(9212), 'Synthetic employee A', 50, '2027-04-10'))
+    await inventory.saveApplication(spray(id(9213), 'Synthetic employee B', 50, '2027-04-10'))
+    let inventoryWorkspace: InventoryWorkspace = await inventory.getWorkspace()
+    const springApplications = inventoryWorkspace.applications.filter((row) => row.application_date === '2027-04-10' && row.crop_assignment_id === cornCrop.id)
+    const latestSpringLine = inventoryWorkspace.application_products.find((line) => line.application_id === id(9213))
+    assert(springApplications.length === 2 && springApplications.reduce((sum, row) => sum + row.applied_acres, 0) === 100
+      && new Set(springApplications.map((row) => row.applicator_name_snapshot)).size === 2,
+    'The two synthetic employees must retain distinct completed 50-acre application records on the corn crop assignment.')
+    assert(latestSpringLine?.unit_cost_per_inventory_unit_snapshot === 23.75
+      && inventoryWorkspace.on_hand.find((row) => row.product_id === 'inv-atrazine')?.quantity === 135,
+    'The spring receipt cost must be snapshotted on the application product, and 25 gallons used across both employees must reduce 160 gallons to 135.')
+    const springLines = inventoryWorkspace.application_products.filter(line => springApplications.some(row => row.id === line.application_id))
+    assert(applicationCostCents(springLines) === 59376, 'Two $296.875 applications must each round to $296.88 in the field history.')
+
+    // A separate queued repository uses the same mock domain writer to prove poor-signal receipt
+    // visibility and replay. The adapter only forwards the queue's existing operation payloads.
+    const queueStorageValues = new Map<string, string>()
+    const queueStorage: StorageLike = { getItem: (key) => queueStorageValues.get(key) ?? null, setItem: (key, value) => { queueStorageValues.set(key, value) }, removeItem: (key) => { queueStorageValues.delete(key) } }
+    const operationContext: FarmOperationContext = { projectRef: 'synthetic-season', userId: id(9221), farmId: fields.farm.id, generation: 1, token: 'synthetic-season-token-0001', serverEpoch: 1 }
+    let offline = true
+    const queuedInventoryWriter = {
+      getWorkspace: () => inventory.getWorkspace(),
+      getSnapshot: async () => ({ data: await inventory.getWorkspace(), source: 'live' as const, capturedAt: '2027-04-02T12:00:00.000Z' }),
+      saveProductOperation: async () => { throw new Error('Unused synthetic writer operation.') },
+      saveReceiptBundleOperation: async (write: ReceiptBundleWrite) => {
+        const receipt = write.receipt; const line = write.lines[0]!
+        await inventory.receiveReceipt({ id: String(receipt.id), source: receipt.source as ReceiptInput['source'], product_id: String(line.product_id), quantity: Number(line.entered_quantity), unit: line.entered_unit as ReceiptInput['unit'], package_factor: typeof line.inventory_units_per_entered_unit === 'number' ? line.inventory_units_per_entered_unit : undefined, unit_cost: typeof line.unit_cost_per_inventory_unit === 'number' ? line.unit_cost_per_inventory_unit : null, date: typeof receipt.purchase_date === 'string' ? receipt.purchase_date : '2027-04-02', status: receipt.status as ReceiptInput['status'], vendor_name: typeof receipt.vendor_name === 'string' ? receipt.vendor_name : null })
+      },
+      cancelReceiptOperation: async () => { throw new Error('Unused synthetic writer operation.') },
+      addAdjustmentOperation: async () => { throw new Error('Unused synthetic writer operation.') },
+      saveApplicationBundleOperation: async () => { throw new Error('Unexpected spray while replaying a receipt.') },
+      getAdjustmentOperation: async () => null,
+    } as unknown as InventoryRepository & InventoryOperationWriter
+    const queuedInventory = new QueuedInventoryRepository(queuedInventoryWriter, { getContext: async () => ({ userId: operationContext.userId, farmId: operationContext.farmId }), projectRef: operationContext.projectRef, storage: queueStorage, createId: () => id(++inventoryRow), clock: () => '2027-04-02T12:00:00.000Z', isOffline: () => offline })
+    await queuedInventory.receiveReceipt({ id: id(9222), product_id: 'inv-atrazine', quantity: 10, unit: 'gal', unit_cost: 25, date: '2027-04-02', status: 'received', vendor_name: 'Synthetic Supplier' })
+    inventoryWorkspace = await queuedInventory.getWorkspace()
+    assert(inventoryWorkspace.on_hand.find((row) => row.product_id === 'inv-atrazine')?.quantity === 145, 'A queued 10-gallon spring receipt must appear in the device work view without being lost during poor signal.')
+    offline = false
+    await queuedInventory.replayCurrent()
+    inventoryWorkspace = await queuedInventory.getWorkspace()
+    assert(inventoryWorkspace.receipts.some((row) => row.id === id(9222) && row.status === 'received')
+      && inventoryWorkspace.on_hand.find((row) => row.product_id === 'inv-atrazine')?.quantity === 145,
+    'Replaying the queued receipt after connectivity returns must preserve one receipt and the same 145-gallon balance.')
 
     const cornBin = id(9131); const soyBin = id(9132)
     await repository.upsertGrainBin({ id: cornBin, farm_id: fields.farm.id, name: '2027 Corn', capacity_bu: 300000, location_type: 'on_farm', location_name: 'North', notes: null, moisture_pct: null, moisture_checked_on: null, created_at: stamp, updated_at: stamp })
@@ -84,16 +151,24 @@ async function run() {
       await settlement({ ...common, id: id(9173), grain_load_id: cornSale.id, grain_contract_delivery_id: null, wet_bushels: 150000, dry_bushels: 148000, paid_bushels: 148000, price_dollars_per_bu: 5.125, checkoff_cents: 0, discounts_cents: 875 }),
       await settlement({ ...common, id: id(9174), grain_load_id: soySale.id, grain_contract_delivery_id: null, wet_bushels: 58000, dry_bushels: 58000, paid_bushels: 58000, price_dollars_per_bu: 10, checkoff_cents: 0, discounts_cents: 1000 }),
     ]
-    const payment = (index: number, row: GrainSettlement): GrainSettlementPayment => ({ id: id(9180 + index), farm_id: fields.farm.id, grain_settlement_id: row.id, paid_on: '2027-11-25', amount_cents: row.net_cents, payment_kind: 'payment', note: null, created_at: stamp })
-    for (const [index, row] of settlements.entries()) await repository.saveSettlementPayment(payment(index, row))
-    await repository.saveSettlementPayment(payment(0, settlements[0]!))
+    const payment = (index: number, row: GrainSettlement, paidOn = '2027-11-25'): GrainSettlementPayment => ({ id: id(9180 + index), farm_id: fields.farm.id, grain_settlement_id: row.id, paid_on: paidOn, amount_cents: row.net_cents, payment_kind: 'payment', note: null, created_at: stamp })
+    for (const [index, row] of settlements.entries()) if (index !== 0) await repository.saveSettlementPayment(payment(index, row))
+    await repository.saveSettlementPayment(payment(1, settlements[1]!))
     workspace = await repository.getData()
-    const cornLedger = settlementSummary(workspace, cornScope, '2027-11-30')
-    const soyLedger = settlementSummary(workspace, soyScope, '2027-11-30')
+    const cornAtNovemberClose = settlementSummary(workspace, cornScope, '2027-11-30')
+    assert(cornAtNovemberClose.receivableCents === settlements[0]!.net_cents && cornAtNovemberClose.overdueCents === 0
+      && cornAtNovemberClose.tasks.some((task) => task.kind === 'payment' && task.date === '2027-12-01' && task.cents === settlements[0]!.net_cents),
+    'At the November 30 report, the December 1 corn payment must remain receivable, appear as due soon, and not count as overdue.')
+    await repository.saveSettlementPayment(payment(0, settlements[0]!, '2027-12-02'))
+    workspace = await repository.getData()
+    const cornLedger = settlementSummary(workspace, cornScope, '2027-12-31')
+    const soyLedger = settlementSummary(workspace, soyScope, '2027-12-31')
     assert(workspace.grain_settlements?.length === 4 && workspace.grain_settlement_payments?.length === 4, 'Four settlements and four unique payment rows must remain after idempotent payment retry.')
     assert(cornLedger.deliveredBushels === 270000 && cornLedger.wetBushels === 270000 && cornLedger.paidBushels === 267000 && cornLedger.receivableCents === 0, 'Corn deliveries, scale shrink, payments, and receivable must reconcile for the 1,500-acre crop.')
     assert(soyLedger.deliveredBushels === 58000 && soyLedger.wetBushels === 58000 && soyLedger.paidBushels === 58000 && soyLedger.receivableCents === 0, 'Soybean sale, settlement, and payment must reconcile for the 1,000-acre crop.')
     assert(cornLedger.netCents === 132372875 && soyLedger.netCents === 57999000, 'Crop-specific net proceeds must match the recorded scales, price, and discounts.')
+    assert(cornLedger.receivableCents === 0 && cornLedger.overdueCents === 0 && cornLedger.paidCents === cornLedger.netCents,
+      'The December 31 final cash view must include the December 2 payment and close the remaining corn receivable without marking it overdue.')
     console.log('Synthetic 2,500-acre season regression passed (1,500 corn, 1,000 soy, harvest, correction, partial deliveries, duplicate retries, settlement and payment).')
   } finally {
     if (previousStorage) Object.defineProperty(globalThis, 'localStorage', previousStorage)

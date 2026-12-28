@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { profitabilityRepository, programsRepository } from "./data";
+import { BudgetRecords } from "./components/BudgetRecords";
 import { BankerReport, calculateReportFieldRows, LandlordReport } from "./ProfitabilityReport";
 import { SectionTabs } from "./SectionTabs";
 import type { Field } from "./data/fields";
@@ -210,7 +211,8 @@ export function ProfitabilityPage() {
   const [durabilityAvailable, setDurabilityAvailable] = useState(false);
   const [attentionQueueKey, setAttentionQueueKey] = useState<string | null>(null);
   const [insuranceDraftContext, setInsuranceDraftContext] = useState<{ projectRef: string; userId: string; farmId: string } | null>(null);
-  const [selectedId, setSelectedId] = useState("");
+  const location = useLocation();
+  const [selectedId, setSelectedId] = useState(() => new URLSearchParams(location.search).get("budget") ?? "");
   const [error, setError] = useState("");
   const receipt = useSaveReceipt(selectedId || null);
   const [pickedCell, setPickedCell] = useState<{
@@ -236,7 +238,7 @@ export function ProfitabilityPage() {
   const writeLocks = useRef(createSubmitLockMap());
   const allocationLock = useRef(createSubmitLock());
   const navigate = useNavigate();
-  const rawTab = useLocation().pathname.split("/")[2] ?? "";
+  const rawTab = location.pathname.split("/")[2] ?? "";
   const tabPath = ["budgets", "plans", "reports"].includes(rawTab)
     ? rawTab
     : "";
@@ -555,6 +557,7 @@ export function ProfitabilityPage() {
               createUniversityBudget(kind, commodity, budget.crop_year)
             }
           />
+          {farmAccess && <BudgetRecords key={budget.id} workspace={workspace} budget={budget} />}
           <InsuranceCalculator
             workspace={workspace}
             budget={budget}
@@ -653,7 +656,7 @@ export function ProfitabilityPage() {
                   onSelect={() => setSelectedId(item.id)}
                   onView={() => {
                     setSelectedId(item.id);
-                    navigate("/profitability/budgets");
+                    navigate("/profitability/budgets?budget=" + item.id);
                   }}
                 />
               ))}
@@ -853,6 +856,7 @@ export function ProfitabilityPage() {
               </button>
             </div>
             <EquipmentCostImporter
+              requestedMachine={new URLSearchParams(location.search).get("machine")}
               budget={budget}
               equipment={workspace.equipment ?? []}
               budgetAcres={selectedAcres}
@@ -896,6 +900,7 @@ export function ProfitabilityPage() {
 }
 
 export function EquipmentCostImporter({
+  requestedMachine,
   budget,
   equipment,
   budgetAcres,
@@ -904,6 +909,7 @@ export function EquipmentCostImporter({
   repository = profitabilityRepository,
 }: {
   budget: CropBudget;
+  requestedMachine?: string | null;
   equipment: ProfitabilityEquipment[];
   budgetAcres: number;
   onSaved: () => Promise<void>;
@@ -912,8 +918,12 @@ export function EquipmentCostImporter({
 }) {
   const defaultStart = `${budget.crop_year}-01-01`;
   const defaultEnd = `${budget.crop_year}-12-31`;
-  const [open, setOpen] = useState(false);
-  const [equipmentId, setEquipmentId] = useState(equipment[0]?.id ?? "");
+  const initialMachine = requestedMachine ? equipment.find((item) => item.id === requestedMachine) : undefined;
+  const [open, setOpen] = useState(!!initialMachine);
+  const [equipmentId, setEquipmentId] = useState(initialMachine?.id ?? equipment[0]?.id ?? "");
+  useEffect(() => {
+    if (initialMachine) document.getElementById("equipment-cost-import-title")?.scrollIntoView({ block: "center" });
+  }, [initialMachine?.id]);
   const [periodStart, setPeriodStart] = useState(defaultStart);
   const [periodEnd, setPeriodEnd] = useState(defaultEnd);
   const [allocationAcres, setAllocationAcres] = useState(
@@ -925,7 +935,7 @@ export function EquipmentCostImporter({
   const reviewRevision = useRef(0);
 
   useEffect(() => {
-    setEquipmentId(equipment[0]?.id ?? "");
+    setEquipmentId(initialMachine?.id ?? equipment[0]?.id ?? "");
     setPeriodStart(defaultStart);
     setPeriodEnd(defaultEnd);
     setAllocationAcres(budgetAcres > 0 ? String(budgetAcres) : "");

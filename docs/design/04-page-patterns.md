@@ -15,6 +15,15 @@
 
 Show the date, available recording shortcuts, and any pass due today. Group weather and grain summaries together above the reminders on phones. Place Next up alongside the shortcuts on wide screens. Keep each reminder linked to its work.
 
+My day lets a grower choose which reminders come first and resume farm setup. Keep optional steps skippable and let the grower confirm expense review. Only show information their role can see. Label unavailable or offline data.
+
+## Recording and finding work
+
+- Use the header search to open fields, products, equipment and contracts. Offer favorites and recent fields when choosing where to record. Keep the chosen field visible.
+- Keep unfinished rain, scouting, harvest, task, new delivery and spray entries in memory while navigating within the same farm session. Closing the app, reloading, signing out or changing farm can clear them. A draft in memory is never a save receipt.
+- Repeat and copy actions only fill the form. Let the grower check the field, rates and quantities before saving. While a save is pending, reopening the form must wait for the result.
+- In the field history and budgets, distinguish planned costs, completed work, harvest totals, tickets and money actually received. Show differences without changing the underlying records.
+
 ## List pages (Fields, Contracts, Inventory)
 
 1. Page heading: title + one-line summary ("14 fields · 2,240 acres") + ONE primary action.
