@@ -221,7 +221,6 @@ function SprayFormContents({ workspace, assignments, repository, done, failed, f
   function copyLastSprayProducts() {
     if (!lastSprayProducts.length) return
     changeLines(() => lastSprayProducts.map(product => newSprayLine(product.id)))
-    setFormVersion(current => current + 1)
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()

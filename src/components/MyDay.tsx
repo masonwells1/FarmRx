@@ -57,8 +57,9 @@ function Setup({ fields, equipment, inventory, year, onHide, onStart }: {
   if (canEditFarmModule(profile, 'inventory')) steps.push({ label: 'Inventory', complete: !!inventory?.products.some((row) => row.is_active), to: '/inventory', id: 'inventory' })
   if (canEditFarmModule(profile, 'tasks')) steps.push({ label: started ? 'First activity' : 'Record a first task', complete: started, to: '/tasks', state: todayRecordIntent('task') })
   const remaining = steps.filter((item) => !item.complete && (!item.id || !skipped.split(',').includes(item.id)))
+  const completed = steps.filter(item => item.complete).length
   return <section className="setup-guide" aria-label="Farm setup">
-    <div className="season-line"><strong>Farm setup · {steps.length - remaining.length} of {steps.length}</strong>
+    <div className="season-line"><strong>Farm setup · {completed} of {completed + remaining.length}</strong>
       <button type="button" onClick={onHide}>{remaining.length ? 'Do later' : 'Finish'}</button>
     </div>
     {steps.map((item, index) => {

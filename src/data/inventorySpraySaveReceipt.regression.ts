@@ -3,6 +3,7 @@ import React, { createElement } from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { SprayForm } from '../InventoryModule'
+import { FormDraftsProvider, useFormDrafts } from '../components/FormDrafts'
 import type { ApplicationSaveDisposition, InventoryRepository, InventoryWorkspace } from './inventory'
 
 function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message) }
@@ -27,7 +28,10 @@ function fill(form: HTMLFormElement) {
 async function renderCase(kind: ApplicationSaveDisposition['kind'] | 'reject') {
   const container = document.createElement('div'); document.body.append(container); const root = createRoot(container); const saves: unknown[] = []; const notices: string[] = []; const failures: unknown[] = []
   const repository = { async saveApplication(input: { id: string }) { saves.push(input); if (kind === 'reject') throw new Error('lost canonical response'); return kind === 'confirmed' ? { kind, applicationId: input.id } : { kind, applicationId: input.id, operationId: `operation-${saves.length}` } } } as unknown as InventoryRepository
-  await act(async () => { root.render(createElement(SprayForm, { workspace, assignments: workspace.fields.crop_assignments, repository, done: (notice: string) => notices.push(notice), failed: (error: unknown) => failures.push(error) })); await Promise.resolve() })
+  function Entry() {
+    return createElement(SprayForm, { workspace, assignments: workspace.fields.crop_assignments, repository, formDrafts: useFormDrafts(), done: (notice: string) => notices.push(notice), failed: (error: unknown) => failures.push(error) })
+  }
+  await act(async () => { root.render(createElement(FormDraftsProvider, null, createElement(Entry))); await Promise.resolve() })
   const form = container.querySelector('form')! as HTMLFormElement
   assert(form.querySelector<HTMLSelectElement>('.spray-product-row select')!.value === 'product-cedar', 'The existing blank manual-spray path must preserve its first-product default.')
   await act(async () => { fill(form); await Promise.resolve(); form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await Promise.resolve() })
@@ -41,6 +45,10 @@ try {
   assert(confirmedForm.querySelector<HTMLSelectElement>('select[name="field"]')!.value === '' && !confirmedForm.checkValidity(), 'A confirmed spray must retire the submitted form instead of leaving a valid duplicate ready to submit.')
   confirmedForm.querySelector<HTMLButtonElement>('button[type="submit"]')!.click()
   assert(confirmed.saves.length === 1, 'A post-success click must not create a second spray from the retired form.')
+  const pest = confirmedForm.querySelector<HTMLInputElement>('[name="pest"]')!
+  pest.value = 'Waterhemp'
+  await act(async () => { confirmedForm.querySelector<HTMLButtonElement>('button[aria-label^="Copy last spray products"]')!.click() })
+  assert(confirmed.container.contains(pest) && pest.value === 'Waterhemp' && confirmedForm.querySelector<HTMLInputElement>('.spray-product-row input')!.value === '', 'Copying the products must keep new details and leave rates blank.')
   await act(async () => { confirmed.root.unmount() }); confirmed.container.remove()
 
   const rapidContainer = document.createElement('div'); document.body.append(rapidContainer); const rapidRoot = createRoot(rapidContainer); const rapidSaves: unknown[] = []; let releaseRapid!: (result: ApplicationSaveDisposition) => void

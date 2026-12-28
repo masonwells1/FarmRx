@@ -86,6 +86,16 @@ async function run() {
   assert(pendingSave.pending && queuedSave.kind === 'saveNote' && queuedSave.uploadedPaths[0] === `${farm}/${field}/${uid(22)}/uploaded.jpg` && getSaveReceipt(uploadedDraft.id!) === 'queued offline', 'Transport failures must retain uploaded photo metadata and publish Queued offline for that note.')
   transportGateway.saveFailure = null; await transportQueued.inspectAndReplay(); assert(transportQueue.read().entries.length === 0 && transportGateway.saves.every((call) => call.operationId === queuedSave.operationId) && transportGateway.photos.length === 1 && removedAfterTransport.length === 0 && getSaveReceipt(uploadedDraft.id!) === 'saved', 'Replay must reuse the operation ID, keep the successfully uploaded photo attached, and publish Saved for that note.')
 
+  // Lose the response after the server has already saved the note and its follow-up task.
+  const lost = new FakeGateway()
+  let writes = 0
+  lost.mutateSave = () => { writes++; throw new TypeError('connection reset after commit') }
+  const reconnect = new QueuedScoutingRepository(live(lost), { getContext: async () => ({ userId: actor, farmId: farm }), projectRef: 'lost-response', storage: memory(), createId: () => uid(next++), clock: () => stamp, isOffline: () => false })
+  const waiting = await reconnect.saveNote(draft(uid(24), false, true))
+  assert(waiting.pending && lost.receipts.size === 1 && lost.notes.length === 1, 'A lost response must keep the original operation for replay.')
+  await reconnect.inspectAndReplay()
+  assert(writes === 1 && lost.saves.length === 2 && lost.saves.every(call => call.operationId === lost.saves[0].operationId && call.note.id === waiting.id && call.note.create_task) && getSaveReceipt(waiting.id) === 'saved', 'The retry must use the original task and note receipt without a second write.')
+
   // Group 6: a replay-time terminal failure parks the exact note for retry and retains its uploaded photo path.
   const parkedGateway = new FakeGateway(); parkedGateway.saveFailure = new TypeError('network timeout'); let parkedNext = 360; const parkedStore = memory(); const parkedRemoved: string[][] = []
   const parkedQueued = new QueuedScoutingRepository(live(parkedGateway), { getContext: async () => ({ userId: actor, farmId: farm }), projectRef: 'parked', storage: parkedStore, createId: () => uid(parkedNext++), clock: () => stamp, isOffline: () => false, uploadPhoto: async (_farmId, _fieldId, noteId) => `${farm}/${field}/${noteId}/uploaded.jpg`, removeStoragePaths: async (paths: string[]) => { parkedRemoved.push(paths); return paths } })
