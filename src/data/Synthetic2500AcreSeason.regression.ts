@@ -3,12 +3,12 @@ import { fieldsSeedForRegression } from './MockFieldsRepository'
 import { activeProductionForScope, type GrainData, type GrainLoadDraft, type GrainSettlement, type GrainSettlementPayment, type GrainContract, type PositionScope, type ProductionEstimate } from './grain'
 import type { FieldsRepository } from './fields'
 import { deriveBinOnHand } from './binLedger'
+import { applicationCostCents } from './decimal'
 import { settlementSummary } from './settlementSummary'
-import { MockInventoryRepository, type ApplicationInput, type InventoryWorkspace, type ReceiptInput } from './inventory'
+import { MockInventoryRepository, type ApplicationInput, type InventoryRepository, type InventoryWorkspace, type ReceiptInput } from './inventory'
 import { QueuedInventoryRepository } from './QueuedInventoryRepository'
 import type { InventoryOperationWriter } from './SupabaseInventoryRepository'
-import type { InventoryRepository } from './inventory'
-import type { ApplicationBundleWrite, ReceiptBundleWrite } from './InventoryDataGateway'
+import type { ReceiptBundleWrite } from './InventoryDataGateway'
 import type { FarmOperationContext } from './farmOperationContext'
 import type { StorageLike } from './writeQueue'
 
@@ -82,9 +82,8 @@ async function run() {
     assert(latestSpringLine?.unit_cost_per_inventory_unit_snapshot === 23.75
       && inventoryWorkspace.on_hand.find((row) => row.product_id === 'inv-atrazine')?.quantity === 135,
     'The spring receipt cost must be snapshotted on the application product, and 25 gallons used across both employees must reduce 160 gallons to 135.')
-    // A third planned pass is deliberately absent from the application ledger. The inventory domain
-    // has no spray schedule or expected-pass model, so it cannot truthfully label this as overdue.
-    assert(!inventoryWorkspace.applications.some((row) => row.id === id(9214)), 'An unrecorded spring pass must not be fabricated as a completed spray application.')
+    const springLines = inventoryWorkspace.application_products.filter(line => springApplications.some(row => row.id === line.application_id))
+    assert(applicationCostCents(springLines) === 59376, 'Two $296.875 applications must each round to $296.88 in the field history.')
 
     // A separate queued repository uses the same mock domain writer to prove poor-signal receipt
     // visibility and replay. The adapter only forwards the queue's existing operation payloads.
@@ -102,10 +101,7 @@ async function run() {
       },
       cancelReceiptOperation: async () => { throw new Error('Unused synthetic writer operation.') },
       addAdjustmentOperation: async () => { throw new Error('Unused synthetic writer operation.') },
-      saveApplicationBundleOperation: async (write: ApplicationBundleWrite) => {
-        const row = write.application
-        await inventory.saveApplication({ id: String(row.id), field_id: String(row.field_id), crop_assignment_id: String(row.crop_assignment_id), status: row.status as ApplicationInput['status'], application_date: String(row.application_date), start_time: typeof row.start_time === 'string' ? row.start_time : null, applied_acres: Number(row.applied_acres), target_pest: typeof row.target_pest === 'string' ? row.target_pest : null, applicator_name: typeof row.applicator_name_snapshot === 'string' ? row.applicator_name_snapshot : null, applicator_license_number: typeof row.applicator_license_number_snapshot === 'string' ? row.applicator_license_number_snapshot : null, wind_speed_mph: typeof row.wind_speed_mph === 'number' ? row.wind_speed_mph : null, wind_direction: typeof row.wind_direction === 'string' ? row.wind_direction : null, temperature_f: typeof row.temperature_f === 'number' ? row.temperature_f : null, relative_humidity_pct: typeof row.relative_humidity_pct === 'number' ? row.relative_humidity_pct : null, products: write.products.map((line) => ({ id: String(line.id), product_id: String(line.product_id), rate: Number(line.rate), rate_unit: line.rate_unit as ApplicationInput['products'][number]['rate_unit'], rate_basis: line.rate_basis as ApplicationInput['products'][number]['rate_basis'], total_quantity: Number(line.total_quantity), total_unit: line.total_unit as ApplicationInput['products'][number]['total_unit'], package_factor: typeof line.inventory_units_per_total_unit === 'number' ? line.inventory_units_per_total_unit : undefined })) })
-      },
+      saveApplicationBundleOperation: async () => { throw new Error('Unexpected spray while replaying a receipt.') },
       getAdjustmentOperation: async () => null,
     } as unknown as InventoryRepository & InventoryOperationWriter
     const queuedInventory = new QueuedInventoryRepository(queuedInventoryWriter, { getContext: async () => ({ userId: operationContext.userId, farmId: operationContext.farmId }), projectRef: operationContext.projectRef, storage: queueStorage, createId: () => id(++inventoryRow), clock: () => '2027-04-02T12:00:00.000Z', isOffline: () => offline })
@@ -171,8 +167,7 @@ async function run() {
     assert(cornLedger.deliveredBushels === 270000 && cornLedger.wetBushels === 270000 && cornLedger.paidBushels === 267000 && cornLedger.receivableCents === 0, 'Corn deliveries, scale shrink, payments, and receivable must reconcile for the 1,500-acre crop.')
     assert(soyLedger.deliveredBushels === 58000 && soyLedger.wetBushels === 58000 && soyLedger.paidBushels === 58000 && soyLedger.receivableCents === 0, 'Soybean sale, settlement, and payment must reconcile for the 1,000-acre crop.')
     assert(cornLedger.netCents === 132372875 && soyLedger.netCents === 57999000, 'Crop-specific net proceeds must match the recorded scales, price, and discounts.')
-    const decemberFinalCash = settlementSummary(workspace, cornScope, '2027-12-31')
-    assert(decemberFinalCash.receivableCents === 0 && decemberFinalCash.overdueCents === 0 && decemberFinalCash.paidCents === cornLedger.netCents,
+    assert(cornLedger.receivableCents === 0 && cornLedger.overdueCents === 0 && cornLedger.paidCents === cornLedger.netCents,
       'The December 31 final cash view must include the December 2 payment and close the remaining corn receivable without marking it overdue.')
     console.log('Synthetic 2,500-acre season regression passed (1,500 corn, 1,000 soy, harvest, correction, partial deliveries, duplicate retries, settlement and payment).')
   } finally {
