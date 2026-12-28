@@ -13,7 +13,7 @@ const FormDraftsContext = createContext<InSessionFormDrafts | null>(null)
 export function FormDraftsProvider({ children }: { children: ReactNode }) {
   const drafts = useRef(new Map<string, InSessionFormDraft>())
   const store = useRef<InSessionFormDrafts>({
-    get: key => (drafts.current.get(key) as InSessionFormDraft | undefined) ?? null,
+    get: <T extends InSessionFormDraft>(key: string) => (drafts.current.get(key) as T | undefined) ?? null,
     set: (key, draft) => { drafts.current.set(key, draft) },
     clear: key => { drafts.current.delete(key) },
   })
