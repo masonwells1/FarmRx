@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 
 import type { SubmitLock } from '../lib/submitLock'
 
@@ -17,16 +17,37 @@ export function useSavingRecord() { return useContext(SavingContext) }
 
 const FormDraftsContext = createContext<InSessionFormDrafts | null>(null)
 
-export function FormDraftsProvider({ children }: { children: ReactNode }) {
-  const [saving, showSaving] = useState(false)
-  const drafts = useRef(new Map<string, InSessionFormDraft>())
-  const store = useRef<InSessionFormDrafts>({
-    pending: new Map(), showSaving,
-    get: <T extends InSessionFormDraft>(key: string) => (drafts.current.get(key) as T | undefined) ?? null,
-    set: (key, draft) => { drafts.current.set(key, draft) },
-    clear: key => { drafts.current.delete(key) },
-  })
-  return <FormDraftsContext.Provider value={store.current}>
+// Rechecking access on reconnect temporarily unmounts the whole farm. Keep one
+// in-memory store per signed-in session and reuse it only for the same verified scope.
+type DraftSlot = { scope: string; store: InSessionFormDrafts }
+const DraftSessionContext = createContext<RefObject<DraftSlot | null> | null>(null)
+
+export function DraftSession({ children }: { children: ReactNode }) {
+  const slot = useRef<DraftSlot | null>(null)
+  return <DraftSessionContext.Provider value={slot}>{children}</DraftSessionContext.Provider>
+}
+
+function createDraftStore(): InSessionFormDrafts {
+  const drafts = new Map<string, InSessionFormDraft>()
+  return {
+    pending: new Map(), showSaving() {},
+    get: <T extends InSessionFormDraft>(key: string) => (drafts.get(key) as T | undefined) ?? null,
+    set: (key, draft) => { drafts.set(key, draft) },
+    clear: key => { drafts.delete(key) },
+  }
+}
+
+export function FormDraftsProvider({ children, scope = '' }: { children: ReactNode; scope?: string }) {
+  const slot = useContext(DraftSessionContext)
+  const [store] = useState(() => slot?.current?.scope === scope ? slot.current.store : createDraftStore())
+  const [saving, showSaving] = useState(store.pending.size > 0)
+  useLayoutEffect(() => {
+    if (slot) slot.current = { scope, store }
+    store.showSaving = showSaving
+    showSaving(store.pending.size > 0)
+    return () => { store.showSaving = () => {} }
+  }, [scope, slot, store])
+  return <FormDraftsContext.Provider value={store}>
     <SavingContext.Provider value={saving}>{children}</SavingContext.Provider>
   </FormDraftsContext.Provider>
 }

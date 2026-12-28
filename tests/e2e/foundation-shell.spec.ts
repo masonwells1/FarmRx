@@ -2041,6 +2041,42 @@ test('A grower returning during a slow inventory save cannot submit a second del
   expect(unexpected).toEqual([])
 })
 
+test('A grower can keep scouting photos instead of dropping them on an offline save', async ({ page, context }) => {
+  await seedSession(context)
+  const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, todayRows(farms[0]))
+  await page.goto('/today')
+  const scout = page.locator('[data-record=scouting]')
+  await scout.click()
+  const form = page.locator('.scouting-form')
+  const note = form.locator('textarea[name=note]')
+  await note.fill('Look along the fence')
+  await form.locator('input[type=file]').setInputFiles({ name: 'fence.png', mimeType: 'image/png', buffer: await note.screenshot() })
+  const preview = form.getByRole('img', { name: 'Selected fence.png' })
+  await expect(preview).toBeVisible()
+  await context.setOffline(true)
+  try {
+    await form.getByRole('button', { name: 'Save scouting note' }).click()
+    const prompt = page.getByRole('dialog', { name: 'Save without photos?' })
+    await expect(prompt.getByRole('button', { name: 'Save note only' })).toBeVisible()
+    await prompt.getByRole('button', { name: 'Keep editing' }).click()
+    await expect(preview).toBeVisible()
+    await expect(note).toHaveValue('Look along the fence')
+  } finally {
+    await context.setOffline(false)
+  }
+  await page.getByRole('link', { name: 'Today', exact: true }).click()
+  await scout.click()
+  await expect(preview).toBeVisible()
+  await expect(note).toHaveValue('Look along the fence')
+  await context.setOffline(true)
+  await form.getByRole('button', { name: 'Save scouting note' }).click()
+  await page.getByRole('button', { name: 'Save note only' }).click()
+  await expect(form).toHaveCount(0)
+  await expect(page.locator('.scouting-timeline')).toContainText('Look along the fence')
+  await expect(page.getByText(/Photos were left out/)).toBeVisible()
+  expect(unexpected).toEqual([])
+})
+
 test('A missing spray product keeps the old amounts for reference only', async ({ page, context }) => {
   await seedSession(context)
   const rows = todayRows(farms[0])

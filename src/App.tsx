@@ -19,7 +19,7 @@ import { FarmAccessProvider, useFarmAccess, type FarmAccessContextValue } from "
 import { settlePendingSettingsWork } from "./data/pendingSettingsWork";
 import { beginFarmReplayAuthorization, canAccessFarmModule, canEditFarmModule, canReplayFarmModule, createFarmAccessValidationGate, FarmAccessStorageUnsafeError, hasPendingFarmWork, loadFarmAccess, loadFarmAccessProfile, publishFarmReadyAuthorization, selectFarm, type FarmAccess, type FarmAppModule, type LoadedFarmAccessProfile } from "./auth/farmContext";
 import { RevokedFarmRecovery } from './components/RevokedFarmRecovery';
-import { FormDraftsProvider, useSavingRecord } from "./components/FormDrafts";
+import { DraftSession, FormDraftsProvider, useSavingRecord } from "./components/FormDrafts";
 import { FarmSearch } from "./components/FarmSearch";
 import { LazyRouteErrorBoundary } from "./components/LazyRouteErrorBoundary";
 import { GradeRxPage, isGradeRxPilot } from "./GradeRxPage";
@@ -428,7 +428,7 @@ function AppLayout() {
             {signOutError}
           </p>
         )}
-        <FormDraftsProvider key={scopeKey}>
+        <FormDraftsProvider key={scopeKey} scope={scopeKey}>
         <SyncNotice />
         <OfflineDataNotice />
         <div className="content-area" ref={content} tabIndex={-1}>
@@ -593,7 +593,7 @@ function FarmAccessGate({ children }: { children: ReactNode }) {
         <p className="opening-farm">Opening your farm…</p>
       </main>
     );
-  return <FarmAccessGateForUser key={user.id} user={user} onSignOut={async () => { await signOut(); navigate("/login", { replace: true }); }}>{children}</FarmAccessGateForUser>;
+  return <DraftSession key={user.id}><FarmAccessGateForUser key={user.id} user={user} onSignOut={async () => { await signOut(); navigate("/login", { replace: true }); }}>{children}</FarmAccessGateForUser></DraftSession>;
 }
 
 const farmRetryModules = ["fields", "grain", "profitability", "inventory", "equipment_tasks", "weather", "fieldLog", "scouting", "harvest", "programs", "notifications", "soilRx"] as const;

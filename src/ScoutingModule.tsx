@@ -54,9 +54,38 @@ function ScoutingFieldCard({ field, farmId, notes, canEdit, noteRequest, cardRef
     if (noteRequest && canEdit && !editing) setAdding(true)
   }, [noteRequest])
   const timeline = [...notes, ...pending.filter((candidate) => !notes.some((note) => note.id === candidate.id))].filter((note) => !deletedIds.has(note.id)).sort((a, b) => b.observed_on.localeCompare(a.observed_on) || b.created_at.localeCompare(a.created_at))
-  async function save(draft: ScoutingNoteDraft, files: File[]): Promise<boolean> { try { setLastReceiptId(draft.id!); let offlinePhotoMessage: string | null = null; let filesToSave = files; if (files.length && navigator.onLine === false) { if (!draft.note.trim()) throw new Error('Photos need a connection. Add a note first, then add photos when you are back online.'); offlinePhotoMessage = 'Note kept on this device. Farm Rx checks your access before sending it. Add photos when you have signal.'; filesToSave = [] }
-    const saved = await repository.saveNote(draft, filesToSave); if (draft.create_task && recipientId) void notificationsRepository.raiseNotification(farmId, recipientId, 'scouting', `Follow up on ${field.name}`, 'A scouting follow-up task was added.', '/scouting', `scouting:${saved.id}`).catch(() => undefined); clearDraft(editing?.id); setAdding(false); setEditing(null); setError(offlinePhotoMessage); if (saved.pending) { setPending((current) => current.some((note) => note.id === saved.id) ? current.map((note) => note.id === saved.id ? saved : note) : [...current, saved]); return true } await refresh(); setSaveReceipt(draft.id!, 'saved'); return true
-  } catch (caught) { setError(farmerError(caught, 'save this scouting note')); return false } }
+  async function save(draft: ScoutingNoteDraft, files: File[]): Promise<boolean> {
+    try {
+      const offlinePhotos = files.length > 0 && navigator.onLine === false
+      if (offlinePhotos) {
+        if (!draft.note.trim()) throw new Error('Photos need a connection. Add a note first, then add photos when you are back online.')
+        const textOnly = await confirmDialog({
+          title: 'Save without photos?',
+          body: 'You’re offline. Saving just the note removes the selected photos from this draft. To keep them, leave Farm Rx open and retry when you have signal.',
+          cancelLabel: 'Keep editing', confirmLabel: 'Save note only', destructive: true,
+        })
+        if (!textOnly) return false
+      }
+      setLastReceiptId(draft.id!)
+      const saved = await repository.saveNote(draft, offlinePhotos ? [] : files)
+      if (draft.create_task && recipientId) void notificationsRepository.raiseNotification(farmId, recipientId, 'scouting', `Follow up on ${field.name}`, 'A scouting follow-up task was added.', '/scouting', `scouting:${saved.id}`).catch(() => undefined)
+      clearDraft(editing?.id)
+      setAdding(false)
+      setEditing(null)
+      setError(null)
+      setNotice(offlinePhotos ? 'Photos were left out. Edit this note to add them when you have signal.' : null)
+      if (saved.pending) {
+        setPending(current => current.some(note => note.id === saved.id) ? current.map(note => note.id === saved.id ? saved : note) : [...current, saved])
+        return true
+      }
+      await refresh()
+      setSaveReceipt(draft.id!, 'saved')
+      return true
+    } catch (caught) {
+      setError(farmerError(caught, 'save this scouting note'))
+      return false
+    }
+  }
   async function remove(note: ScoutingNote) { const deleteLock = deleteLocks.current.get(note.id); if (!deleteLock.acquire()) return; if (!(await confirmDialog({ title: 'Delete this scouting note?', body: 'The note and its photos are removed for good.', confirmLabel: 'Delete note', destructive: true }))) { deleteLock.release(); return } try { const receipt = await repository.deleteNote(note.id, note.photos.map((photo) => photo.storage_path)); setPending((current) => current.filter((item) => item.id !== note.id)); setDeletedIds((current) => new Set(current).add(note.id)); setError(null); if (receipt.pending) { setNotice(SCOUTING_OFFLINE_DELETE_MESSAGE); return } setNotice(null); await refresh() } catch (caught) { setError(farmerError(caught, 'delete this scouting note')) } finally { deleteLock.release() } }
   return <article ref={cardRef} tabIndex={-1} className="scouting-card"><header className="scouting-card-head"><div><h2>{field.name}</h2><p>{field.total_acres.toLocaleString()} acres</p></div><div><SaveReceipt state={receipt} />{canEdit && !adding && !editing && <button className="primary-action" onClick={() => { setAdding(true); setEditing(null); setError(null) }}>New scouting note</button>}</div></header>{(adding || editing) && <DraftBoundary key={editing?.id ?? 'new'} name={'scouting:' + field.id + ':' + (editing?.id ?? 'new')}><ScoutingForm field={field} entry={editing} drafts={drafts} onSave={save} onCancel={() => { clearDraft(editing?.id); setAdding(false); setEditing(null); setError(null) }} /></DraftBoundary>}{error && <p className="form-error scouting-error">{error}</p>}{notice && <p className="field-log-pending" role="status">{notice}</p>}<section className="scouting-timeline"><h3>Timeline</h3>{timeline.length ? timeline.map((note) => <ScoutingRow key={note.id} note={note} canEdit={canEdit} edit={() => { setEditing(note); setAdding(false); setError(null) }} remove={() => void remove(note)} showPhoto={setLightbox} />) : <p className="card-empty">No scouting notes recorded yet.</p>}</section>{lightbox && <div className="photo-lightbox" role="dialog" aria-modal="true" aria-label="Scouting photo"><button aria-label="Close photo" onClick={() => setLightbox(null)}>Close</button><img src={lightbox} alt="Enlarged scouting observation" /></div>}</article>
 }

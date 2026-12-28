@@ -1,7 +1,7 @@
 import { Window } from 'happy-dom'
 import React, { createElement } from 'react'
 import { act } from 'react'
-import { DraftBoundary, FormDraftsProvider, useDraftLock, useFormDrafts } from './FormDrafts'
+import { DraftBoundary, DraftSession, FormDraftsProvider, useDraftLock, useFormDrafts } from './FormDrafts'
 
 function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message) }
 const win = new Window({ url: 'http://farmrx.test/' })
@@ -35,6 +35,25 @@ await act(async () => { nextRoot.render(<FormDraftsProvider><DraftBoundary name=
 assert(container.textContent?.includes('Finishing'), 'A remounted form waits for the first request.')
 await act(async () => { original.current.release() })
 assert(container.textContent === 'empty', 'The new form renders once the first request finishes.')
+const openFarm = async (user: string, scope?: string, write = false) => act(async () => {
+  nextRoot.render(<DraftSession key={user}>{scope
+    ? <FormDraftsProvider key={scope} scope={scope}><Probe write={write} /></FormDraftsProvider>
+    : <p>Checking farm</p>}</DraftSession>)
+})
+await openFarm('one', 'north:1', true)
+await openFarm('one')
+await openFarm('one', 'north:1')
+assert(readObserved() === 'unfinished', 'Reconnecting to the same verified farm keeps the draft.')
+await openFarm('one', 'north:2')
+assert(readObserved() === 'empty', 'New permissions must not restore an old draft.')
+await openFarm('one', 'north:2', true)
+await openFarm('one', 'south:2')
+assert(readObserved() === 'empty', 'Another farm must start empty.')
+await openFarm('one', 'north:2')
+assert(readObserved() === 'empty', 'Switching back must not resurrect older drafts.')
+await openFarm('one', 'north:2', true)
+await openFarm('two', 'north:2')
+assert(readObserved() === 'empty', 'Changing account must clear the session.')
 await act(async () => { nextRoot.unmount() })
 container.remove()
 win.close()
