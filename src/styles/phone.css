@@ -1,0 +1,140 @@
+/* Import after app.css. Phone additions share Farm Rx's existing brand tokens. */
+:root {
+  --surface-raised: var(--premix-bg);
+}
+
+.phone-offline-note {
+  margin: 0;
+  padding: 0.65rem 0.8rem;
+  border-inline-start: 4px solid var(--amber);
+  border-radius: 0.65rem;
+  background: var(--warn-bg);
+  color: var(--charcoal);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+@media (max-width: 760px) {
+  .phone-form-save-bar {
+    position: sticky;
+    z-index: 5;
+    bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+    display: flex;
+    margin-inline: -0.35rem;
+    padding: 0.5rem 0.35rem calc(0.5rem + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid var(--hairline);
+    background: color-mix(in srgb, var(--surface) 94%, transparent);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+
+  .phone-form-save-bar .primary-action {
+    flex: 1;
+    width: 100%;
+    min-height: 52px;
+    color: var(--on-dark);
+  }
+
+  .task-form,
+  .inventory-form {
+    scroll-margin-bottom: 7rem;
+  }
+
+  .inventory-form :is(input, select),
+  .task-form :is(input, select, textarea) {
+    font-size: 16px;
+  }
+
+  .inventory-form input[inputmode="decimal"],
+  .task-form input[inputmode="decimal"] {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --crx-green: #166340;
+    --deep-green: #7fe1a8;
+    --charcoal: #edf4ef;
+    --matte-gray: #b9c6be;
+    --light-green: #253a2e;
+    --green-tint: #202e26;
+    --premix-bg: #202722;
+    --warn-red: #ff827a;
+    --warn-bg: #382b20;
+    --chrome-green: #7fe1a8;
+    --action-bg: #166340;
+    --amber: #e8ad55;
+    --hairline: #39453e;
+    --surface: #202823;
+    --surface-raised: #29332c;
+    --on-dark: #ffffff;
+    --on-dark-accent: #c3f0d3;
+    --nav-dark: #151b17;
+    --nav-hover: #29312c;
+    --nav-muted: #aebbb2;
+    --cream: #141a16;
+    --cream-dark: #1b231d;
+    --shadow-card: 0 1px 3px rgb(0 0 0 / 24%);
+    --shadow-card-hover: 0 4px 18px rgb(0 0 0 / 35%);
+  }
+
+  html,
+  body {
+    background: var(--cream);
+    color: var(--charcoal);
+  }
+
+  :is(.topbar, .farm-switcher select, .powered-by, .equipment-form input,
+    .equipment-form select, .equipment-form textarea, .inventory-search input,
+    .inventory-form input, .inventory-form select, .confirm-dialog,
+    .task-card, .machine-card, .task-column, .inventory-panel, .inventory-group,
+    .shelf-card, .card, .modal-card, .dialog-card) {
+    border-color: var(--hairline);
+    background-color: var(--surface);
+    color: var(--charcoal);
+  }
+
+  :is(.primary-action, .app-shell .table-total,
+    .app-shell :is(.program-tabs button.selected, .inventory-tabs button.active),
+    .equipment-form fieldset button.active, .task-kpis button.active) {
+    background-color: var(--action-bg);
+    color: var(--on-dark);
+  }
+
+  :is(input, select, textarea) {
+    color-scheme: dark;
+    accent-color: var(--crx-green);
+  }
+
+  :is(input, select, textarea)::placeholder {
+    color: var(--matte-gray);
+    opacity: 0.85;
+  }
+
+  .phone-form-save-bar {
+    border-color: var(--hairline);
+    background: color-mix(in srgb, var(--surface) 94%, transparent);
+  }
+
+  .phone-offline-note {
+    border-color: var(--amber);
+    background: var(--warn-bg);
+    color: var(--charcoal);
+  }
+
+  :is(.due-chip, .priority-chip, .equipment-error, .inventory-error) {
+    background-color: var(--warn-bg);
+    color: var(--warn-red);
+  }
+
+  :is(.offline-context, .offline-data-notice) {
+    color: var(--charcoal);
+  }
+
+  :is(.task-card p, .task-card small, .machine-card > span,
+    .equipment-form label, .inventory-form label, .panel-note) {
+    color: var(--matte-gray);
+  }
+}
