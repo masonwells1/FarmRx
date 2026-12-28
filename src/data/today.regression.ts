@@ -305,6 +305,7 @@ const card = todaySprayWindow(fieldsData.fields, readForecast, nowMs)
 assert.ok(card, 'A fresh cached forecast produces a spray card.')
 assert.equal(card.level, 'good'); assert.equal(card.fieldName, 'North Forty')
 assert.match(card.headline, /^Good spray window until 10 AM$/, `Headline was ${card.headline}`)
+assert.match(card.conditions, /°F/)
 assert.deepEqual(card.details, ['Wind 6 mph SW', 'No rain expected'])
 assert.equal(storage.writes, 0, 'Reading the spray card wrote nothing.')
 // The field's wall clock now is placed from the instant and the provider's zone (its offset when the zone is unknown), never from

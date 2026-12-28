@@ -8,6 +8,12 @@ import {
   type ReactNode,
 } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
+import { useOptionalFarmAccess } from "./auth/FarmAccessContext";
+import { canEditFarmModule } from "./auth/farmContext";
+import { fieldChoiceStorage, readFieldChoices, rememberField, toggleFieldFavorite } from "./data/fieldChoices";
+import { todayRecordTiles } from "./data/todayTiles";
+import { glyph, tileGlyphs } from "./components/RecordGlyphs";
+import { FieldActivity } from "./components/FieldActivity";
 import { fieldsRepository, moduleYear } from "./data";
 import { loadHarvestComparison, type GrainLoad } from "./data/grain";
 import type {
@@ -493,6 +499,13 @@ function toDraft(
 export function FieldsPage() {
   const { data, error, refresh } = useFieldsData();
   const navigate = useNavigate();
+  const scope = useOptionalFarmAccess()?.profile.operationContext ?? null;
+  const [query, setQuery] = useState("");
+  const [group, setGroup] = useState("all");
+  const choices = useMemo(() => readFieldChoices(fieldChoiceStorage(), scope,
+    data?.fields.filter((f) => f.is_active && f.farm_id === scope?.farmId) ?? []), [data, scope]);
+  const selected = group === "starred" ? choices.favoriteIds : group === "recent" ? choices.recentIds : null;
+  const search = query.trim().toLowerCase();
   const [cropFilter, setCropFilter] = useState("all");
   const [entityFilter, setEntityFilter] = useState("all");
   const [arrangementFilter, setArrangementFilter] = useState("all");
@@ -510,7 +523,9 @@ export function FieldsPage() {
       !data
         ? []
         : data.fields
-            .filter((field) => field.is_active)
+            .filter((field) => field.is_active && (!selected || selected.includes(field.id)))
+            .filter((field) => !search || [field.name, field.county, field.state, field.fsa_farm_number,
+              field.fsa_tract_number, ...cropNames(data, field.id)].some((value) => value?.toLowerCase().includes(search)))
             .filter(
               (field) =>
                 appliedEntityFilter === "all" ||
@@ -557,6 +572,8 @@ export function FieldsPage() {
               return sortAscending ? compared : -compared;
             }),
     [
+      selected,
+      search,
       appliedArrangementFilter,
       appliedCropFilter,
       data,
@@ -585,7 +602,13 @@ export function FieldsPage() {
   const toggleMissingCrop = () =>
     setMissingCropOnly((value) => {
       const next = !value;
-      if (next) setCropFilter("all");
+      if (next) {
+        setCropFilter("all");
+        setArrangementFilter("all");
+        setEntityFilter("all");
+        setGroup("all");
+        setQuery("");
+      }
       return next;
     });
   return (
@@ -628,6 +651,16 @@ export function FieldsPage() {
         </button>
       </div>
       <section className="data-card" aria-label="Field list">
+        {activeFields.length > 0 && <div className="field-find">
+          <input type="search" aria-label="Search fields" placeholder="Field, crop, county or FSA number" value={query} onChange={(e) => setQuery(e.target.value)} />
+          {(choices.favoriteIds.length > 0 || choices.recentIds.length > 0) &&
+            <div className="farm-segments" role="group" aria-label="Show fields">
+              {["all", "starred", "recent"].map((name) =>
+                <button key={name} type="button" aria-pressed={group === name} onClick={() => setGroup(name)}>
+                  {name === "all" ? "All" : name === "starred" ? "Starred" : "Recent"}
+                </button>)}
+            </div>}
+        </div>}
         {showFilters && <div className="filter-bar" aria-label="Filter fields">
           <FilterSelect
             label="Crop"
@@ -720,7 +753,9 @@ export function FieldsPage() {
         </div>
         {visibleFields.length === 0 && (
           <div className="filter-empty">
-            {activeFields.length === 0 ? "No fields yet. Tap Add field to start." : "No fields match. Clear a filter to see them all."}
+            {activeFields.length === 0 ? "No fields yet. Tap Add field to start." :
+              group === "starred" && !choices.favoriteIds.length ? "Tap the star on a field to keep it here." :
+              "No fields match. Clear a filter to see them all."}
           </div>
         )}
         <div className="table-total">
@@ -934,6 +969,7 @@ export function FieldDetailPage({ readHarvestLoads }: { readHarvestLoads?: () =>
   }, [readHarvestLoads]);
   const { id } = useParams();
   const location = useLocation();
+  const access = useOptionalFarmAccess();
   const fieldLock = useRef(createSubmitLock());
   const dataRef = useRef<FieldsData | null>(null);
   const saveTail = useRef<Promise<void>>(Promise.resolve());
@@ -950,6 +986,11 @@ export function FieldDetailPage({ readHarvestLoads }: { readHarvestLoads?: () =>
   if (detail.kind === "missing_arrangement")
     return <MissingArrangementState field={detail.field} />;
   const { field, arrangement } = detail;
+  const profile = access?.profile;
+  const active = field.is_active && profile && profile.farmId === field.farm_id;
+  const crops = cropRows(data, field.id, moduleYear);
+  const setup = active && canEditFarmModule(profile, "fields") ? new URLSearchParams(location.search).get("setup") : null;
+  const actions = active ? todayRecordTiles(profile).filter((tile) => ["rain", "scouting", "spray", "harvest"].includes(tile.kind)) : [];
   const save = (patch: FieldEditPatch) => {
     const queued = saveTail.current.then(async () => {
       const latest = dataRef.current;
@@ -987,41 +1028,61 @@ export function FieldDetailPage({ readHarvestLoads }: { readHarvestLoads?: () =>
         <div>
           <h1>{field.name}</h1>
           <p>
-            {[field.county, field.state].filter(Boolean).join(", ") ||
+            {formatAcres(field.total_acres)} · {[field.county, field.state].filter(Boolean).join(", ") ||
               "Location not recorded"}
           </p>
         </div>
+        {active && <FieldStar key={field.id} data={data} field={field} />}
       </div>
       {pageNotice && (
         <p className="form-error" role="status">
           {pageNotice}
         </p>
       )}
-      <BasicsCard
-        data={data}
-        field={field}
-        onSave={save}
-      />
-      <AgreementCard
-        data={data}
-        field={field}
-        arrangement={arrangement}
-        onSave={save}
-      />
-      <YieldPriceCard
-        data={data}
-        field={field}
-        onSave={save}
-      />
+      {active && <>
+        <section className="field-now" aria-label="This season">
+          {crops.map((crop) => <div key={crop.id} className="season-line">
+            <strong>{cropName(data, crop.commodity_id)} · {crop.crop_year}</strong>
+            <span>{crop.harvested_bushels != null && crop.planted_acres > 0
+              ? number.format(crop.harvested_bushels / crop.planted_acres) + " bu/ac harvested"
+              : crop.expected_yield_per_acre != null ? number.format(crop.expected_yield_per_acre) + " bu/ac planned" : formatAcres(crop.planted_acres)}</span>
+          </div>)}
+          {!crops.length && <div className="season-line"><strong>{moduleYear} crop</strong><span>Not set</span></div>}
+          {actions.length > 0 && <nav aria-label="Record for this field" className="field-record">
+            {actions.map((tile) => <Link key={tile.kind} to={tile.to + "?field=" + encodeURIComponent(field.id)} state={tile.state}>
+              {glyph(tileGlyphs[tile.kind])}
+              {tile.kind === "scouting" ? "Scout" : tile.kind === "spray" ? "Spray" : tile.label}
+            </Link>)}
+          </nav>}
+          <FieldActivity key={field.id} profile={profile} fieldId={field.id} />
+        </section>
+      </>}
       <RecordsCard
         data={data}
         field={field}
         harvestLoads={harvestLoads}
         loadsComplete={loadsComplete}
         onSave={save}
+        startEditing={setup === "crop"}
       />
+      <YieldPriceCard data={data} field={field} onSave={save} startEditing={setup === "yield" && crops.length > 0} />
+      <BasicsCard data={data} field={field} onSave={save} />
+      <AgreementCard data={data} field={field} arrangement={arrangement} onSave={save} />
     </section>
   );
+}
+
+function FieldStar({ data, field }: { data: FieldsData; field: Field }) {
+  const scope = useOptionalFarmAccess()?.profile.operationContext ?? null;
+  const fields = useMemo(() => data.fields.filter((f) => f.is_active && f.farm_id === field.farm_id), [data, field.farm_id]);
+  const [starred, setStarred] = useState(() => readFieldChoices(fieldChoiceStorage(), scope, fields).favoriteIds.includes(field.id));
+  useEffect(() => {
+    rememberField(fieldChoiceStorage(), scope, fields, field.id);
+  }, [scope, fields, field.id]);
+  return <button className="field-star" type="button" aria-label="Favorite field" aria-pressed={starred}
+    onClick={() => setStarred(toggleFieldFavorite(fieldChoiceStorage(), scope, fields, field.id).includes(field.id))}>
+    {glyph("m12 3 2.9 5.9 6.5 1-4.7 4.5 1.1 6.4-5.8-3-5.8 3 1.1-6.4-4.7-4.5 6.5-1Z")}
+  </button>;
 }
 
 function Card({
@@ -1035,8 +1096,12 @@ function Card({
   onEdit: () => void;
   children: ReactNode;
 }) {
+  const card = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (editing) card.current?.scrollIntoView({ block: "start" });
+  }, [editing]);
   return (
-    <section className="detail-card edit-card">
+    <section className="detail-card edit-card" ref={card}>
       <div className="card-heading">
         <span>{title}</span>
         <button className="card-edit" type="button" onClick={onEdit}>
@@ -1592,14 +1657,16 @@ function AgreementCard({
 function YieldPriceCard({
   data,
   field,
+  startEditing,
   onSave,
 }: {
+  startEditing: boolean;
   data: FieldsData;
   field: Field;
   onSave: (patch: FieldEditPatch) => Promise<void>;
 }) {
   const rows = cropRows(data, field.id, moduleYear);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(startEditing);
   const freshValues = () =>
     rows.map((row) => ({
       id: row.id,
@@ -1741,8 +1808,10 @@ function RecordsCard({
   field,
   harvestLoads,
   loadsComplete,
+  startEditing,
   onSave,
 }: {
+  startEditing: boolean;
   data: FieldsData;
   field: Field;
   harvestLoads: GrainLoad[];
@@ -1750,7 +1819,7 @@ function RecordsCard({
   onSave: (patch: FieldEditPatch) => Promise<void>;
 }) {
   const rows = cropRows(data, field.id);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(startEditing);
   const freshValues = () =>
     rows.map((row) => ({
       ...row,

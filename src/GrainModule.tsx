@@ -512,6 +512,23 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
   ].includes(rawTab)
     ? rawTab
     : "";
+  const contractKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (!workspace || tabPath !== "contracts" || !view?.contractId || contractKey.current === location.key) return;
+    const contract = workspace.grain_contracts.find((item) => item.id === view.contractId && item.farm_id === workspace.fields.farm.id);
+    const estimate = contract && workspace.production_estimates.find((item) => sameScope(item, contract));
+    if (!estimate) {
+      setRepairNotice("That contract is no longer available. Check the crop year or search again.");
+    } else if (selectedEstimateId !== estimate.id) {
+      setFilterYear(null);
+      setSelectedEstimateId(estimate.id);
+      return;
+    } else {
+      setRepairNotice("");
+      focusGrainSection("contract-" + contract.id);
+    }
+    contractKey.current = location.key;
+  }, [workspace, location.key, tabPath, selectedEstimateId, view?.contractId]);
   const jumpTo = useRef(view?.section);
   useEffect(() => {
     if (!workspace || !jumpTo.current) return;
@@ -1365,7 +1382,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
                     const exposure = contractPricing(contract, settledContracts);
                     return (
                     <Fragment key={contract.id}>
-                    <tr className="contract-row">
+                    <tr className="contract-row" id={"contract-" + contract.id} tabIndex={-1}>
                       <td className="phone-full" data-label="Buyer">
                         <strong>{contract.buyer}</strong>
                         <ContractHistory contract={contract} />

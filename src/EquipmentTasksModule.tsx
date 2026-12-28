@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { confirmDialog } from "./components/ConfirmDialog";
-import { useLocation, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
+import { useOptionalFarmAccess } from "./auth/FarmAccessContext";
+import { canEditFarmModule } from "./auth/farmContext";
 import { focusReminder } from "./lib/focusReminder";
 import { parseTodayRecordIntent } from "./data/todayIntents";
 import { formatFarmDate } from "./lib/farmDate";
@@ -21,6 +23,8 @@ import { OPERATIONAL_INTEGRITY_UPDATE_MESSAGE } from "./data/operationalIntegrit
 import { SaveReceipt } from "./components/SaveReceipt";
 import { useSaveReceipt } from "./lib/saveReceipt";
 import { NeedsAttentionList } from "./components/NeedsAttentionList";
+import { DraftBoundary, useDraftLock, useFormDrafts } from "./components/FormDrafts";
+import { NetworkStatusNote } from "./components/NetworkStatusNote";
 const today = () => farmLocalCalendarDate();
 const money = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -321,7 +325,7 @@ function EquipmentForm({
         Year
         <input
           name="year"
-          type="number"
+          type="number" inputMode="decimal"
           min="1900"
           max="2100"
           defaultValue={equipment?.model_year ?? ""}
@@ -358,7 +362,7 @@ function EquipmentForm({
         Purchase price
         <input
           name="price"
-          type="number"
+          type="number" inputMode="decimal"
           min="0"
           step="any"
           defaultValue={equipment?.purchase_price ?? ""}
@@ -406,6 +410,7 @@ function EquipmentDetail({
   serviceId: string | null;
   close: (receiptId?: string) => void;
 }) {
+  const access = useOptionalFarmAccess();
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [operationalIntegrityReady, setOperationalIntegrityReady] = useState(false);
@@ -613,7 +618,7 @@ function EquipmentDetail({
           <form className="equipment-form compact" onSubmit={meter}>
             <label>
               {equipment.meter_unit}
-              <input name="reading" type="number" min="0" step="any" required />
+              <input name="reading" type="number" inputMode="decimal" min="0" step="any" required />
             </label>
             <label>
               Date
@@ -665,11 +670,11 @@ function EquipmentDetail({
               </label>
               <label>
                 Every how many {equipment.meter_unit}
-                <input name="meter" type="number" min="0.01" step="any" />
+                <input name="meter" type="number" inputMode="decimal" min="0.01" step="any" />
               </label>
               <label>
                 Or every how many months
-                <input name="months" type="number" min="1" />
+                <input name="months" type="number" inputMode="decimal" min="1" />
               </label>
               <button className="primary-action">Add reminder</button>
             </form>
@@ -697,11 +702,11 @@ function EquipmentDetail({
           </label>
           <label>
             Cost
-            <input name="cost" type="number" min="0" step="any" />
+            <input name="cost" type="number" inputMode="decimal" min="0" step="any" />
           </label>
           <label>
             Meter reading
-            <input name="reading" type="number" min="0" step="any" />
+            <input name="reading" type="number" inputMode="decimal" min="0" step="any" />
           </label>
           <label>
             Reset a reminder
@@ -723,6 +728,8 @@ function EquipmentDetail({
           Add service task
         </button>
         <h3>Service history</h3>
+        {access && canEditFarmModule(access.profile, "profitability") && logs.some((row) => row.cost != null) &&
+          <Link className="secondary-action" to={"/profitability/budgets?machine=" + equipment.id}>Review costs in a budget</Link>}
         {logs.length ? (
           logs.map((x) => (
             <div className="list-row" key={x.id}>
@@ -788,6 +795,7 @@ export function TasksPage({
 }) {
   const { workspace, error, loading, reload, attentionQueueKey } = useWorkspace(repository);
   const location = useLocation();
+  const formDrafts = useFormDrafts();
   const [filter, setFilter] = useState<TaskBoardFilter>(null);
   // A Today "Task" tile arrives with a record intent: open the new-task form at once, exactly as the Add task button would.
   const [adding, setAdding] = useState(false);
@@ -838,11 +846,12 @@ export function TasksPage({
         set={setFilter}
       />
       {(adding || editing) && (
+        <DraftBoundary key={editing?.id ?? "new"} name={"task:" + (editing?.id ?? "new")}>
         <TaskForm
-          key={editing?.id ?? "new"}
           repository={repository}
           workspace={workspace}
           task={editing}
+          formDrafts={formDrafts}
           done={(receiptId) => {
             setLastReceiptId(receiptId);
             setAdding(false);
@@ -854,6 +863,7 @@ export function TasksPage({
             setEditing(null);
           }}
         />
+        </DraftBoundary>
       )}
       <div className="task-board">
         {(["todo", "doing", "done"] as TaskStatus[]).map((status) => (
@@ -938,6 +948,8 @@ function TaskColumn({
 }) {
   const navigate = useNavigate();
   const [more, setMore] = useState(false);
+  const [swipeTaskId, setSwipeTaskId] = useState<string | null>(null);
+  const startTouch = useRef<{ x: number; y: number } | null>(null);
   const taskLocks = useRef(createSubmitLockMap());
   const rows = [...tasks].sort(
     status === "done"
@@ -1011,10 +1023,24 @@ function TaskColumn({
           const programHref = programCard.href;
           return (
             <article
-              className={`task-card ${severity}${programCard.trackerOwned ? " program-task" : ""}`}
+              className={`task-card ${severity}${programCard.trackerOwned ? " program-task" : ""}${swipeTaskId === task.id ? " task-swipe-open" : ""}`}
               key={task.id}
               tabIndex={-1}
               ref={task.id === targetId ? focusReminder : undefined}
+              onTouchStart={(event) => {
+                const point = event.touches[0];
+                startTouch.current = point && event.touches.length === 1 ? { x: point.clientX, y: point.clientY } : null;
+              }}
+              onTouchEnd={(event) => {
+                const start = startTouch.current;
+                startTouch.current = null;
+                const end = event.changedTouches[0];
+                if (!start || !end || programCard.trackerOwned) return;
+                const dx = start.x - end.clientX;
+                if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(start.y - end.clientY)) {
+                  setSwipeTaskId(dx > 0 ? task.id : null);
+                }
+              }}
             >
               {programHref ? (
                 <button
@@ -1095,6 +1121,20 @@ function TaskColumn({
                 )}
                 </>}
               </div>
+              {swipeTaskId === task.id && !programCard.trackerOwned && (
+                <div className="task-swipe-actions" aria-label={`Quick actions for ${task.title}`}>
+                  <button type="button" className="secondary-action" onClick={() => { setSwipeTaskId(null); edit(task); }}>Edit</button>
+                  {task.status !== "done" && (
+                    <button type="button" className="primary-action" onClick={async () => {
+                      if (await confirmDialog({ title: "Mark this task done?", body: task.title, confirmLabel: "Mark done" })) {
+                        await move(task, "done");
+                        setSwipeTaskId(null);
+                      }
+                    }}>Mark done</button>
+                  )}
+                  <button type="button" className="text-action" onClick={() => setSwipeTaskId(null)}>Close</button>
+                </div>
+              )}
             </article>
           );
         })
@@ -1132,26 +1172,74 @@ function TaskForm({
   task,
   done,
   cancel,
+  formDrafts,
 }: {
   repository: EquipmentTasksRepository;
   workspace: EquipmentTasksWorkspace;
   task: FarmTask | null;
   done: (receiptId: string) => void;
   cancel: () => void;
+  formDrafts?: ReturnType<typeof useFormDrafts>;
 }) {
+  type TaskDraft = { title: string; details: string; priority: TaskPriority; assigned: string; due: string; field: string; equipment: string };
+  const validPriorities: readonly TaskPriority[] = ["normal", "high", "urgent"];
+  const draftKey = "task:" + (task?.id ?? "new");
+  const stored = formDrafts?.get<TaskDraft & { updatedAt?: string }>(draftKey);
+  const changed = task && stored && stored.updatedAt !== task.updated_at;
+  const rawDraft = changed ? null : stored;
+  const savedDraft: TaskDraft | null = rawDraft && typeof rawDraft.title === "string" && typeof rawDraft.details === "string"
+    ? {
+      title: rawDraft.title,
+      details: rawDraft.details,
+      priority: validPriorities.includes(rawDraft.priority) ? rawDraft.priority : "normal",
+      assigned: workspace.members.some(member => member.user_id === rawDraft.assigned) ? rawDraft.assigned : "",
+      due: /^\d{4}-\d{2}-\d{2}$/.test(rawDraft.due) ? rawDraft.due : "",
+      field: workspace.fields.fields.some(field => field.id === rawDraft.field) ? rawDraft.field : "",
+      equipment: workspace.equipment.some(item => item.id === rawDraft.equipment) ? rawDraft.equipment : "",
+    }
+    : null;
   const [error, setError] = useState<string | null>(null);
   const [lastSaveId, setLastSaveId] = useState<string | null>(null);
   const receipt = useSaveReceipt(lastSaveId);
   const [priority, setPriority] = useState<TaskPriority>(
-    task?.priority ?? "normal",
+    savedDraft?.priority ?? task?.priority ?? "normal",
   );
-  const submitLock = useRef(createSubmitLock());
+  const submitLock = useDraftLock(draftKey);
+  const form = useRef<HTMLFormElement>(null);
+  function remember(nextPriority = priority) {
+    if (form.current) {
+      const fields = new FormData(form.current);
+      formDrafts?.set(draftKey, {
+        updatedAt: task?.updated_at,
+        title: String(fields.get("title") ?? ""),
+        details: String(fields.get("details") ?? ""),
+        priority: nextPriority,
+        assigned: String(fields.get("assigned") ?? ""),
+        due: String(fields.get("due") ?? ""),
+        field: String(fields.get("field") ?? ""),
+        equipment: String(fields.get("equipment") ?? ""),
+      });
+    }
+  }
+  const lastTask = !task ? formDrafts?.get<{ title: string; details: string; priority: TaskPriority }>("task:last") : null;
+  function copyLastTask() {
+    if (!lastTask || !form.current) return;
+    const title = form.current.elements.namedItem("title");
+    const details = form.current.elements.namedItem("details");
+    if (!(title instanceof HTMLInputElement) || !(details instanceof HTMLTextAreaElement)) return;
+    title.value = lastTask.title;
+    details.value = lastTask.details;
+    setPriority(validPriorities.includes(lastTask.priority) ? lastTask.priority : "normal");
+    remember(validPriorities.includes(lastTask.priority) ? lastTask.priority : "normal");
+  }
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!submitLock.current.acquire()) return;
-    const f = new FormData(e.currentTarget);
+    const lock = submitLock.current;
+    if (!lock.acquire()) return;
     try {
-      const id = task?.id ?? crypto.randomUUID();
+      const f = new FormData(e.currentTarget);
+      const id = task?.id ?? formDrafts?.get<{ id: string }>("task:id")?.id ?? crypto.randomUUID();
+      if (!task) formDrafts?.set("task:id", { id });
       setLastSaveId(id);
       await repository.saveTask({
         id,
@@ -1170,23 +1258,35 @@ function TaskForm({
         program_cycle_key: task?.program_cycle_key ?? null,
         expected_updated_at: task?.updated_at ?? null,
       });
+      if (!task) {
+        formDrafts?.set("task:last", {
+          title: String(f.get("title")).trim(),
+          details: String(f.get("details")).trim(),
+          priority,
+        });
+        formDrafts?.clear("task:id");
+      }
+      formDrafts?.clear(draftKey);
       done(id);
     } catch (caught) {
       setError(farmerError(caught, "save this task"));
     } finally {
-      submitLock.current.release();
+      lock.release();
     }
   }
   return (
-    <form className="equipment-form task-form" onSubmit={submit}>
+    <form ref={form} inert={submitLock.current.locked} className="equipment-form task-form" onChange={() => remember()} onSubmit={submit}>
       <h2>{task ? "Edit task" : "Add task"}</h2>
+      <NetworkStatusNote />
+      {changed && <p className="wide" role="status">This task changed while you were away. You're seeing the latest saved version.</p>}
+      {!task && !savedDraft && lastTask?.title && <button type="button" onClick={copyLastTask}>Use last task</button>}
       <label className="wide">
         Task
-        <input autoFocus name="title" defaultValue={task?.title} required />
+        <input autoFocus name="title" defaultValue={savedDraft?.title ?? task?.title ?? ""} required />
       </label>
       <label className="wide">
         Details
-        <textarea name="details" defaultValue={task?.details ?? ""} />
+        <textarea name="details" defaultValue={savedDraft?.details ?? task?.details ?? ""} />
       </label>
       <fieldset>
         <legend>Priority</legend>
@@ -1195,7 +1295,7 @@ function TaskForm({
             type="button"
             className={priority === x ? "active" : ""}
             key={x}
-            onClick={() => setPriority(x)}
+            onClick={() => { setPriority(x); remember(x); }}
           >
             {x}
           </button>
@@ -1203,7 +1303,7 @@ function TaskForm({
       </fieldset>
       <label>
         Assigned to
-        <select name="assigned" defaultValue={task?.assigned_to ?? ""}>
+        <select name="assigned" defaultValue={savedDraft?.assigned ?? task?.assigned_to ?? ""}>
           <option value="">Unassigned</option>
           {workspace.members.map((x) => (
             <option key={x.user_id} value={x.user_id}>
@@ -1214,11 +1314,11 @@ function TaskForm({
       </label>
       <label>
         Due date
-        <input name="due" type="date" defaultValue={task?.due_on ?? ""} />
+        <input name="due" type="date" defaultValue={savedDraft?.due ?? task?.due_on ?? ""} />
       </label>
       <label>
         Linked field
-        <select name="field" defaultValue={task?.field_id ?? ""}>
+        <select name="field" defaultValue={savedDraft?.field ?? task?.field_id ?? ""}>
           <option value="">No field</option>
           {workspace.fields.fields.map((x) => (
             <option key={x.id} value={x.id}>
@@ -1229,7 +1329,7 @@ function TaskForm({
       </label>
       <label>
         Linked machine
-        <select name="equipment" defaultValue={task?.equipment_id ?? ""}>
+        <select name="equipment" defaultValue={savedDraft?.equipment ?? task?.equipment_id ?? ""}>
           <option value="">No machine</option>
           {workspace.equipment.map((x) => (
             <option key={x.id} value={x.id}>
@@ -1240,9 +1340,9 @@ function TaskForm({
       </label>
       <Notice error={error} />
       <SaveReceipt state={receipt} />
-      <div>
+      <div className="phone-form-save-bar">
         <button className="primary-action">Save task</button>
-        <button type="button" onClick={cancel}>
+        <button type="button" onClick={() => { formDrafts?.clear(draftKey); if (!task) formDrafts?.clear("task:id"); cancel(); }}>
           Cancel
         </button>
       </div>

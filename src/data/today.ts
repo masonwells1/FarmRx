@@ -194,7 +194,7 @@ export function todayNextUp(input: { profile: FarmAccessProfile; today: string; 
   return items.sort((a, b) => urgencyOrder[a.urgency] - urgencyOrder[b.urgency])
 }
 
-export type TodaySprayCard = { level: SprayLevel; headline: string; details: string[]; fieldName: string }
+export type TodaySprayCard = { level: SprayLevel; headline: string; details: string[]; conditions: string; fieldName: string }
 
 export type TodayGrainLine = { headline: string; detail: string; to: string; state: unknown; estimateId: string }
 const price = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -306,7 +306,8 @@ export function todaySprayWindow(fields: readonly Field[], readForecast: (latitu
     const rainChance = day?.precipitation_probability_max ?? null
     const details = [`Wind ${formatMph(sample.wind_speed_mph)} ${compassLabel(sample.wind_direction_degrees)}`, rainChance === null ? 'Rain chance unknown' : rainChance < 30 ? 'No rain expected' : `${Math.round(rainChance)}% rain chance`]
     if (verdict.level === 'good' && !dark && window && !windowIsNow) details.push(`Next window opens at ${formatHour(window.start)}`)
-    const card: TodaySprayCard = { level, headline, details, fieldName: field.name }
+    const card: TodaySprayCard = { level, headline, details, fieldName: field.name,
+      conditions: Math.round(sample.temperature_f) + '°F' + (day && day.precipitation_sum_in > 0 ? ' · ' + day.precipitation_sum_in.toFixed(2) + ' in forecast' : '') }
     if (!best || levelOrder[card.level] < levelOrder[best.level]) best = card
   }
   return best

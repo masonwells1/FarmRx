@@ -320,7 +320,7 @@ async function mockSupabase(page: Page, accessible = farms, notifications: unkno
     if (rest === 'farm_rep_access') { const farm = requestedFarm(url); if (route.request().method() !== 'GET' || !exactQuery(url, { select: 'farm_id,rep_user_id,enabled,revoked_at', farm_id: `eq.${farm.id}`, rep_user_id: `eq.${activeUserId}` })) { await rejectShape('farm_rep_access query'); return }; await fulfillJson(route, profile.namedRep ? { farm_id: farm.id, rep_user_id: activeUserId, enabled: true, revoked_at: null } : null); return }
     if (emptyUnknownReads && rest && Object.hasOwn(programsSharedShapes, rest) && route.request().method() === 'GET' && exactQuery(url, programsSharedShapes[rest]!(requestedFarm(url)))) { await fulfillJson(route, []); return }
     if (emptyUnknownReads && rest && Object.hasOwn(programsReadQueries, rest)) { const farm = requestedFarm(url); if (route.request().method() !== 'GET' || !exactQuery(url, programsReadQueries[rest]!(farm))) { await rejectShape(`${rest} query`); return }; await fulfillJson(route, moduleRows[rest] ?? []); return }
-    if (rest && Object.hasOwn(fieldsReadQueries, rest)) { const farm = requestedFarm(url); if (route.request().method() !== 'GET' || !exactQuery(url, fieldsReadQueries[rest]!(farm))) { await rejectShape(`${rest} query`); return }; await fulfillJson(route, rowsFor(rest, farm)); return }
+    if (rest && Object.hasOwn(fieldsReadQueries, rest)) { const farm = requestedFarm(url); if (route.request().method() !== 'GET' || !exactQuery(url, fieldsReadQueries[rest]!(farm))) { await rejectShape(`${rest} query`); return }; const rows = moduleRows[rest] ?? rowsFor(rest, farm); await fulfillJson(route, rest === 'commodities' ? rows : rows.filter(row => (row as { farm_id: string }).farm_id === farm.id)); return }
     // LD-1: the farm's trucks, read only while the Loads form is open -- never as part of the grain
     // workspace, because Today serves its front door from that load and a named rep's Today must make
     // no equipment read at all. Matched by exact shape rather than by table name: Equipment and
@@ -569,6 +569,7 @@ test('requesting a new link survives recovery-origin handoff with an ordinary se
   expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? 'null')?.user?.id, `farm-rx-auth:${projectRef}`)).toBe(userId)
   expect(unexpected).toEqual([])
 })
+
 
 async function mockRecoveryAuth(page: Page) {
   const recovery = session()
@@ -1829,6 +1830,7 @@ test('a second delivery reuses the product just created', async ({ page, context
   expect(unexpected).toEqual([])
 })
 
+
 test('A populated budget fits a small phone and keeps field columns for printing', async ({ page, context }) => {
   await page.setViewportSize({ width: 320, height: 844 })
   await seedSession(context)
@@ -1868,6 +1870,455 @@ test('A populated budget fits a small phone and keeps field columns for printing
   await page.emulateMedia({ media: 'print' })
   await expect(fields).toHaveCSS('display', 'table')
   await expect(fields).toHaveCSS('visibility', 'visible')
+  expect(unexpected).toEqual([])
+})
+
+test('A budget shows cash and balance from the matching grain ledger without changing costs', async ({ page, context }) => {
+  await seedSession(context)
+  const budget = '00000000-0000-4000-8000-000000007121'
+  const row = { farm_id: farmA, created_at: now, updated_at: now, notes: null }
+  const rows = todayRows(farms[0])
+  const delivery = { id: '00000000-0000-4000-8000-000000007122', farm_id: farmA, grain_contract_id: '00000000-0000-4000-8000-000000000061',
+    bushels: 100, delivered_on: '2026-10-02', note: null, created_at: now, grain_load_id: null }
+  const sale = { id: '00000000-0000-4000-8000-000000007123', farm_id: farmA, grain_load_id: null, grain_contract_delivery_id: delivery.id,
+    settled_on: '2026-10-03', wet_bushels: 100, dry_bushels: 100, paid_bushels: 100, shrink_bushels: 0, price_dollars_per_bu: 4.2,
+    gross_cents: 42000, checkoff_cents: 0, discounts_cents: 0, net_cents: 42000, payment_due_on: null, note: null, created_at: now }
+  const payment = { id: '00000000-0000-4000-8000-000000007124', farm_id: farmA, grain_settlement_id: sale.id, paid_on: '2026-10-04',
+    amount_cents: 10000, payment_kind: 'advance', note: null, created_at: now }
+  const corn = { ...row, id: budget, crop_year: 2026, commodity_id: commodityId, operating_entity_id: null, enterprise_label: null,
+    name: 'Corn base', expected_yield_per_acre: 200, expected_price_per_bushel: 4.5, rp_coverage_pct: null, rp_aph_yield: null,
+    rp_projected_price: null, rp_premium_per_acre: null, copied_from_budget_id: null }
+  const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, {
+    ...rows, crop_budgets: [{ ...corn, id: '00000000-0000-4000-8000-000000007120', crop_year: 2025, name: 'Old corn' }, corn],
+    grain_contract_deliveries: [delivery], grain_settlements: [sale], grain_settlement_payments: [payment],
+  })
+  await page.route('**/rest/v1/rpc/replace_profitability_matrix_steps', route => route.fulfill({ status: 403, json: { code: '42501', message: 'Permission to edit this farm' } }))
+  await page.goto('/profitability/budgets?budget=' + budget)
+  await page.getByText('Harvest & buyer payments').click()
+  const records = page.locator('.budget-records')
+  await expect(records).toContainText('Cash received · $100.00')
+  await expect(records).toContainText('Still owed on settlements · $320.00')
+  await expect(records).toContainText('Delivered · 100 bu')
+  await records.getByRole('link').filter({ hasText: 'Cash received' }).click()
+  await expect(page).toHaveURL('/grain/contracts')
+  expect(unexpected).toEqual([])
+})
+
+test('Unfinished task edits stay with the original task version and clear on cancel', async ({ page, context }) => {
+  await seedSession(context)
+  const rows = todayRows(farms[0])
+  const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, rows)
+  await page.goto('/tasks')
+  const edit = page.locator('.task-card').filter({ hasText: 'Fix the planter' }).getByRole('button', { name: 'Edit', exact: true })
+  const form = page.locator('.task-form')
+  const title = form.locator('[name=title]')
+  const due = form.getByLabel('Due date')
+  const today = page.getByRole('link', { name: 'Today', exact: true })
+  await edit.click()
+  await title.fill('Check the planter chains')
+  await due.fill('2027-04-02')
+  await today.click()
+  await page.locator('[data-record=task]').click()
+  await expect(title).toHaveValue('')
+  await edit.click()
+  await expect(title).toHaveValue('Check the planter chains')
+  await expect(due).toHaveValue('2027-04-02')
+  await form.getByRole('button', { name: 'Cancel' }).click()
+  await edit.click()
+  await expect(title).toHaveValue('Fix the planter')
+  await title.fill('Unfinished edits')
+  await today.click()
+  const tasks = rows.farm_tasks!
+  tasks[0] = { ...tasks[0] as Record<string, unknown>, updated_at: '2026-07-16T12:00:00.000Z', due_on: '2027-04-03' }
+  await page.locator('[data-record=task]').click()
+  await edit.click()
+  await expect(form.getByRole('status')).toContainText('latest saved version')
+  await expect(title).toHaveValue('Fix the planter')
+  await expect(due).toHaveValue('2027-04-03')
+  expect(unexpected).toEqual([])
+})
+
+test('A task save can be corrected, retried and opened again without duplicate records', async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await seedSession(context)
+  const rows = todayRows(farms[0])
+  const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, rows)
+  const saved: string[] = []
+  await page.route('**/rest/v1/farm_tasks?*', async route => {
+    const request = route.request()
+    if (request.method() === 'GET' && new URL(request.url()).searchParams.has('id')) return fulfillJson(route, [])
+    if (request.method() !== 'POST') return route.fallback()
+    const task = { ...request.postDataJSON(), created_by: userId, created_at: now, updated_at: now, completed_at: null, completed_by: null }
+    saved.push(task.title)
+    rows.farm_tasks!.push(task)
+    await fulfillJson(route, [task])
+  })
+  await page.goto('/today')
+  await page.locator('[data-record=task]').click()
+  const title = page.locator('.task-form input[name=title]')
+  const save = page.getByRole('button', { name: 'Save task' })
+  await title.fill('   ')
+  await save.click()
+  await expect(page.locator('.task-form')).not.toHaveAttribute('inert')
+  await expect(title).toBeEditable()
+  expect(saved).toEqual([])
+  await title.fill('Inspect the combine')
+  await save.click()
+  await expect(page.locator('.task-form')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Add task' }).click()
+  await expect(title).toHaveValue('')
+  await page.getByRole('button', { name: 'Use last task' }).click()
+  await expect(title).toHaveValue('Inspect the combine')
+  expect(saved).toEqual(['Inspect the combine'])
+  expect(unexpected).toEqual([])
+})
+
+test('Phone save buttons stay above navigation while recording', async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 664 })
+  await seedSession(context)
+  const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, todayRows(farms[0]))
+  const nav = page.getByRole('navigation', { name: 'Farm Rx navigation' })
+  await page.goto('/today')
+  for (const kind of ['spray', 'rain', 'scouting', 'task', 'harvest']) {
+    await page.locator('[data-record=' + kind + ']').click()
+    const form = page.locator('form:has(.phone-form-save-bar)').last()
+    await form.evaluate(node => node.scrollIntoView({ block: 'start' }))
+    const save = form.locator('.phone-form-save-bar .primary-action')
+    await expect(save).toBeInViewport({ ratio: 0.98 })
+    const box = (await save.boundingBox())!
+    expect(box.y + box.height, kind).toBeLessThanOrEqual((await nav.boundingBox())!.y + 1)
+    await nav.getByRole('link', { name: 'Today' }).click()
+  }
+  expect(unexpected).toEqual([])
+})
+
+test('A grower returning during a slow inventory save cannot submit a second delivery', async ({ page, context }) => {
+  await seedSession(context)
+  const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, todayRows(farms[0]))
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let saves = 0
+  await page.route('**/rest/v1/rpc/save_inventory_receipt_bundle', async route => {
+    const { p_receipt, p_lines: [line] } = route.request().postDataJSON()
+    saves++
+    await gate
+    await fulfillJson(route, {
+      receipt: { ...p_receipt, farm_id: farmA, created_at: now, created_by: userId, cancelled_by: null, cancelled_at: null, cancellation_reason: null },
+      lines: [{ ...line, receipt_id: p_receipt.id, inventory_units_per_entered_unit: 1, quantity_in_inventory_unit: line.entered_quantity }],
+    })
+  })
+  await page.goto('/inventory')
+  const receive = page.getByRole('button', { name: 'Receive product' })
+  await receive.click()
+  const quantity = page.locator('input[name=quantity]')
+  await quantity.fill('5')
+  await page.locator('input[name=price]').fill('17.25')
+  await page.locator('input[name=vendor]').fill('Test supplier')
+  await page.getByRole('button', { name: 'Save delivery' }).click()
+  try {
+    await expect.poll(() => saves).toBe(1)
+    await page.getByRole('link', { name: 'Today', exact: true }).click()
+    await page.locator('[data-record=spray]').click()
+    await expect(page.locator('.inventory-page')).toBeVisible()
+    await expect(page.locator('.sync-notice')).toContainText('Saving…')
+    await expect(quantity).toHaveCount(0)
+  } finally { release() }
+  await receive.click()
+  await expect(quantity).toHaveValue('')
+  await page.getByRole('button', { name: 'Copy last delivery' }).click()
+  await expect(quantity).toHaveValue('5')
+  await expect(page.locator('input[name=price]')).toHaveValue('17.25')
+  await expect(page.locator('input[name=vendor]')).toHaveValue('Test supplier')
+  await expect(page.locator('select[name=unit]')).toHaveValue('gal')
+  await expect(page.getByRole('button', { name: 'Copy last delivery' })).toBeHidden()
+  expect(saves).toBe(1)
+  expect(unexpected).toEqual([])
+})
+
+test('A grower can keep scouting photos instead of dropping them on an offline save', async ({ page, context }) => {
+  await seedSession(context)
+  const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, todayRows(farms[0]))
+  await page.goto('/today')
+  const scout = page.locator('[data-record=scouting]')
+  await scout.click()
+  const form = page.locator('.scouting-form')
+  const note = form.locator('textarea[name=note]')
+  await note.fill('Look along the fence')
+  await form.locator('input[type=file]').setInputFiles({ name: 'fence.png', mimeType: 'image/png', buffer: await note.screenshot() })
+  const preview = form.getByRole('img', { name: 'Selected fence.png' })
+  await expect(preview).toBeVisible()
+  await context.setOffline(true)
+  try {
+    await form.getByRole('button', { name: 'Save scouting note' }).click()
+    const prompt = page.getByRole('dialog', { name: 'Save without photos?' })
+    await expect(prompt.getByRole('button', { name: 'Save note only' })).toBeVisible()
+    await prompt.getByRole('button', { name: 'Keep editing' }).click()
+    await expect(preview).toBeVisible()
+    await expect(note).toHaveValue('Look along the fence')
+  } finally {
+    await context.setOffline(false)
+  }
+  await page.getByRole('link', { name: 'Today', exact: true }).click()
+  await scout.click()
+  await expect(preview).toBeVisible()
+  await expect(note).toHaveValue('Look along the fence')
+  await context.setOffline(true)
+  await form.getByRole('button', { name: 'Save scouting note' }).click()
+  await page.getByRole('button', { name: 'Save note only' }).click()
+  await expect(form).toHaveCount(0)
+  await expect(page.locator('.scouting-timeline')).toContainText('Look along the fence')
+  await expect(page.getByText(/Photos were left out/)).toBeVisible()
+  expect(unexpected).toEqual([])
+})
+
+test('A missing spray product keeps the old amounts for reference only', async ({ page, context }) => {
+  await seedSession(context)
+  const rows = todayRows(farms[0])
+  const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, rows)
+  await page.goto('/today')
+  const spray = page.locator('[data-record=spray]')
+  await spray.click()
+  const line = page.locator('.spray-product-row').first()
+  const product = line.getByRole('combobox', { name: 'Product', exact: true })
+  await expect(product).not.toHaveValue('')
+  await line.getByLabel('Rate', { exact: true }).fill('2')
+  await line.getByLabel('Total used').fill('20')
+  await line.getByLabel('Size of one package').fill('5')
+  await page.getByRole('link', { name: 'Today', exact: true }).click()
+  const products = rows.inventory_products!
+  products[0] = { ...products[0] as Record<string, unknown>, is_active: false }
+  await spray.click()
+  await expect(line.getByRole('status')).toContainText('2 qt per acre, 20 gal total, package size 5')
+  await expect(product).toHaveValue('')
+  await expect(product.locator('option')).toHaveCount(1)
+  await expect(line.getByLabel('Rate', { exact: true })).toHaveValue('')
+  await expect(line.getByLabel('Total used')).toHaveValue('')
+  await expect(line.getByLabel('Size of one package')).toHaveValue('')
+  expect(unexpected).toEqual([])
+})
+
+test('In-session drafts survive navigation across five records and a delivery without saving', async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await seedSession(context)
+  const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, todayRows(farms[0]))
+  await page.goto('/today')
+  const nav = page.getByRole('navigation', { name: 'Farm Rx navigation' })
+  const drafts = [
+    ['rain', '.field-log-form input[name=rainfall]', '0.64'],
+    ['scouting', '.scouting-form textarea[name=note]', 'Check fence'],
+    ['harvest', '.harvest-form input[name=bushels]', '712'],
+    ['task', '.task-form input[name=title]', 'Check sprayer boom'],
+    ['spray', '.spray-form input[name=pest]', 'Waterhemp'],
+  ]
+  for (const [kind, selector, value] of drafts) {
+    await page.locator('[data-record=' + kind + ']').click()
+    await page.locator(selector).last().fill(value)
+    if (kind === 'spray') {
+      await page.locator('.spray-form input[name=wind]').fill('7.5')
+      await page.locator('.spray-form select[name=status]').selectOption('draft')
+    }
+    await nav.getByRole('link', { name: 'Today' }).click()
+  }
+  await page.locator('[data-record=spray]').click()
+  await page.getByRole('button', { name: 'Receive product' }).click()
+  await page.locator('input[name=vendor]').fill('Prairie supply')
+  await page.locator('input[name=quantity]').fill('18')
+  await nav.getByRole('link', { name: 'Today' }).click()
+  for (const [kind, selector, value] of drafts) {
+    await page.locator('[data-record=' + kind + ']').click()
+    await expect(page.locator(selector).last()).toHaveValue(value)
+    if (kind === 'spray') {
+      await expect(page.locator('.spray-form input[name=wind]')).toHaveValue('7.5')
+      await expect(page.locator('.spray-form select[name=status]')).toHaveValue('draft')
+    }
+    await nav.getByRole('link', { name: 'Today' }).click()
+  }
+  await page.locator('[data-record=spray]').click()
+  await page.getByRole('button', { name: 'Receive product' }).click()
+  await expect(page.locator('input[name=vendor]')).toHaveValue('Prairie supply')
+  await expect(page.locator('input[name=quantity]')).toHaveValue('18')
+  expect(unexpected).toEqual([])
+})
+
+test('Farm search opens the chosen machine, product, buyer and field, and remembers Today priorities', async ({ page, context }) => {
+  await seedSession(context)
+  const unexpected = await mockSupabase(page, [farms[0]], todayNotifications(farms[0]), true, 1, ownerProfile, userId, {}, todayRows(farms[0]))
+  await page.goto('/today')
+  const panel = page.locator('#my-day')
+  await expect(page.locator('.today-next-up-row').first()).toBeVisible()
+  await page.getByRole('button', { name: 'My day and farm setup' }).click()
+  await expect(panel.getByText('Recent activity')).toBeVisible()
+  await expect(panel.getByText(/Fix the planter/)).toBeVisible()
+  await panel.getByLabel('Show first in Next up').selectOption('low_inventory')
+  await page.reload()
+  await expect(page.locator('.today-next-up-row').first()).toContainText('Low inventory')
+  async function find(name: string) {
+    await page.getByRole('button', { name: 'Search farm' }).click()
+    const search = page.getByRole('dialog', { name: 'Search farm' })
+    await search.getByRole('searchbox').fill(name)
+    await search.getByRole('link').filter({ hasText: name }).click()
+    await expect(search).toBeHidden()
+  }
+  await find('Deere')
+  await expect(page).toHaveURL('/equipment?machine=' + equipmentA)
+  await expect(page.getByRole('heading', { name: 'John Deere 8R 340', exact: true })).toBeVisible()
+  await find('Atrazine')
+  await expect(page.locator('.shelf-card').filter({ hasText: 'Atrazine 4L' })).toBeFocused()
+  await find('Cargill')
+  await expect(page.locator('.contract-row').filter({ hasText: 'Cargill Olney' })).toBeFocused()
+  await find('North Forty')
+  await expect(page.getByRole('heading', { name: 'North Forty' })).toBeVisible()
+  await page.getByRole('button', { name: 'Favorite field' }).click()
+  await page.getByRole('link', { name: /All fields/ }).click()
+  await page.getByRole('button', { name: 'Starred' }).click()
+  await expect(page.getByText('North Forty')).toBeVisible()
+  await page.getByRole('searchbox', { name: 'Search fields' }).fill('River')
+  await expect(page.getByText('North Forty')).toBeHidden()
+  expect(unexpected).toEqual([])
+})
+
+test('A grower chooses the right field before recording and can repeat a rain amount without saving it', async ({ page, context }) => {
+  await seedSession(context)
+  const farm = farms[0]
+  const secondId = '00000000-0000-4000-8000-000000000825'
+  const rain = { id: '00000000-0000-4000-8000-000000000826', farm_id: farmA, field_id: secondId, entry_type: 'rainfall', observed_on: '2026-05-12', rainfall_in: 0.55, note: 'West gauge', created_by: userId, created_at: now, updated_at: now }
+  const unexpected = await mockSupabase(page, [farm], [], true, 1, ownerProfile, userId, {}, {
+    fields: [...rowsFor('fields', farm), { ...rowsFor('fields', farm)[0], id: secondId, name: 'River Bottom' }],
+    arrangements: [...rowsFor('arrangements', farm), { ...rowsFor('arrangements', farm)[0], id: '00000000-0000-4000-8000-000000000827', field_id: secondId }],
+    field_log_entries: [rain],
+  })
+  await page.goto('/today')
+  await page.locator('[data-record=rain]').click()
+  await expect(page.getByRole('heading', { name: 'Add rain' })).toBeHidden()
+  const addSeveral = page.getByRole('button', { name: 'Add rain to several fields' })
+  await addSeveral.click()
+  const several = page.locator('.multi-rain-form')
+  await several.getByRole('button', { name: 'Pick all fields' }).click()
+  await several.getByLabel('Date').fill('2026-05-12')
+  await several.getByLabel('Rainfall (inches)').fill('0.63')
+  await several.getByLabel('Optional note').fill('Same storm')
+  await page.getByRole('link', { name: 'Today', exact: true }).click()
+  await page.locator('[data-record=rain]').click()
+  await expect(several.locator('input:checked')).toHaveCount(2)
+  await expect(several.getByLabel('Date')).toHaveValue('2026-05-12')
+  await expect(several.getByLabel('Rainfall (inches)')).toHaveValue('0.63')
+  await expect(several.getByLabel('Optional note')).toHaveValue('Same storm')
+  await several.getByRole('button', { name: 'Cancel' }).click()
+  await addSeveral.click()
+  await expect(several.locator('input:checked')).toHaveCount(0)
+  await expect(several.getByLabel('Rainfall (inches)')).toHaveValue('')
+  await several.getByRole('button', { name: 'Cancel' }).click()
+  await page.locator('.field-picker-search input').fill('river')
+  await page.locator('.field-picker-open').filter({ hasText: 'River Bottom' }).click()
+  await expect(page.getByRole('heading', { name: 'Add rain' })).toBeVisible()
+  await page.goto('/fields/' + secondId)
+  await page.getByText('Field history & costs').click()
+  await expect(page.locator('.field-activity')).toContainText('West gauge')
+  await expect(page.locator('.field-activity')).not.toContainText('Couldn’t load')
+  await page.getByRole('navigation', { name: 'Record for this field' }).getByRole('link', { name: 'Rain' }).click()
+  await expect(page).toHaveURL('/field-log?field=' + secondId)
+  await expect(page.getByRole('heading', { name: 'Add rain' })).toBeVisible()
+  await page.goto('/field-log?field=' + secondId)
+  await page.getByRole('button', { name: /Repeat/ }).first().click()
+  await expect(page.locator('input[name=rainfall]:visible').last()).toHaveValue('0.55')
+  await page.goto('/scouting?field=' + secondId)
+  await expect(page.locator('.scouting-card').filter({ hasText: 'River Bottom' })).toBeFocused()
+  await expect(page.locator('.scouting-form')).toHaveCount(0)
+  await page.goto('/fields/' + secondId)
+  await page.getByRole('navigation', { name: 'Record for this field' }).getByRole('link', { name: 'Scout' }).click()
+  await expect(page.locator('.scouting-card').filter({ hasText: 'River Bottom' }).locator('.scouting-form')).toBeVisible()
+  await page.goto('/field-log?field=missing')
+  await expect(page.getByRole('heading', { name: 'Add rain' })).toBeHidden()
+  expect(unexpected).toEqual([])
+})
+
+test('Field history can use downloaded rain and scouting for only this field after signal drops', async ({ page, context }) => {
+  await seedSession(context)
+  const farm = farms[0]
+  const otherId = '00000000-0000-4000-8000-000000000870'
+  const entries = [farm.fieldId, otherId].map((field_id, index) => ({
+    farm_id: farm.id, field_id, observed_on: '2026-05-12', created_by: userId, created_at: now, updated_at: now,
+    note: index ? 'Other field' : 'North fence',
+  }))
+  const unexpected = await mockSupabase(page, [farm], [], true, 1, ownerProfile, userId, {}, {
+    fields: [...rowsFor('fields', farm), { ...rowsFor('fields', farm)[0], id: otherId, name: 'River Bottom' }],
+    field_log_entries: entries.map((row, i) => ({ ...row, id: '00000000-0000-4000-8000-00000000088' + i, entry_type: 'rainfall', rainfall_in: 0.63 })),
+    scouting_notes: entries.map((row, i) => ({ ...row, id: '00000000-0000-4000-8000-00000000089' + i, note: row.note + ' weeds', category: 'weed', latitude: null, longitude: null })),
+  })
+  await page.goto('/field-log')
+  await expect(page.locator('.field-log-page')).toContainText('Other field')
+  await page.goto('/scouting')
+  await expect(page.locator('.scouting-page')).toContainText('Other field weeds')
+  await page.goto('/fields/' + farm.fieldId)
+  const history = page.locator('.field-activity')
+  await expect(history).toBeVisible()
+  await page.route(/\/rest\/v1\/(field_log_entries|scouting_notes)\?/, route => route.abort('internetdisconnected'))
+  await context.setOffline(true)
+  await history.locator('summary').click()
+  await expect(history).toContainText('0.63 in rain', { timeout: 15000 })
+  await expect(history).toContainText('Saved copy')
+  await expect(history).toContainText('North fence weeds')
+  await expect(history).not.toContainText('Other field')
+  expect(unexpected).toEqual([])
+})
+
+test('Today waits for a harvest total and counts a recorded zero as a real harvest', async ({ page, context }) => {
+  await seedSession(context)
+  const farm = farms[0]
+  const day = farmToday()
+  const crop = { ...rowsFor('crop_assignments', farm)[0], crop_year: Number(day.slice(0, 4)), planting_date: day, harvest_date: day, harvested_bushels: null as number | null }
+  const unexpected = await mockSupabase(page, [farm], [], true, 1, ownerProfile, userId, {}, { ...todayRows(farm), crop_assignments: [crop] })
+  for (const [bushels, acres] of [[null, '0'], [0, '80']] as const) {
+    crop.harvested_bushels = bushels
+    await page.goto('/today')
+    await page.getByRole('button', { name: 'My day and farm setup' }).click()
+    const progress = page.locator('.day-progress')
+    await expect(progress.getByText('Planted').locator('strong')).toHaveText('80')
+    await expect(progress.getByText('Harvested').locator('strong')).toHaveText(acres)
+  }
+  expect(unexpected).toEqual([])
+})
+
+test('Today priorities and unfinished entries stay with the selected farm', async ({ page, context }) => {
+  await seedSession(context)
+  const fields = farms.flatMap(farm => rowsFor('fields', farm))
+  const unexpected = await mockSupabase(page, farms, [], false, 1, ownerProfile, userId, {}, { fields })
+  await page.goto('/today')
+  await page.getByRole('button', { name: 'Prairie View' }).click()
+  const options = page.getByRole('button', { name: 'My day and farm setup' })
+  const priority = page.getByLabel('Show first in Next up')
+  await options.click()
+  await priority.selectOption('task')
+  await page.locator('[data-record=task]').click()
+  const title = page.locator('.task-form input[name=title]')
+  await title.fill('Prairie only')
+  await page.getByLabel('Active farm').selectOption(farmB)
+  await expect(page.getByLabel('Active farm')).toHaveValue(farmB)
+  await options.click()
+  await expect(priority).toHaveValue('')
+  await page.locator('[data-record=task]').click()
+  await expect(title).toHaveValue('')
+  expect(unexpected).toEqual([])
+})
+
+test('A new farm can skip, resume and go straight to the missing field', async ({ page, context }) => {
+  await seedSession(context)
+  const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, { fields: [], arrangements: [], crop_assignments: [] })
+  await page.goto('/today')
+  const guide = page.getByRole('region', { name: 'Farm setup' })
+  await guide.getByRole('button', { name: 'Reviewed' }).click()
+  await expect(guide).toContainText('✓ Review expected expenses')
+  await expect(guide).toContainText('Farm setup · 2 of 8')
+  await guide.getByRole('button', { name: 'Skip Equipment' }).click()
+  await expect(guide).toContainText('Farm setup · 2 of 7')
+  await guide.getByRole('button', { name: 'Do later' }).click()
+  await page.reload()
+  await expect(guide).toBeHidden()
+  await page.getByRole('button', { name: 'My day and farm setup' }).click()
+  await page.getByRole('button', { name: 'Farm setup ›', exact: true }).click()
+  await expect(guide.getByRole('button', { name: 'Resume Equipment' })).toBeVisible()
+  await guide.getByRole('link', { name: 'Add your first field' }).click()
+  await expect(page).toHaveURL('/fields/new')
   expect(unexpected).toEqual([])
 })
 
@@ -2794,6 +3245,10 @@ test('Today shows a worker without financial access no grain tile and no grain l
   await expect(nextUp.getByText('Low inventory')).toBeVisible()
   await expect(page.getByText('Grain alert')).toHaveCount(0)
   await expect(page.getByText('$4.60')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Search farm' }).click()
+  await page.getByRole('searchbox').fill('Cargill')
+  await expect(page.getByText('No matching records found.')).toBeVisible()
+  await page.keyboard.press('Escape')
   expect(reads.filter((path) => /grain|production_estimates|marketing_plan|insurance_units|budget|cost_lines/.test(path))).toEqual([])
   expect(unexpected).toEqual([])
 })
@@ -3311,5 +3766,96 @@ test('purchase contract entry persists sale terms and private contract documents
     expect(call.headers['x-farm-rx-expected-user-id']).toBe(userId)
     expect(call.headers['x-farm-rx-access-epochs']).toContain(farm.id)
   }
+  expect(unexpected).toEqual([])
+})
+
+test('completed spray handoff filters to the matching unlinked spray pass and never saves on selection', async ({ page, context }) => {
+  await seedSession(context)
+  const crop = '00000000-0000-4000-8000-000000000051'
+  const otherCrop = '00000000-0000-4000-8000-000000000052'
+  const assignment = '00000000-0000-4000-8000-000000000611'
+  const otherAssignment = '00000000-0000-4000-8000-000000000612'
+  const matchingPass = '00000000-0000-4000-8000-000000000621'
+  const unrelatedSpray = '00000000-0000-4000-8000-000000000622'
+  const nonSpray = '00000000-0000-4000-8000-000000000623'
+  const linkedPass = '00000000-0000-4000-8000-000000000624'
+  const application = '00000000-0000-4000-8000-000000000631'
+  const alreadyLinkedApplication = '00000000-0000-4000-8000-000000000632'
+  const staleApplication = '00000000-0000-4000-8000-000000000633'
+  const recordRows = [
+    { id: application, farm_id: farmA, crop_assignment_id: crop, application_date: '2026-07-14', applied_acres: 72, status: 'completed' },
+    { id: alreadyLinkedApplication, farm_id: farmA, crop_assignment_id: crop, application_date: '2026-07-12', applied_acres: 70, status: 'completed' },
+  ]
+  const assignedPass = (id: string, sequence: number, name: string, activity_type: 'spray' | 'fertility', status: 'planned' | 'applied', application_record_id: string | null = null) => ({
+    id, assignment_id: assignment, source_program_pass_id: null, source_revision: 1, sequence, name,
+    pass_type: activity_type === 'spray' ? 'post' : 'planter_fertility', activity_type,
+    timing_label: null, target_date: null, planting_offset_days: null, reminder_lead_days: 3, notes: null,
+    due_on: '2026-07-14', due_source: 'manual', is_field_override: false, status,
+    applied_on: status === 'applied' ? '2026-07-12' : null, applied_acres: status === 'applied' ? 70 : null,
+    skipped_on: null, skip_reason: null, cancelled_at: null, cancel_reason: null, application_record_id, products: [],
+  })
+  const assignmentRows = [
+    { assignment_id: assignment, farm_id: farmA, program_id: '00000000-0000-4000-8000-000000000641', program_name_snapshot: 'Corn protection', program_kind_snapshot: 'chemical', assignment_status: 'active', template_revision: 1, current_template_revision: 1, crop_assignment_id: crop, field_id: fieldA, field_name: 'North Forty', commodity_id: commodityId, commodity_name: 'Corn', crop_year: 2026, planting_sequence: 1, planting_date: '2026-04-20', planted_acres: 80, passes: [assignedPass(matchingPass, 1, 'Post-emerge spray', 'spray', 'planned'), assignedPass(nonSpray, 2, 'Side-dress', 'fertility', 'planned'), assignedPass(linkedPass, 3, 'Earlier spray', 'spray', 'applied', alreadyLinkedApplication)] },
+    { assignment_id: otherAssignment, farm_id: farmA, program_id: '00000000-0000-4000-8000-000000000642', program_name_snapshot: 'Other crop plan', program_kind_snapshot: 'chemical', assignment_status: 'active', template_revision: 1, current_template_revision: 1, crop_assignment_id: otherCrop, field_id: fieldA, field_name: 'North Forty', commodity_id: 'soybeans', commodity_name: 'Soybeans', crop_year: 2026, planting_sequence: 1, planting_date: '2026-04-21', planted_acres: 60, passes: [{ ...assignedPass(unrelatedSpray, 1, 'Soybean spray', 'spray', 'planned'), assignment_id: otherAssignment }] },
+  ]
+  const crops = [
+    { id: crop, farm_id: farmA, field_id: fieldA, commodity_id: commodityId, crop_year: 2026, planting_sequence: 1, planting_date: '2026-04-20', planted_acres: 80, fields: { name: 'North Forty', latitude: null, longitude: null, is_active: true }, commodities: { name: 'Corn' } },
+    { id: otherCrop, farm_id: farmA, field_id: fieldA, commodity_id: 'soybeans', crop_year: 2026, planting_sequence: 1, planting_date: '2026-04-21', planted_acres: 60, fields: { name: 'North Forty', latitude: null, longitude: null, is_active: true }, commodities: { name: 'Soybeans' } },
+  ]
+  const moduleRows: Record<string, unknown[]> = {
+    programs: [], program_assignment_tracker: assignmentRows, program_assignment_costs: [], program_crop_cost_rollups: [], program_inventory_matches: [],
+  }
+  const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, moduleRows)
+  const rpcCalls: Array<Record<string, unknown>> = []
+  await page.route('https://*.supabase.co/**', async (route) => {
+    const url = new URL(route.request().url())
+    const rest = url.pathname.match(/^\/rest\/v1\/([^/]+)$/)?.[1]
+    if (route.request().method() === 'GET' && rest === 'application_records' && exactQuery(url, programsSharedShapes.application_records!(farms[0]))) { await fulfillJson(route, recordRows); return }
+    if (route.request().method() === 'GET' && rest === 'crop_assignments' && exactQuery(url, programsSharedShapes.crop_assignments!(farms[0]))) { await fulfillJson(route, crops); return }
+    if (route.request().method() === 'POST' && url.pathname === '/rest/v1/rpc/mark_program_pass_applied') {
+      rpcCalls.push(route.request().postDataJSON() as Record<string, unknown>)
+      await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ message: 'Synthetic handoff refusal for browser regression' }) })
+      return
+    }
+    if (route.request().method() === 'POST' && rest === 'application_records') throw new Error('A linked pass must not directly create an application record.')
+    await route.fallback()
+  })
+
+  await page.goto(`/programs?application=${application}`)
+  await expect(page.getByRole('region', { name: 'Completed spray handoff' })).toContainText('Choose the program pass that matches this spray')
+  await expect(page.getByRole('heading', { name: 'Corn · North Forty · 2026' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: /North Forty/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Link completed spray record' })).toHaveCount(1)
+  await expect(page.getByRole('heading', { name: /Post-emerge spray/ })).toBeVisible()
+  await expect(page.getByText('Soybean spray')).toHaveCount(0)
+  await expect(page.getByText('Side-dress')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Link completed spray record' }).click()
+  await expect(page.getByRole('heading', { name: 'Confirm what was applied' })).toBeVisible()
+  await expect(page.getByLabel('Applied date')).toHaveValue('2026-07-14')
+  await expect(page.getByLabel('Applied acres')).toHaveValue('72')
+  await expect(page.getByLabel('Application record (optional)')).toHaveValue(application)
+  await expect(page.getByRole('status').filter({ hasText: 'links it to the spray record you picked' })).toBeVisible()
+  await page.getByRole('button', { name: 'Confirm applied' }).click()
+  await expect(page.locator('.form-error')).toContainText('Farm Rx could not mark this pass applied right now. Please try again.')
+  expect(rpcCalls).toHaveLength(1)
+  expect(rpcCalls[0]).toMatchObject({
+    p_farm_id: farmA,
+    p_assigned_pass_id: matchingPass,
+    p_applied_on: '2026-07-14',
+    p_applied_acres: 72,
+    p_application_record_id: application,
+    p_create_application_record: false,
+    p_actual_products: [],
+  })
+
+  await page.goto(`/programs?application=${staleApplication}`)
+  await expect(page.getByRole('region', { name: 'Completed spray handoff' })).toContainText('not available in the current farm')
+  await expect(page.getByRole('button', { name: 'Link completed spray record' })).toHaveCount(0)
+  expect(rpcCalls).toHaveLength(1)
+
+  await page.goto(`/programs?application=${alreadyLinkedApplication}`)
+  await expect(page.getByRole('region', { name: 'Completed spray handoff' })).toContainText('already linked to Earlier spray')
+  await expect(page.getByRole('button', { name: 'Link completed spray record' })).toHaveCount(0)
+  expect(rpcCalls).toHaveLength(1)
   expect(unexpected).toEqual([])
 })
