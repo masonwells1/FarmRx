@@ -219,7 +219,15 @@ export class QueuedProfitabilityRepository implements ProfitabilityRepository {
           if (head.userId !== context.userId || head.farmId !== context.farmId) throw new Error(blocked)
           await this.verifyOperation(head, memoryGuard.fence, memoryGuard)
           setModuleSyncStatus('profitability', { kind: 'syncing', pending: envelope.entries.length })
-          try { const saved = await this.write(this.rebase(head, versions), memoryGuard.fence, memoryGuard); const key = this.mutableKey(head); if (key && saved && typeof saved === 'object' && typeof (saved as { updated_at?: unknown }).updated_at === 'string') versions.set(key, (saved as { updated_at: string }).updated_at); verify(); await this.verifyOperation(head, memoryGuard.fence, memoryGuard); envelope = queue.removeConfirmedHead(head.operationId) }
+          try {
+            const saved = await this.write(this.rebase(head, versions), memoryGuard.fence, memoryGuard)
+            const key = this.mutableKey(head)
+            if (key && saved && typeof saved === 'object' && 'updated_at' in saved) versions.set(key, saved.updated_at)
+            verify()
+            await this.verifyOperation(head, memoryGuard.fence, memoryGuard)
+            const created = saved && typeof saved === 'object' && 'budget' in saved ? saved.budget : undefined
+            envelope = queue.removeConfirmedHead(head.operationId, created)
+          }
           catch (error) {
             await this.verifyOperation(head, memoryGuard.fence, memoryGuard)
             if (isTransportFailure(error, this.dependencies.isOffline())) { setModuleSyncStatus('profitability', { kind: 'pending', pending: envelope.entries.length }); return }

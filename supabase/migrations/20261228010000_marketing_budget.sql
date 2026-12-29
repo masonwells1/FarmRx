@@ -3,7 +3,11 @@ alter table public.crop_budgets
   add column profit_goal_per_acre numeric(14,2) not null default 0
     check (profit_goal_per_acre >= 0 and profit_goal_per_acre < 'Infinity'::numeric),
   add column delivery_cost_per_bushel numeric(12,4) not null default 0
-    check (delivery_cost_per_bushel >= 0 and delivery_cost_per_bushel < 'Infinity'::numeric);
+    check (delivery_cost_per_bushel >= 0 and delivery_cost_per_bushel < 'Infinity'::numeric),
+  add constraint crop_budgets_marketing_setup_complete
+    check (not marketing_active or notes is null or notes not in (
+      'farmrx:setup:Purdue 2027', 'farmrx:setup:U of I 2027', 'farmrx:setup:U of I 2026'
+    ));
 
 create unique index crop_budgets_one_marketing_budget_per_scope
   on public.crop_budgets (farm_id, crop_year, commodity_id, operating_entity_id, enterprise_label) nulls not distinct

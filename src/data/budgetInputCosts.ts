@@ -1,3 +1,4 @@
+import { FARMDOC_2026, ILLINOIS_2027, PURDUE_2027, type FarmdocCropKind } from './farmdocDefaults'
 import { roundDecimalHalfUp } from './decimal'
 
 export type SeedBagCost = {
@@ -14,6 +15,12 @@ export type FertilizerCost = {
 // The durable budget create and update both persist notes. Reserve this value only during preset setup.
 export function isIncompleteBudget(budget: { notes?: string | null }) {
   return /^farmrx:setup:(Purdue 2027|U of I 202[67])$/.test(budget.notes ?? '')
+}
+
+export function pendingPresetLines(budget: { notes?: string | null }, kind: FarmdocCropKind) {
+  const source = budget.notes?.slice('farmrx:setup:'.length)
+  const preset = source === 'Purdue 2027' ? PURDUE_2027 : source === 'U of I 2027' ? ILLINOIS_2027 : FARMDOC_2026
+  return preset[kind].lines.map(line => ({ ...line, name: `[${source}] ${line.name}` }))
 }
 
 export function missingPresetCostLines<T extends { name: string }>(expected: T[], existing: Array<{ name: string }>) {

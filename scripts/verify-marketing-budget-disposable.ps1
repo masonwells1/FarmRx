@@ -46,6 +46,15 @@ begin
   if not saved.marketing_active or saved.profit_goal_per_acre <> 75 or saved.delivery_cost_per_bushel <> 0.125 then raise exception 'first activation values were not saved'; end if;
   select * into saved from public.set_active_marketing_budget('00000000-0000-4000-8000-000000000010',first_id,75,0.125,first_id,original_stamp);
   if not saved.marketing_active then raise exception 'same-value response retry was not idempotent'; end if;
+  update public.crop_budgets set notes='farmrx:setup:Purdue 2027' where id=second_id returning updated_at into original_stamp;
+  begin
+    perform public.set_active_marketing_budget('00000000-0000-4000-8000-000000000010',second_id,100,0.25,first_id,original_stamp);
+    raise exception 'an unfinished preset became the active marketing budget';
+  exception when check_violation then
+    if position('crop_budgets_marketing_setup_complete' in sqlerrm)=0 then raise; end if;
+  end;
+  if not (select marketing_active from public.crop_budgets where id=first_id) then raise exception 'refused switch deactivated the current budget'; end if;
+  update public.crop_budgets set notes=null where id=second_id;
   select updated_at into original_stamp from public.crop_budgets where id=second_id;
   select * into saved from public.set_active_marketing_budget('00000000-0000-4000-8000-000000000010',second_id,100,0.25,first_id,original_stamp);
   if not saved.marketing_active or (select marketing_active from public.crop_budgets where id=first_id) then raise exception 'switch did not leave exactly the selected row active'; end if;

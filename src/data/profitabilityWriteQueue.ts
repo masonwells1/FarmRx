@@ -77,7 +77,22 @@ export class ProfitabilityWriteQueue {
   read(): ProfitabilityQueueEnvelopeV1 { const bytes = this.storage.getItem(this.key); return bytes === null ? { version: 1, entries: [] } : parseProfitabilityQueue(bytes) }
   private persist(next: ProfitabilityQueueEnvelopeV1) { const serialized = JSON.stringify(next); parseProfitabilityQueue(serialized); this.storage.setItem(this.key, serialized); const actual = this.storage.getItem(this.key); if (actual !== serialized) throw new Error('This entry could not be saved on this device. Keep this screen open and try again.'); parseProfitabilityQueue(actual) }
   append(value: ProfitabilityQueueEntryV1) { const current = this.read(); const next = { version: 1 as const, entries: current.entries.some((entry) => entry.operationId === value.operationId) ? current.entries : [...current.entries, value] }; this.persist(next); return next }
-  removeConfirmedHead(operationId: string) { const current = this.read(); if (current.entries[0]?.operationId !== operationId) throw new Error(blocked); const next = { version: 1 as const, entries: current.entries.slice(1) }; this.persist(next); return next }
+  removeConfirmedHead(operationId: string, created?: CropBudget) {
+    const [head, ...entries] = this.read().entries
+    if (head?.operationId !== operationId) throw new Error(blocked)
+    // Record the server version with the remaining saves before another disconnect can interrupt setup.
+    if (head.kind === 'createBudget' && created?.id === head.row.id && created.farm_id === head.farmId) {
+      for (const entry of entries) {
+        if (entry.kind === 'saveBudget' && entry.userId === head.userId && entry.farmId === head.farmId &&
+            entry.row.id === created.id && entry.row.updated_at === head.row.updated_at) {
+          entry.row.updated_at = created.updated_at
+        }
+      }
+    }
+    const next = { version: 1 as const, entries }
+    this.persist(next)
+    return next
+  }
   parkHead(operationId: string, message = LEGACY_MATRIX_PARK_MESSAGE, reason?: import('./needsAttentionStore').NeedsAttentionReason) { const current = this.read(); const head = current.entries[0]; if (!head || head.operationId !== operationId) throw new Error(blocked); appendNeedsAttention(this.storage, this.key, { id: head.operationId, module: 'profitability', createdAt: head.enqueuedAt, message, entry: head, ...(reason ? { reason } : {}) }); const next = { version: 1 as const, entries: current.entries.slice(1) }; this.persist(next); return next }
 }
 export const profitabilityWriteQueueKey = (projectRef: string, userId: string, farmId: string) => `farm-rx-profitability-write-queue:v1:${projectRef}:${userId}:${farmId}`
