@@ -6,8 +6,8 @@ import type { CropBudget, ProfitabilityWorkspace } from '../data/profitability'
 import { compareRentDeals, evenPrice, noInputChange, rentDealResult, type CropShare, type InputChange, type RentDeal } from '../data/rentDeals'
 import { inputAmount } from './CropTargets'
 
-const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
-const amount = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
+const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 6 })
+const amount = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 })
 const show = (cents: number) => usd.format(cents / 100)
 const names = { a: 'Deal A', b: 'Deal B' }
 const inputs = { fertilizer: 'Fertilizer', seed: 'Seed', chemical: 'Chemicals' }
@@ -19,7 +19,9 @@ const shares: Record<string, { label: string; share: CropShare }> = {
   half: { label: '50/50 · landlord gets half', share: { landlord: 50, of: 100 } },
 }
 const steps = { corn: { price: 0.25, yield: 10 }, soybeans: { price: 0.5, yield: 5 }, wheat: { price: 0.25, yield: 5 } }
-const around = (middle: number, step: number) => [-3, -2, -1, 0, 1, 2, 3].map((n) => Number((middle + n * step).toFixed(2))).filter((n) => n > 0)
+const around = (middle: number, step: number, max: number) => [-3, -2, -1, 0, 1, 2, 3]
+  .map((n) => Number((middle + n * step).toFixed(6)))
+  .filter((n) => n > 0 && n <= max)
 
 type DealForm = { kind: RentDeal['kind']; planId: string; rent: string; share: string; otherShare: string; landlordInputs: string }
 type Workspace = ProfitabilityWorkspace
@@ -62,8 +64,8 @@ function Comparison({ workspace, plans, first }: { workspace: Workspace; plans: 
   const [change, setChange] = useState<InputChange>(noInputChange)
   const [picked, pick] = useState<{ price: number; yield: number } | null>(null)
 
-  const price = positive(inputAmount(priceText, 4, 100))
-  const bushels = positive(inputAmount(yieldText, 2, 1000))
+  const price = positive(inputAmount(priceText, 6, 100))
+  const bushels = positive(inputAmount(yieldText, 4, 1000))
   const dealA = readDeal(a, linesFor(a.planId))
   const dealB = readDeal(b, linesFor(b.planId))
   const crop = workspace.fields.commodities.find((c) => c.id === first.commodity_id)?.crop_family ?? 'corn'
@@ -94,7 +96,7 @@ function Comparison({ workspace, plans, first }: { workspace: Workspace; plans: 
       </div>
     </fieldset>
     {dealA && dealB && price !== null && bushels !== null
-      ? <Results a={dealA} b={dealB} prices={around(price, steps[crop].price)} yields={around(bushels, steps[crop].yield).reverse()}
+      ? <Results a={dealA} b={dealB} prices={around(price, steps[crop].price, 100)} yields={around(bushels, steps[crop].yield, 1000).reverse()}
           point={picked ?? { price, yield: bushels }} change={change} onPick={pick} />
       : <p role="status">Check both deals, the price and the yield above to compare them.</p>}
   </>
@@ -169,7 +171,7 @@ function Results({ a, b, prices, yields, point, change, onPick }: {
   const other = { a: 'b', b: 'a' } as const
   const at = amount.format(point.yield) + ' bu/ac and ' + usd.format(point.price) + '/bu'
   const rows: Array<[string, (part: typeof parts[number]) => number]> = [
-    ['Grain income', (p) => p.grain], ['Landlord’s grain', (p) => -p.landlordGrain], ['Cash rent', (p) => -p.rent], ['Your other costs', (p) => -p.costs],
+    ['Grain income', (p) => p.grain], ['Landlord’s grain', (p) => -p.landlordGrain], ['Cash rent', (p) => -p.rent], ['Your non-land costs', (p) => -p.costs],
   ]
   return <>
     <div className="rent-deal-answer" aria-live="polite">
@@ -201,7 +203,7 @@ function Results({ a, b, prices, yields, point, change, onPick }: {
         <h3 id={'rent-deal-profit-' + side}>{names[side]} profit per acre · {dealLabel(deal)}</h3>
         <Grid labelledBy={'rent-deal-profit-' + side} prices={prices} yields={yields} cell={(price, bushels) => {
           const { profit } = rentDealResult(deal, price, bushels, change)
-          return <span data-status={profit < 0 ? 'Loss' : 'Goal met'}>{show(profit)}</span>
+          return <span data-status={profit < 0 ? 'Loss' : profit > 0 ? 'Profit' : 'Break-even'}>{show(profit)}</span>
         }} />
       </div>)}
     </div>

@@ -19,7 +19,7 @@
 .rent-deals .profit-matrix td:last-child { padding-inline: 0; font-weight: inherit; }
 .rent-deals .profit-matrix td > span { display: grid; place-items: center; min-width: 88px; min-height: 48px; padding: 4px 6px; border-radius: 8px; }
 .rent-deals .profit-matrix button { min-width: 104px; }
-.rent-deals [data-winner="a"] { background: #ccecd7; }
+.rent-deals [data-winner="a"], .rent-deals [data-status="Profit"] { background: #ccecd7; }
 .rent-deals [data-winner="b"] { background: #fbe8bf; }
 .rent-deals [data-winner="tie"] { background: var(--cream); }
 .rent-deals .matrix-swipe-hint { display: none; }
