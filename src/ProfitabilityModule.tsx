@@ -3051,6 +3051,7 @@ function CoachNudge({
         .map((category) => farmdocTypicalLine(cropKind, category))
         .filter((line): line is NonNullable<typeof line> => line !== null)
     : [];
+  const bundled = costs.some(line => /published non-land costs/i.test(line.name));
   const dismiss = () => {
     const next = [...dismissed, budget.id];
     setDismissed(next);
@@ -3063,8 +3064,8 @@ function CoachNudge({
   return (
     <div className="allocation-nudge coach-nudge">
       <p>
-        What am I forgetting? Full budgets usually also have:{" "}
-        {suggestions.length > 0
+        {bundled ? 'This estimate already includes non-land costs. Remove the bundled line and enter your own itemized costs before adding more cost lines.' : 'What am I forgetting? Full budgets usually also have:'}{" "}
+        {!bundled && suggestions.length > 0
           ? suggestions
               .map((line) => `${line.name} (~$${line.amount_per_acre}/ac)`)
               .join(", ")
@@ -3078,7 +3079,7 @@ function CoachNudge({
         . Skipping them makes your break-even look better than it is.
       </p>
       <div className="coach-actions">
-        {suggestions.length > 0 && (
+        {!bundled && suggestions.length > 0 && (
           <button
             className="secondary-action"
             type="button"

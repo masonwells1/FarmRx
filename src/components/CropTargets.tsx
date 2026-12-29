@@ -3,7 +3,7 @@ import { Link } from 'react-router'
 import { useFarmAccess } from '../auth/FarmAccessContext'
 import { canAccessFarmModule } from '../auth/farmContext'
 import { grainServices } from '../data'
-import { isIncompleteBudget } from '../data/budgetInputCosts'
+import { hasBundledNonLandCosts, isIncompleteBudget } from '../data/budgetInputCosts'
 import { cropResult, elevatorPrice, productionCost, targetBid, type PricedCrop, type ProfitUnit } from '../data/cropTargets'
 import { farmCalendarDate } from '../data/farmDates'
 import { activeProductionForScope, sameScope } from '../data/grain'
@@ -12,6 +12,8 @@ import { marketingBudget } from '../data/marketingBudget'
 import type { BudgetCostLine, CropBudget, ProfitabilityWorkspace } from '../data/profitability'
 import { breakevenCellKeys } from '../data/profitabilityCalculations'
 import { settlementSummary } from '../data/settlementSummary'
+import { confirmDialog } from './ConfirmDialog'
+import { missingCoachCategories } from '../data/planningTools'
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 const amount = new Intl.NumberFormat('en-US', { maximumFractionDigits: 6 })
@@ -86,6 +88,7 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
   const canSeeGrain = profile.farmId === budget.farm_id && canAccessFarmModule(profile,'grain')
   const position = usePricedCrop(budget, view === 'sales' && selected && canSeeGrain)
   const cost = productionCost(lines)
+  const missingCosts = missingCoachCategories(lines)
   const expected = budget.expected_yield_per_acre
   const goal = inputAmount(goalText, 2, 999999)
   const delivery = inputAmount(deliveryText, 4, 1000)
@@ -129,6 +132,13 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
   const label = unit === 'total' ? 'total' : 'per ' + (unit === 'ac' ? 'acre' : 'bushel')
   const save = async () => {
     if (!valid || saving || !onSave) return
+    if (missingCosts.length && !await confirmDialog({
+      title: 'Review your costs before setting a price target',
+      body: `${hasBundledNonLandCosts(lines) ? 'This budget includes a published non-land cost bundle. Do not add typical cost lines on top of it. ' : ''}I don’t see ${missingCosts.map(category => category.replaceAll('_', ' ')).join(', ')} in this budget. If ${show(cost)}/ac is your complete cost, use it as your all-in total. Otherwise, return and add your costs first.`,
+      confirmLabel: `Use ${show(cost)}/ac total`,
+      cancelLabel: 'Review costs',
+      destructive: false,
+    })) return
     setSaving(true)
     setSaveFailed(false)
     try {

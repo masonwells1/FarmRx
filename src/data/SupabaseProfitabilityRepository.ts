@@ -1,4 +1,4 @@
-import { isIncompleteBudget, missingPresetCostLines, pendingPresetLines } from './budgetInputCosts'
+import { hasBundledNonLandCosts, isIncompleteBudget, missingPresetCostLines, pendingPresetLines } from './budgetInputCosts'
 import { farmdocCropKind } from './farmdocDefaults'
 import { boundedDecimal, nullableBoundedDecimal } from './decimal'
 import type { FieldsData, FieldsRepository } from './fields'
@@ -322,6 +322,9 @@ export class SupabaseProfitabilityRepository implements ProfitabilityRepository,
     const workspace = await this.loadRaw(farmId); await this.dependencies.verifyOperationContext(context)
     const budget = workspace.budgets.find((item) => item.id === value.id) ?? fail('That budget changed before the marketing plan could be saved. Refresh and try again.')
     if (budget.crop_year !== value.crop_year || budget.commodity_id !== value.commodity_id || budget.operating_entity_id !== value.operating_entity_id || budget.enterprise_label !== value.enterprise_label) fail('That budget changed before the marketing plan could be saved. Refresh and try again.')
+    const budgetCosts = workspace.cost_lines.filter((line) => line.budget_id === budget.id)
+    if (isIncompleteBudget(budget) || budgetCosts.length === 0 || !budgetCosts.some((line) => line.amount_per_acre > 0) || budget.expected_yield_per_acre <= 0) fail('Add a positive yield and review your costs before setting a marketing plan.')
+    if (hasBundledNonLandCosts(budgetCosts) && budgetCosts.some((line) => !/published non-land costs/i.test(line.name) && line.category !== 'land')) fail('Remove the bundled non-land estimate before adding itemized costs.')
     if (profitGoalPerAcre < 0 || deliveryCostPerBushel < 0) fail('Profit goals and delivery costs cannot be negative.')
     const goal = boundedDecimal(profitGoalPerAcre, { precision: 14, scale: 2, label: 'the profit goal per acre' })
     const delivery = boundedDecimal(deliveryCostPerBushel, { precision: 12, scale: 4, label: 'the delivery cost per bushel' })
@@ -349,6 +352,8 @@ export class SupabaseProfitabilityRepository implements ProfitabilityRepository,
     if (existing && existing.source_kind !== undefined && existing.source_kind !== 'manual') fail(SOURCED_COST_LINE_EDIT_MESSAGE)
     const normalized = normalizeCostLineDecimals(manualCostLineWrite(value))
     if (!uuid.test(normalized.id) || !uuid.test(normalized.budget_id) || !normalized.name.trim() || normalized.amount_per_acre < 0 || !Number.isInteger(normalized.sort_order) || normalized.sort_order < 0) fail('Farm Rx could not save this cost line.')
+    const budgetCosts = raw.cost_lines.filter((line) => line.budget_id === normalized.budget_id)
+    if (hasBundledNonLandCosts(budgetCosts) && !existing && normalized.category !== 'land') fail('Remove the bundled non-land estimate before adding itemized costs.')
     const saved = mapCostLine(await this.dependencies.gateway.upsertCostLine(farmId, normalized, context))
     if (saved.id !== normalized.id || saved.budget_id !== normalized.budget_id || saved.name !== normalized.name || saved.amount_per_acre !== normalized.amount_per_acre) fail('Farm Rx could not confirm this cost line saved.')
     const { sort_order: _sortOrder, ...publicLine } = saved

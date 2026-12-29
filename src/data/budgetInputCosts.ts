@@ -17,6 +17,10 @@ export function isIncompleteBudget(budget: { notes?: string | null }) {
   return /^farmrx:setup:(Purdue 2027|U of I 202[67])$/.test(budget.notes ?? '')
 }
 
+export function hasBundledNonLandCosts(lines: Array<{ name: string; category: string }>) {
+  return lines.some(line => /published non-land costs/i.test(line.name))
+}
+
 export function pendingPresetLines(budget: { notes?: string | null }, kind: FarmdocCropKind) {
   const source = budget.notes?.slice('farmrx:setup:'.length)
   const preset = source === 'Purdue 2027' ? PURDUE_2027 : source === 'U of I 2027' ? ILLINOIS_2027 : FARMDOC_2026
