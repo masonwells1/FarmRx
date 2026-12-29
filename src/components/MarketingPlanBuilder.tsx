@@ -349,7 +349,8 @@ export function MarketingPlanBuilder({
         })}
       </ul>
       {harvestMonth && <p className="panel-note">This plan puts {preHarvestPct}% before your expected harvest. {limit === null ? 'Set a limit above if you want Farm Rx to check it.' : 'Your limit is ' + limit + '%.'}</p>}
-      <details className="marketing-plan-details"><summary>More checks and optional details</summary>
+      <details className="marketing-plan-details">
+        <summary>More checks and optional details</summary>
         <p className="panel-note">When would this grain leave the farm, and when might the buyer pay? Leave dates blank if unknown.</p>
         {[...new Set([...months.map(item => item.targetMonth), ...Object.keys(timing)])].sort().map(month => {
           const dates = timing[month]
@@ -370,28 +371,29 @@ export function MarketingPlanBuilder({
         <div className="marketing-plan-builder-fields">
         <label>Maximum storage capacity (bu, optional)<input type="number" min="0" step="any" value={storageCapacity} onChange={event => setStorageCapacity(event.target.value)} /></label>
         <label>Cash needed by (optional)<input type="date" value={cashNeededBy} onChange={event => setCashNeededBy(event.target.value)} /></label>
-        <label>Cash amount needed ($, optional)<input type="number" min="0" step="0.01" value={cashNeedAmount} onChange={event => setCashNeedAmount(event.target.value)} /></label>
-        {preview && <><label>Planned delivery location<input type="text" maxLength={160} value={deliveryLocation} onChange={event => setDeliveryLocation(event.target.value)} placeholder="Elevator or delivery point" /></label>
-        <label>Target expiry<input type="date" value={expiry} onChange={event => setExpiry(event.target.value)} /></label>
-        <label>Futures target ($/bu, optional)<input type="number" min="0" step="0.01" inputMode="decimal" value={futuresInput} onChange={event => setFuturesInput(event.target.value)} placeholder="Budget cash equivalent" /></label>
-        <label>Basis target ($/bu, optional)<input type="number" step="0.01" inputMode="decimal" value={basisInput} onChange={event => setBasisInput(event.target.value)} placeholder="Budget cash equivalent" /></label>
-        </>}
-      </div>
-      <p className="panel-note">Storage at harvest: {estimatedStorageNeed === null ? 'set harvest and production to check' : whole.format(estimatedStorageNeed) + ' bu'}.
-        Only planned deliveries through harvest reduce this estimate. Existing contracts and inventory are separate.</p>
-      {exceedsStorage && <p className="form-error" role="status">Planned storage need may exceed the entered capacity.</p>}
-      {cashNeededBy && <div className="panel-note" aria-live="polite">
-        <strong>Cash through {cashNeededBy}</strong>{cashNeed !== null && !invalidCashNeed && ' · Need ' + money.format(cashNeed)}
-        <p>Recorded payments for this crop: {paid === null ? 'unavailable' : money.format(paid / 100)}.</p>
-        <p>Potential target proceeds: {timingForecast?.potential == null ? 'check harvest, dates, production and prices' : money.format(timingForecast.potential)}.
-          Only targets with a delivery month and payment date by the cutoff count. No payments are assumed from pricing alone.</p>
-        {cashNeed !== null && paid !== null && paid < Math.round(cashNeed * 100) && <p>
-          {money.format((Math.round(cashNeed * 100) - paid) / 100)} still needed after recorded payments. Potential proceeds are separate.
+          <label>Cash amount needed ($, optional)<input type="number" min="0" step="0.01" value={cashNeedAmount} onChange={event => setCashNeedAmount(event.target.value)} /></label>
+          {preview && <><label>Planned delivery location<input type="text" maxLength={160} value={deliveryLocation} onChange={event => setDeliveryLocation(event.target.value)} placeholder="Elevator or delivery point" /></label>
+          <label>Target expiry<input type="date" value={expiry} onChange={event => setExpiry(event.target.value)} /></label>
+          <label>Futures target ($/bu, optional)<input type="number" min="0" step="0.01" inputMode="decimal" value={futuresInput} onChange={event => setFuturesInput(event.target.value)} placeholder="Budget cash equivalent" /></label>
+          <label>Basis target ($/bu, optional)<input type="number" step="0.01" inputMode="decimal" value={basisInput} onChange={event => setBasisInput(event.target.value)} placeholder="Budget cash equivalent" /></label>
+          </>}
+        </div>
+        <p className="panel-note">Storage at harvest: {estimatedStorageNeed === null ? 'set harvest and production to check' : whole.format(estimatedStorageNeed) + ' bu'}.
+          Only planned deliveries through harvest reduce this estimate. Existing contracts and inventory are separate.</p>
+        {exceedsStorage && <p className="form-error" role="status">Planned storage need may exceed the entered capacity.</p>}
+        {cashNeededBy && <div className="panel-note" aria-live="polite">
+          <strong>Cash through {cashNeededBy}</strong>{cashNeed !== null && !invalidCashNeed && ' · Need ' + money.format(cashNeed)}
+          <p>Recorded payments for this crop: {paid === null ? 'unavailable' : money.format(paid / 100)}.</p>
+          <p>Potential target proceeds: {timingForecast?.potential == null ? 'check harvest, dates, production and prices' : money.format(timingForecast.potential)}.
+            Only targets with a delivery month and payment date by the cutoff count. No payments are assumed from pricing alone.</p>
+          {cashNeed !== null && paid !== null && paid < Math.round(cashNeed * 100) && <p>
+            {money.format((Math.round(cashNeed * 100) - paid) / 100)} still needed after recorded payments. Potential proceeds are separate.
+          </p>}
+        </div>}
+        {preview && (futures !== null || basis !== null) && budgetPrice !== null && <p className="panel-note">
+          Cash equivalent: {money.format(price ?? budgetPrice)}/bu. {futures !== null && basis !== null ? 'Uses both values you entered.' : futures !== null ? 'Assumed basis is ' + money.format(budgetPrice - futures) + '/bu to reach the goal.' : 'Assumed futures are ' + money.format(budgetPrice - (basis ?? 0)) + '/bu to reach the goal.'} These are planning estimates.
         </p>}
-      </div>}
-      {preview && (futures !== null || basis !== null) && budgetPrice !== null && <p className="panel-note">
-        Cash equivalent: {money.format(price ?? budgetPrice)}/bu. {futures !== null && basis !== null ? 'Uses both values you entered.' : futures !== null ? 'Assumed basis is ' + money.format(budgetPrice - futures) + '/bu to reach the goal.' : 'Assumed futures are ' + money.format(budgetPrice - (basis ?? 0)) + '/bu to reach the goal.'} These are planning estimates.
-      </p>}</details>
+      </details>
       {!!validation.length && !dateError && !badLimit && !invalidCashNeed && !invalidStorage &&
         <p className="form-error" role="alert">Check {validation.join(', ')}. Use up to two decimal places for amounts and limits.</p>}
       {dateError && <p className="form-error" role="alert">{dateError} Check dates under More checks.</p>}
