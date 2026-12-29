@@ -84,7 +84,7 @@ export interface GrainSettlementPayment { id: string; farm_id: string; grain_set
 export interface GrainContractDelivery { id: string; farm_id: string; grain_contract_id: string; bushels: number; delivered_on: string; note: string | null; created_at: string; allow_overdelivery?: boolean; /** LD-2: set when a saved load recorded this delivery as a confirmed effect. */ grain_load_id?: string | null }
 export type GrainContractAttachmentState = 'uploading' | 'ready' | 'removing'
 export interface GrainContractAttachment { id: string; farm_id: string; grain_contract_id: string; object_path: string; file_name: string; content_type: 'application/pdf' | 'image/jpeg' | 'image/png'; size_bytes: number; upload_state: GrainContractAttachmentState; created_at: string }
-export interface GrainCapabilities { grain_email?: boolean; bin_movements: boolean; contract_price_finalization: boolean; contract_deliveries: boolean; /** False until the slice-3 tables exist on the live database; the screens then keep their session-only behavior. */ persisted_settings?: boolean;
+export interface GrainCapabilities { grain_email?: boolean; grain_email_owner_id?: string | null; bin_movements: boolean; contract_price_finalization: boolean; contract_deliveries: boolean; /** False until the slice-3 tables exist on the live database; the screens then keep their session-only behavior. */ persisted_settings?: boolean;
   /** GL-2: false until the live database carries the crop-year eligibility rule. A merge deploys this
    * client to production on its own, while applying the migration is a separate owner action, so the
    * two are guaranteed to be out of step for a while. In that window the browser and the sweep judge a

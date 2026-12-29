@@ -2825,6 +2825,11 @@ function AlertEmailSettings({
   if (workspace.capabilities?.grain_email === false) {
     return <p>Email settings are being updated. Your existing alert addresses are saved.</p>;
   }
+  const deliveryOwner = workspace.capabilities?.grain_email_owner_id;
+  if (deliveryOwner === null) return <p>We couldn’t confirm who receives grain alerts. Try again when you’re online.</p>;
+  if (deliveryOwner && deliveryOwner !== profile?.userId) {
+    return <p>The owner who receives grain alerts can change who gets a copy.</p>;
+  }
   return (
     <section className="grain-section alert-email-card">
       <div className="section-heading">

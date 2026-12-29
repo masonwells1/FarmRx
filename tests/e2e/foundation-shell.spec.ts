@@ -315,6 +315,15 @@ async function mockSupabase(page: Page, accessible = farms, notifications: unkno
       else { if (!exactQuery(url, { select: '*', order: 'name.asc,id.asc' })) { await rejectShape('farms list query'); return }; await fulfillJson(route, accessible.map((farm) => farmRow(farm, profile.namedRep, farmRegions[farm.id] ?? null))) }
       return
     }
+    if (rest === 'farm_memberships' && url.searchParams.get('select') === 'user_id') {
+      const farm = requestedFarm(url)
+      if (route.request().method() !== 'GET' || !exactQuery(url, { select: 'user_id', farm_id: 'eq.' + farm.id, role: 'eq.owner', status: 'eq.active', order: 'user_id.asc', limit: '1' })) {
+        await rejectShape('grain alert owner query')
+        return
+      }
+      await fulfillJson(route, [{ user_id: activeUserId }])
+      return
+    }
     if (rest === 'farm_memberships' && url.searchParams.get('select') === 'role') { const farm = requestedFarm(url); if (route.request().method() !== 'GET' || !exactQuery(url, { select: 'role', farm_id: `eq.${farm.id}`, user_id: `eq.${activeUserId}` })) { await rejectShape('farm_memberships viewer query'); return }; await fulfillJson(route, profile.memberRole === null ? null : { role: profile.memberRole }); return }
     if (rest === 'farm_memberships') { const farm = requestedFarm(url); if (route.request().method() !== 'GET' || !exactQuery(url, { select: 'farm_id,user_id,role,status,can_view_financials', farm_id: `eq.${farm.id}`, user_id: `eq.${activeUserId}` })) { await rejectShape('farm_memberships query'); return }; await fulfillJson(route, membershipRow(farm, activeUserId, profile)); return }
     if (rest === 'farm_rep_access') { const farm = requestedFarm(url); if (route.request().method() !== 'GET' || !exactQuery(url, { select: 'farm_id,rep_user_id,enabled,revoked_at', farm_id: `eq.${farm.id}`, rep_user_id: `eq.${activeUserId}` })) { await rejectShape('farm_rep_access query'); return }; await fulfillJson(route, profile.namedRep ? { farm_id: farm.id, rep_user_id: activeUserId, enabled: true, revoked_at: null } : null); return }
@@ -3641,6 +3650,13 @@ test('grain alerts explain automatic delivery and reconfirm an unchanged list of
   await expect(card).not.toContainText('Extra copies are paused')
   expect(confirmed).toBe(true)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true)
+  await page.route('https://*.supabase.co/rest/v1/farm_memberships*', async route => {
+    if (new URL(route.request().url()).searchParams.get('select') !== 'user_id') return route.fallback()
+    await fulfillJson(route, [{ user_id: '00000000-0000-4000-8000-00000000b002' }])
+  })
+  await page.reload()
+  await expect(page.getByText('The owner who receives grain alerts can change who gets a copy.')).toBeVisible()
+  await expect(card).toHaveCount(0)
   expect(unexpected).toEqual([])
 })
 
