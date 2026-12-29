@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { signInMapleOwner, logMapleLocalDiagnostics } from './maple-shared'
 
 const manifest = JSON.parse(readFileSync(resolve('tests/season/season-2027.manifest.json'), 'utf8')) as {
   fixtures: Array<{ label: string; uuid: string }>
@@ -12,7 +13,6 @@ const fixture = (label: string) => {
   return value
 }
 
-const ownerEmail = 'maple.owner@farmrx.local.test'
 const fixedInstant = new Date('2027-01-12T08:00:00-06:00')
 const fieldId = fixture('Maple East 160 field')
 const arrangementId = fixture('Maple East owned arrangement')
@@ -26,20 +26,7 @@ declare global {
 }
 
 async function installDeterminism(page: Page) {
-  page.on('response', (response) => {
-    if (response.url().startsWith('http://127.0.0.1:55321/') && response.status() >= 400) {
-      console.log(`LOCAL_RESPONSE ${response.request().method()} ${new URL(response.url()).pathname} ${response.status()}`)
-    }
-  })
-  page.on('requestfailed', (request) => {
-    if (request.url().startsWith('http://127.0.0.1:55321/')) {
-      console.log(`LOCAL_REQUEST_FAILED ${request.method()} ${new URL(request.url()).pathname} ${request.failure()?.errorText ?? 'unknown'}`)
-    }
-  })
-  page.on('console', (message) => {
-    if (message.type() === 'error') console.log(`BROWSER_CONSOLE_ERROR ${message.text()}`)
-  })
-  page.on('pageerror', (error) => console.log(`BROWSER_PAGE_ERROR ${error.message}`))
+  logMapleLocalDiagnostics(page)
   await page.addInitScript(({ fixedMs }) => {
     const RealDate = Date
     const seasonClockObservations: string[] = []
@@ -93,17 +80,6 @@ async function restoreRandomIds(page: Page) {
   await page.evaluate(() => window.__farmRxSeasonIds(null))
 }
 
-async function signIn(page: Page) {
-  const password = process.env.FARMRX_SEASON_OWNER_PASSWORD
-  if (!password) throw new Error('FARMRX_SEASON_OWNER_PASSWORD is required for the local synthetic owner.')
-  await page.goto('/fields')
-  await page.getByLabel('Email address').fill(ownerEmail)
-  await page.getByLabel('Password').fill(password)
-  await page.getByRole('button', { name: 'Sign in' }).click()
-  await expect(page).toHaveURL(/\/fields(?:$|\/)/)
-  await expect(page.getByRole('heading', { name: 'Fields', exact: true })).toBeVisible()
-}
-
 const card = (page: Page, title: string) => page.locator('.detail-card').filter({ has: page.locator('.card-heading', { hasText: title }) })
 const fieldHeader = (page: Page) => page.getByRole('heading', { name: 'Maple East 160', exact: true }).locator('xpath=..')
 
@@ -114,7 +90,7 @@ test('@desktop-write creates the exact Maple January field through the real loca
     if (request.url().includes('/rest/v1/rpc/save_field_bundle_versioned')) fieldWrites += 1
   })
 
-  await signIn(page)
+  await signInMapleOwner(page, true)
   await expectExactSeasonClockConsumption(page)
   expect(fieldWrites).toBe(0)
 
@@ -185,7 +161,7 @@ test('@phone-read reloads the January state without another field write', async 
     if (request.url().includes('/rest/v1/rpc/save_field_bundle_versioned')) fieldWrites += 1
   })
 
-  await signIn(page)
+  await signInMapleOwner(page, true)
   await expectExactSeasonClockConsumption(page)
   await expect(page.getByText('Maple East 160')).toBeVisible()
   await page.getByText('Maple East 160').first().click()
