@@ -1,6 +1,7 @@
 import { Window } from 'happy-dom'
 import React, { createElement, useState } from 'react'
 import { act } from 'react'
+import { change, flush } from './grainTestControls'
 import { FirmOffers, MarketingAlerts, offerMonthText } from './GrainModule'
 import { GrainCostOfCarry } from './GrainCostOfCarry'
 import { ConfirmDialogHost } from './components/ConfirmDialog'
@@ -22,7 +23,6 @@ const win = new Window({ url: 'http://farmrx.test/grain' })
 Object.assign(globalThis, { React, window: win, document: win.document, HTMLElement: win.HTMLElement, HTMLInputElement: win.HTMLInputElement, Node: win.Node, Event: win.Event, InputEvent: win.InputEvent, MouseEvent: win.MouseEvent, localStorage: win.localStorage, IS_REACT_ACT_ENVIRONMENT: true })
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: win.navigator })
 const { createRoot } = await import('react-dom/client')
-const flush = async () => { await Promise.resolve(); await new Promise<void>((resolve) => setTimeout(resolve, 0)) }
 const day = (offset: number) => { const date = new Date(); date.setDate(date.getDate() + offset); return localCalendarDay(date) }
 const today = day(0); const yesterday = day(-1); const nextWeek = day(7)
 const openDialog = () => document.querySelector('[role="dialog"]') as HTMLElement | null
@@ -34,15 +34,6 @@ function control(container: ParentNode, label: string) {
   return element
 }
 function byAria(container: ParentNode, label: string) { const element = container.querySelector(`[aria-label="${label}"]`) as HTMLInputElement | null; assert(element, `Missing ${label}.`); return element }
-async function change(element: HTMLInputElement | HTMLSelectElement, value: string) {
-  await act(async () => {
-    const prototype = element instanceof win.HTMLSelectElement ? win.HTMLSelectElement.prototype : win.HTMLInputElement.prototype
-    Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(element, value)
-    element.dispatchEvent(new Event('change', { bubbles: true }))
-    element.dispatchEvent(new (win.InputEvent ?? win.Event)('input', { bubbles: true }) as unknown as Event)
-    await flush()
-  })
-}
 async function blur(element: HTMLElement) { await act(async () => { element.dispatchEvent(new win.FocusEvent('focusout', { bubbles: true }) as unknown as Event); await flush() }) }
 function button(container: ParentNode, text: string) {
   const found = [...container.querySelectorAll('button')].find((item) => item.textContent?.trim() === text) as HTMLButtonElement | undefined

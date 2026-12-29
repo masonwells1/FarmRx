@@ -1,6 +1,7 @@
 import { Window } from 'happy-dom'
 import React, { createElement, useState } from 'react'
 import { act } from 'react'
+import { change, flush } from './grainTestControls'
 import { ActualVsPlan, Bins, ContractActions, ContractEntry, deliveryDefaultEstimate, FirstEstimate, lotGapText, NeedsEstimate, planSavedNoticeFor, PlanStatus, planWithoutMonth, PositionCard, READ_ONLY_GRAIN, TargetEditor, UntrackedStoredGrain, upcomingCropMissing } from './GrainModule'
 import { SaveReceipt } from './components/SaveReceipt'
 import { ConfirmDialogHost } from './components/ConfirmDialog'
@@ -37,7 +38,6 @@ const win = new Window({ url: 'http://farmrx.test/grain' })
 Object.assign(globalThis, { React, window: win, document: win.document, HTMLElement: win.HTMLElement, HTMLInputElement: win.HTMLInputElement, Node: win.Node, Event: win.Event, InputEvent: win.InputEvent, MouseEvent: win.MouseEvent, IS_REACT_ACT_ENVIRONMENT: true })
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: win.navigator })
 const { createRoot } = await import('react-dom/client')
-const flush = async () => { await Promise.resolve(); await new Promise<void>((resolve) => setTimeout(resolve, 0)) }
 const openDialog = () => document.querySelector('[role="dialog"]') as HTMLElement | null
 function dialogButton(text: string) { const found = [...document.querySelectorAll('[role="dialog"] button')].find((item) => item.textContent === text) as HTMLButtonElement | undefined; assert(found, `Dialog button ${text} did not render.`); return found }
 const fields = fieldsSeedForRegression(); const assignment = fields.crop_assignments[0]; assignment.harvested_bushels = 1_300
@@ -115,15 +115,6 @@ function control(container: HTMLElement, label: string) {
   const element = row?.querySelector('input,select') as HTMLInputElement | HTMLSelectElement | null
   assert(element, `Missing ${label} control.`)
   return element
-}
-async function change(element: HTMLInputElement | HTMLSelectElement, value: string) {
-  await act(async () => {
-    const prototype = element instanceof win.HTMLSelectElement ? win.HTMLSelectElement.prototype : win.HTMLInputElement.prototype
-    Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(element, value)
-    element.dispatchEvent(new Event('change', { bubbles: true }))
-    element.dispatchEvent(new (win.InputEvent ?? win.Event)('input', { bubbles: true }) as unknown as Event)
-    await flush()
-  })
 }
 function button(container: HTMLElement, text: string) {
   const found = [...container.querySelectorAll('button')].find((item) => item.textContent === text) as HTMLButtonElement | undefined
