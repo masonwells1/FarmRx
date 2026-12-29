@@ -114,8 +114,7 @@ function rowsOf(body: unknown): { shape: MarsParseResult['shape']; rows: Row[] }
 /** A stated range is kept as its midpoint with the range written into the note; a single value is kept as is. */
 function rangeOrValue(row: Row, single: readonly string[], low: string, high: string, label: 'basis' | 'price') {
   const present = (key: string) => row[key] !== undefined && row[key] !== null && row[key] !== ''
-  const key = single.find(present)
-  const keys = key ? [key] : [low, high].filter(present)
+  const keys = [...single, low, high].filter(present)
   const values: number[] = []
   for (const name of keys) {
     const value = finiteNumber(row[name])
@@ -124,7 +123,7 @@ function rangeOrValue(row: Row, single: readonly string[], low: string, high: st
     if (outside) return { error: label + '_implausible', value: null, note: null }
     values.push(value)
   }
-  if (values.length < 2 || values[0] === values[1]) return { value: values[0] ?? null, note: null }
+  if (single.some(present) || values.length < 2 || values[0] === values[1]) return { value: values[0] ?? null, note: null }
   const lo = Math.min(...values); const hi = Math.max(...values)
   return { value: Math.round(((lo + hi) / 2) * 10000) / 10000, note: `${label} range ${Number(lo.toFixed(4))} to ${Number(hi.toFixed(4))}` }
 }
