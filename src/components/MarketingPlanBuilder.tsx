@@ -236,7 +236,7 @@ export function MarketingPlanBuilder({
   }
 
   return (
-    <section className="grain-section marketing-plan-builder" aria-labelledby="marketing-plan-builder-title">
+    <fieldset disabled={saving} className="grain-section marketing-plan-builder" aria-labelledby="marketing-plan-builder-title">
       <div className="section-heading"><div><h2 id="marketing-plan-builder-title">Build plan from budget</h2><p>{budget.name} · {money.format(total)}/ac production costs · {whole.format(budget.expected_yield_per_acre)} bu/ac expected</p></div></div>
       <p className="marketing-plan-builder-price">Cash price for your saved goal <strong>{budgetPrice === null ? 'Unavailable' : money.format(budgetPrice) + '/bu'}</strong><small>Includes {money.format(delivery)}/bu delivery costs. Uses the budget yield and total per-acre costs. Budget goal is {money.format(goal)}/ac.</small></p>
       <div className="marketing-plan-builder-fields">
@@ -286,7 +286,7 @@ export function MarketingPlanBuilder({
       {formError && <p className="form-error" role="alert">{formError}</p>}
       {notice && <p className="save-receipt save-receipt-saved" role="status">{notice}</p>}
       <p className="panel-note">Plan total {plannedTotal.toFixed(1)}% · {Math.max(0, 100 - plannedTotal).toFixed(1)}% open. Targets do not place orders.</p>
-      <div className="marketing-plan-builder-actions"><button className="primary-action" type="button" disabled={saving || price === null || badLimit || exceedsLimit || exceedsTotal || invalidAmounts || invalidPrices || invalidStorage || invalidCashNeed || (amountMode === 'bushels' && !expectedBushels) || additions.length === 0} onClick={() => void apply()}>{additions.length ? 'Add ' + additions.length + ' monthly targets' : 'All pattern months already have targets'}</button></div>
-    </section>
+      <div className="marketing-plan-builder-actions"><button className="primary-action" type="button" disabled={price === null || badLimit || exceedsLimit || exceedsTotal || invalidAmounts || invalidPrices || invalidStorage || invalidCashNeed || (amountMode === 'bushels' && !expectedBushels) || additions.length === 0} onClick={() => void apply()}>{additions.length ? 'Add ' + additions.length + ' monthly targets' : 'All pattern months already have targets'}</button></div>
+    </fieldset>
   )
 }

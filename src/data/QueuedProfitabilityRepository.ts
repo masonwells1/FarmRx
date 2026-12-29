@@ -1,3 +1,4 @@
+import { inactiveMarketingSettings } from './marketingBudget'
 import type { FieldsData } from './fields'
 import type { PositionScope } from './grain'
 import type { BudgetCostLineWrite } from './ProfitabilityDataGateway'
@@ -83,7 +84,7 @@ export class QueuedProfitabilityRepository implements ProfitabilityRepository {
       case 'replaceMatrixSteps': if ('legacyUnknownSnapshot' in entry) throw new Error('LEGACY_MATRIX_UNKNOWN_SNAPSHOT'); return this.writer.replaceMatrixStepsOperation(entry.budgetId, entry.steps, entry.expectedSteps, operationContext)
       case 'saveAllocation': return this.writer.saveAllocationOperation(entry.row, operationContext)
       case 'deleteAllocation': return this.writer.deleteAllocationOperation(entry.id, operationContext)
-      case 'copyBudget': return this.writer.copyBudgetOperation(entry.sourceBudgetId, entry.budget, entry.costLines, entry.matrixSteps, operationContext)
+      case 'copyBudget': return { budget: await this.writer.copyBudgetOperation(entry.sourceBudgetId, entry.budget, entry.costLines, entry.matrixSteps, operationContext) }
     }
   }
   private async verifyDirect(context: Context, operationContext: FarmOperationContext, memoryGuard: WorkspaceMemoryGuard) { verifyFarmOperationContext(this.dependencies.storage, operationContext, memoryGuard.fence); this.memoryScope.verify(this.dependencies.storage, memoryGuard); const current = await this.dependencies.getContext(); if (current.userId !== context.userId || current.farmId !== context.farmId || operationContext.userId !== context.userId || operationContext.farmId !== context.farmId) throw new Error(blocked); verifyFarmOperationContext(this.dependencies.storage, operationContext, memoryGuard.fence); this.memoryScope.verify(this.dependencies.storage, memoryGuard) }
@@ -159,7 +160,7 @@ export class QueuedProfitabilityRepository implements ProfitabilityRepository {
       // A copied line is the farmer's own figure in the new budget: it does not inherit the source line's U of I provenance.
       .map((line, index) => manualCostLineWrite({ ...structuredClone(line), id: this.dependencies.createId(), budget_id: copy.id, sort_order: index, university_default_amount: null }))
     const matrixSteps: ProfitabilityMatrixStep[] = workspace.matrix_steps.filter((step) => step.budget_id === sourceBudgetId).map((step) => ({ ...structuredClone(step), id: this.dependencies.createId(), budget_id: copy.id }))
-    const normalizedCopy: CropBudget = { ...copy, farm_id: context.farmId, copied_from_budget_id: sourceBudgetId }
+    const normalizedCopy: CropBudget = { ...copy, ...inactiveMarketingSettings, farm_id: context.farmId, copied_from_budget_id: sourceBudgetId }
     this.validateInsurance(normalizedCopy)
     return this.save({ ...this.queuedBase('copyBudget', context), kind: 'copyBudget', sourceBudgetId, budget: normalizedCopy, costLines, matrixSteps }, memoryGuard.fence)
   }

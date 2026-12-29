@@ -1,3 +1,4 @@
+import { inactiveMarketingSettings } from './marketingBudget'
 import type { BudgetCostLineWrite } from './ProfitabilityDataGateway'
 import type { BudgetFieldAllocation, CropBudget, ProfitabilityMatrixStep } from './profitability'
 import { validateRevenueProtectionInputs } from './insuranceMath'
@@ -71,7 +72,15 @@ function entry(value: unknown): value is ProfitabilityQueueEntryV1 {
   if (value.kind === 'copyBudget') return exact(value, [...common, 'sourceBudgetId', 'budget', 'costLines', 'matrixSteps']) && isId(value.sourceBudgetId) && budget(value.budget) && Array.isArray(value.costLines) && value.costLines.every(costLine) && Array.isArray(value.matrixSteps) && value.matrixSteps.every(matrixStep)
   return false
 }
-export function parseProfitabilityQueue(serialized: string): ProfitabilityQueueEnvelopeV1 { let parsed: unknown; try { parsed = normalizeLegacyEnvelope(JSON.parse(serialized)) } catch { throw new Error(blocked) }; if (!envelope(parsed)) throw new Error(blocked); return parsed }
+export function parseProfitabilityQueue(serialized: string): ProfitabilityQueueEnvelopeV1 {
+  let parsed: unknown
+  try { parsed = normalizeLegacyEnvelope(JSON.parse(serialized)) } catch { throw new Error(blocked) }
+  if (!envelope(parsed)) throw new Error(blocked)
+  for (const entry of parsed.entries) {
+    if (entry.kind === 'copyBudget') Object.assign(entry.budget, inactiveMarketingSettings)
+  }
+  return parsed
+}
 export class ProfitabilityWriteQueue {
   constructor(private readonly storage: StorageLike, readonly key: string) {}
   read(): ProfitabilityQueueEnvelopeV1 { const bytes = this.storage.getItem(this.key); return bytes === null ? { version: 1, entries: [] } : parseProfitabilityQueue(bytes) }
@@ -81,10 +90,11 @@ export class ProfitabilityWriteQueue {
     const [head, ...entries] = this.read().entries
     if (head?.operationId !== operationId) throw new Error(blocked)
     // Record the server version with the remaining saves before another disconnect can interrupt setup.
-    if (head.kind === 'createBudget' && created?.id === head.row.id && created.farm_id === head.farmId) {
+    const draft = head.kind === 'createBudget' ? head.row : head.kind === 'copyBudget' ? head.budget : null
+    if (draft && created?.id === draft.id && created.farm_id === head.farmId) {
       for (const entry of entries) {
         if (entry.kind === 'saveBudget' && entry.userId === head.userId && entry.farmId === head.farmId &&
-            entry.row.id === created.id && entry.row.updated_at === head.row.updated_at) {
+            entry.row.id === created.id && entry.row.updated_at === draft.updated_at) {
           entry.row.updated_at = created.updated_at
         }
       }

@@ -2177,10 +2177,27 @@ test('Preplant targets use the chosen budget and preserve sales while exploring 
   await units.selectOption('percent')
   await expect(amount).toHaveValue('9')
   await expect(may).toHaveValue('5.05')
+  let resumeCheck!: () => void
+  const pendingCheck = new Promise<void>(resolve => { resumeCheck = resolve })
+  await page.route('**/rest/v1/crop_budgets?**', async route => {
+    await pendingCheck
+    await route.fallback()
+  }, { times: 1 })
   await add.click()
+  try {
+    await expect(add).toBeDisabled()
+    await expect(plan.getByLabel('Monthly pattern')).toBeDisabled()
+    await expect(amount).toBeDisabled()
+    await expect(may).toBeDisabled()
+    await expect(plan.getByLabel('Planned delivery location')).toBeDisabled()
+  } finally { resumeCheck() }
   const dialog = page.getByRole('dialog')
   await expect(dialog).toContainText('Add monthly targets')
   expect(planWrites).toBe(0)
+  await dialog.getByRole('button', { name: 'Go back' }).click()
+  await expect(may).toBeEnabled()
+  await expect(amount).toBeEnabled()
+  await add.click()
   await dialog.getByRole('button', { name: 'Add new targets' }).click()
   await expect(page.locator('.month-cell').filter({ hasText: '$5.05' })).toHaveCount(1)
   await page.reload()
