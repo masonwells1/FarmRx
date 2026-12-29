@@ -1893,6 +1893,7 @@ test('Field costs stay unavailable until resolved and never pin inherited number
   })
   await page.reload()
   await expect(total).toContainText('$9,600.00')
+  expect(await card.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
   const yieldInput = card.getByLabel('Yield')
   const price = card.getByLabel('Price')
   for (const input of [card.getByLabel('Acres'), yieldInput, price]) {
@@ -1904,6 +1905,10 @@ test('Field costs stay unavailable until resolved and never pin inherited number
   await page.reload()
   await expect(yieldInput).toHaveValue('220')
   await expect(price).toHaveValue('5.5')
+  await price.fill('0.0000001')
+  await price.blur()
+  await expect(price).toHaveValue('5.5')
+  await expect(card.getByRole('alert')).toContainText('6 decimal places')
   await yieldInput.fill('210')
   await yieldInput.blur()
   const reset = card.getByRole('button', { name: 'Use budget yield and price' })
@@ -1945,7 +1950,7 @@ test('A missing cost never overwrites a saved amount or adds a free line', async
   })
   await page.goto('/profitability/budgets')
   const amount = page.getByLabel('Seed dollars per acre')
-  for (const invalid of ['', '  ', '-1', 'Infinity', 'oops']) {
+  for (const invalid of ['', '  ', '-1', 'Infinity', 'oops', '0.00001', '10000000000']) {
     await amount.fill(invalid)
     await amount.blur()
     await expect(amount).toHaveValue('120')
@@ -1954,7 +1959,7 @@ test('A missing cost never overwrites a saved amount or adds a free line', async
   await page.getByLabel('New cost name').fill('Second seed')
   await page.getByLabel('New cost dollars per acre').fill('   ')
   await page.getByRole('button', { name: 'Add cost', exact: true }).click()
-  await expect(page.getByText('Enter a cost name and a dollar amount per acre.')).toBeVisible()
+  await expect(page.getByText('Enter a cost name and dollars per acre with up to 4 decimal places.')).toBeVisible()
   await amount.fill('0')
   await amount.blur()
   await expect(page.locator('.allocation-card .total-bar')).toContainText('$0.00')

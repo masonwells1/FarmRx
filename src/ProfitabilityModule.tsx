@@ -93,9 +93,13 @@ const PROFITABILITY_TABS = [
   { slug: "plans", label: "Compare plans" },
   { slug: "reports", label: "Reports" },
 ];
-function costAmount(text: string) {
+// Reject edits that would silently round to a different value when the offline queue syncs.
+function budgetDecimal(text: string, precision: number, scale: number) {
   const value = text.trim();
-  return /^(?:\d+\.?\d*|\.\d+)$/.test(value) ? Number(value) : NaN;
+  if (!/^(?:\d+\.?\d*|\.\d+)$/.test(value)) return NaN;
+  const [, fraction = ""] = value.split(".");
+  const amount = Number(value);
+  return amount < 10 ** (precision - scale) && !/[1-9]/.test(fraction.slice(scale)) ? amount : NaN;
 }
 
 const sortedSteps = (
@@ -822,13 +826,12 @@ export function ProfitabilityPage() {
                 className="secondary-action"
                 type="button"
                 onClick={() => {
-                  const amount = costAmount(newCost.amount);
+                  const amount = budgetDecimal(newCost.amount, 14, 4);
                   if (
                     !newCost.name.trim() ||
-                    !Number.isFinite(amount) ||
-                    amount < 0
+                    !Number.isFinite(amount)
                   ) {
-                    setError("Enter a cost name and a dollar amount per acre.");
+                    setError("Enter a cost name and dollars per acre with up to 4 decimal places.");
                     return;
                   }
                   const at = new Date().toISOString();
@@ -879,6 +882,7 @@ export function ProfitabilityPage() {
             />
           </section>
           <FieldAllocation
+            key={budget.id}
             workspace={workspace}
             budget={budget}
             costs={costs}
@@ -2121,13 +2125,13 @@ function CostLine({
           defaultValue={line.amount_per_acre}
           inputMode="decimal"
           onBlur={(event) => {
-            const value = costAmount(event.target.value);
+            const value = budgetDecimal(event.target.value, 14, 4);
             setInvalidAmount(!Number.isFinite(value));
             if (!Number.isFinite(value)) event.target.value = String(line.amount_per_acre);
             else if (value !== line.amount_per_acre) onSave({ ...line, amount_per_acre: value });
           }}
         />
-        {invalidAmount && <span role="alert">Cost unchanged. Enter dollars per acre, or 0 for no cost.</span>}
+        {invalidAmount && <span role="alert">Cost unchanged. Use up to 4 decimal places, or enter 0 for no cost.</span>}
       </td>
       <td className="numeric" data-label="Bushels to cover">
         {decimal.format(line.amount_per_acre / price)} bu
@@ -2257,13 +2261,14 @@ function FieldAllocation({
           const partial = allocation.allocated_acres < assignment.planted_acres;
           const overridden = allocation.expected_yield_override !== null || allocation.expected_price_override !== null;
           const edit = (input: HTMLInputElement, key: "allocated_acres" | "expected_yield_override" | "expected_price_override") => {
-            const value = Number(input.value);
-            const previous = Number(input.defaultValue);
-            if (value === previous) return;
             const acres = key === "allocated_acres";
+            const scale = acres ? 2 : key === "expected_yield_override" ? 4 : 6;
+            const value = budgetDecimal(input.value, 12, scale);
+            setInputError("");
+            if (value === Number(input.defaultValue)) return;
             if (!Number.isFinite(value) || value <= 0 || (acres && value > assignment.planted_acres)) {
               input.value = input.defaultValue;
-              setInputError(acres ? `Enter more than 0 and up to ${assignment.planted_acres} acres.` : "Enter a yield or price greater than zero.");
+              setInputError(acres ? `Enter more than 0 and up to ${assignment.planted_acres} acres with up to 2 decimal places.` : `Enter a positive ${key === "expected_yield_override" ? "yield" : "price"} with up to ${scale} decimal places.`);
               return;
             }
             if (acres && value < assignment.planted_acres && overridden) {
@@ -2271,7 +2276,6 @@ function FieldAllocation({
               setInputError("Use the budget yield and price before allocating only part of a crop.");
               return;
             }
-            setInputError("");
             onSave({ ...allocation, [key]: value });
           };
           const yieldValue = allocation.expected_yield_override ?? budget.expected_yield_per_acre;
