@@ -77,7 +77,10 @@ only the human handoff to the first customers.
   completion times and the aggregate grain email counts. A failed batch or more pending work
   returns an error for the workflow to retry. A busy claim can be retried after two minutes
   while the event is still current, within 23 hours of the first attempt. Reuse the same delivery
-  ID and original message. Successful sends clear the saved wording. If the sender or recipients
+  ID and original message. [Resend's Send Email contract](https://resend.com/docs/dashboard/emails/idempotency-keys)
+  supports `Idempotency-Key` for `POST /emails` for 24 hours. An identical request within that
+  window returns the first response without sending again. Farm Rx stops at 23 hours, measured
+  from the first attempt. Successful sends clear the saved wording. If the sender or recipients
   change mid-attempt, the service sets `review_needed` and stops delivery. Reconcile held or
   unconfirmed receipts against the provider before considering a manual resend.
 - For live proof, obtain approval for a single operator-only reminder, confirm no other due
