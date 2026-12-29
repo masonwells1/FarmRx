@@ -965,21 +965,22 @@ assert.match(validateSoilReportFile({ name: `${'x'.repeat(252)}.pdf`, type: 'app
 // Mutation guard: moving any of these boundaries reintroduces the reviewed
 // stranding window. Custody begins before the first remote write, retained UI
 // state precedes release, and retry replacement follows completed cleanup.
-const source = readFileSync(new URL('./QueuedSoilRxRepository.ts', import.meta.url), 'utf8')
+const source = readFileSync(new URL('./QueuedSoilRxRepository.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 const parkedReplayRelease = 'await this.releaseCacheCustody(source, () => { envelope = source.queue.removeConfirmedHead(entry.operationId) })'
 const confirmedReplayRelease = 'await this.releaseCacheCustody(source, () => { envelope = source.queue.removeConfirmedHead(entry.operationId) }, confirmedData)'
 function assertReplayCacheGuards(candidate: string) {
   const replayMethod = candidate.slice(candidate.indexOf('async inspectAndReplay()'), candidate.indexOf('async getReportUrl'))
   assert.equal(replayMethod.split(parkedReplayRelease).length - 1 + replayMethod.split(confirmedReplayRelease).length - 1, 2, 'Both replay custody exits must use the fenced queue-release path.')
   assert.ok(replayMethod.includes('let confirmed = inMemoryConfirmation?.payloadBytes === entry.payloadBytes'), 'Replay may skip a current-process confirmation only when operation and payload bytes both match.')
-  assert.ok(replayMethod.lastIndexOf(confirmedReplayRelease) < replayMethod.lastIndexOf('this.confirmedInMemory.delete(entry.operationId)'), 'Completed confirmed replay custody must be released before its in-memory duplicate guard is removed.')
+  const replayRelease = replayMethod.lastIndexOf(confirmedReplayRelease)
+  assert.ok(replayRelease >= 0 && replayRelease < replayMethod.lastIndexOf('this.confirmedInMemory.delete(entry.operationId)'), 'Completed confirmed replay custody must be released before its in-memory duplicate guard is removed.')
   assert.ok(replayMethod.includes('current = await this.live.getData()'), 'Durable confirmed custody must prove the exact server row after restart.')
   assert.ok(candidate.includes('cacheCustody = captureWorkspaceCacheCustody(this.d.storage, cacheScope)'), 'A live read must capture shared cache custody with its source.')
   assert.ok(candidate.includes('verifyWorkspaceCacheCustody(this.d.storage, this.cacheScope(source.context), source.cacheCustody)'), 'A live read must compare shared cache custody before and after publication.')
   const getDataMethod = candidate.slice(candidate.indexOf('async getData(fieldId?: string)'), candidate.indexOf('async saveTest'))
   assert.ok(getDataMethod.includes('if (cached) await this.adoptWorkspace(source, cached)'), 'An offline cache read must adopt the complete canonical projection before an enqueue can retain it.')
   assert.ok(candidate.includes('private async adoptWorkspace(source: Source, data: SoilRxData)'), 'Cached canonical history must be adopted without rewriting it on read.')
-  const markConfirmed = replayMethod.indexOf('source.queue.markConfirmedHead(entry.operationId)'); const replayRelease = replayMethod.lastIndexOf(confirmedReplayRelease)
+  const markConfirmed = replayMethod.indexOf('source.queue.markConfirmedHead(entry.operationId)')
   assert.ok(markConfirmed >= 0 && replayRelease > markConfirmed, 'Replay must durably mark confirmation before successful cache-and-queue release.')
   const replayCatch = replayMethod.slice(replayMethod.lastIndexOf('    } catch (error) {'))
   assert.ok(!replayCatch.includes('source.queue.read()'), 'Blocked replay reporting must not re-read malformed queue bytes.')
@@ -1037,7 +1038,8 @@ const beginAttachmentCustody = attachmentBranch.indexOf('beginSoilRxAttachmentCu
 assert.ok(beginAttachmentCustody >= 0 && saveAttachmentTest > beginAttachmentCustody)
 const cleanExistingAttachments = attachmentBranch.indexOf('cleanAttachmentResources(source, existing'); const replaceAttachmentCustody = attachmentBranch.indexOf('replaceSoilRxAttachmentCustody')
 assert.ok(cleanExistingAttachments >= 0 && replaceAttachmentCustody > cleanExistingAttachments)
-assert.ok(attachmentBranch.lastIndexOf('await this.retain') < attachmentBranch.lastIndexOf('releaseSoilRxAttachmentCustody'))
+const retainedAttachment = attachmentBranch.lastIndexOf('await this.retain')
+assert.ok(retainedAttachment >= 0 && retainedAttachment < attachmentBranch.lastIndexOf('releaseSoilRxAttachmentCustody'), 'Retain the uploaded report before releasing attachment custody.')
 const cleanupMethod = source.slice(source.indexOf('private async cleanAttachmentResources'), source.indexOf('private async forgetRolledBackTest'))
 const removeReports = cleanupMethod.indexOf('removeReports'); const rollbackTest = cleanupMethod.indexOf('rollbackTestOperation'); const confirmRemoval = cleanupMethod.indexOf('confirmSoilRxAttachmentRemoval')
 assert.ok(removeReports >= 0 && rollbackTest > removeReports, 'Storage cleanup must precede deletion of its Soil RLS authorization row')
