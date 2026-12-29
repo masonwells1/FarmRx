@@ -504,18 +504,22 @@ const { MemoryRouter: ContractRouter } = await import('react-router')
   const container = document.createElement('div'); document.body.append(container)
   const root = createRoot(container)
   const submitted: string[] = []
+  const retryWorkspace = { ...novemberWorkspace, grain_contracts: [...novemberWorkspace.grain_contracts] }
   let issued = 0
   const retryServices = { ...novemberServices, createGrainId: () => uid(901 + issued++),
     grainRepository: { ...novemberRepository, saveContract: async (value: GrainContract) => {
       submitted.push(value.id)
-      if (submitted.length === 1) throw new TypeError('Lost confirmation')
+      if (submitted.length === 1) {
+        retryWorkspace.grain_contracts.push({ ...value, updated_at: stamp, created_at: stamp, marketing_history: [] })
+        throw new TypeError('Lost confirmation')
+      }
     } },
   }
   try {
     await act(async () => { root.render(createElement(ContractRouter, null, createElement(ContractEntry, {
-      workspace: novemberWorkspace, scope: { farm_id: fields.farm.id, crop_year: estimate.crop_year, commodity_id: estimate.commodity_id, operating_entity_id: null, enterprise_label: null },
+      workspace: retryWorkspace, scope: { farm_id: fields.farm.id, crop_year: estimate.crop_year, commodity_id: estimate.commodity_id, operating_entity_id: null, enterprise_label: null },
       services: retryServices, saleLimit: null, onReceipt: () => {}, onSaved: async () => {},
-    }))); await flush() })
+    }), createElement(ConfirmDialogHost))); await flush() })
     await change(control(container, 'Buyer'), 'Maple elevator')
     const fillSale = async () => { await change(control(container, 'Bushels'), '100'); await change(control(container, 'Cash $/bu'), '5') }
     await fillSale()
@@ -528,6 +532,11 @@ const { MemoryRouter: ContractRouter } = await import('react-router')
     assert(submitted.length === 2 && submitted[0] === submitted[1], 'Retrying an unconfirmed grain sale must reuse its contract ID.')
     await fillSale()
     await click(button(container, 'Add contract'))
+    assert(openDialog()?.textContent?.includes('Maple elevator') && issued === 1, 'A fresh entry matching a loaded sale must ask before spending an ID.')
+    await click(dialogButton('Go back'))
+    assert(Number(submitted.length) === 2 && issued === 1, 'Declining a repeat must not record or clear the sale.')
+    await click(button(container, 'Add contract'))
+    await click(dialogButton('Record another'))
     assert(Number(submitted.length) === 3 && submitted[2] !== submitted[0], 'A new sale after confirmation must receive a fresh contract ID.')
   } finally { await act(async () => root.unmount()); container.remove() }
 }
@@ -683,14 +692,26 @@ await act(async () => { contractRoot.unmount() }); contractContainer.remove()
     // Review of #68: the over-delivery excess is worked to the cent. 0.01 already delivered on a 2,267.70 bu contract plus
     // 2,267.69 now is exactly the contract (in floating point a hair over), so nothing is asked and the delivery is recorded.
     // A third decimal of zero ("2,267.690") is no third decimal.
-    const exact: GrainContract = { ...loaded, id: uid(1407), buyer: 'Exact fill', bushels: 2_267.7 }
-    const exactWorkspace = { ...actionsWorkspace, grain_contracts: [...actionsWorkspace.grain_contracts, exact], grain_contract_deliveries: [...actionsWorkspace.grain_contract_deliveries, { id: uid(1408), farm_id: fields.farm.id, grain_contract_id: exact.id, bushels: 0.01, delivered_on: '2026-10-01', note: null, created_at: stamp, grain_load_id: null }] } as GrainWorkspace
+    const exact: GrainContract = { ...loaded, crop_year: 2026, id: uid(1407), buyer: 'Exact fill', bushels: 2_267.7 }
+    const exactWorkspace = { ...actionsWorkspace, grain_contracts: [...actionsWorkspace.grain_contracts, exact], grain_contract_deliveries: [...actionsWorkspace.grain_contract_deliveries, { id: uid(1408), farm_id: fields.farm.id, grain_contract_id: exact.id, bushels: 0.01, delivered_on: '2026-01-01', note: null, created_at: stamp, grain_load_id: null }] } as GrainWorkspace
     const exactDeliveries: GrainContractDelivery[] = []
     const exactServices = { ...actionServices, grainRepository: { ...actionServices.grainRepository, recordContractDelivery: async (value: GrainContractDelivery) => { exactDeliveries.push(structuredClone(value)) } } } as unknown as GrainServices
     await act(async () => { root.render(createElement(MemoryRouter, null, createElement(ContractActions, { key: 'exact', contract: exact, workspace: exactWorkspace, services: exactServices, onSaved: async () => undefined, onDeliverySaved: async () => undefined, onReceipt: () => undefined }), createElement(ConfirmDialogHost))); await flush() })
     await change(control(container, 'Delivered bushels'), '2,267.690'); await click(button(container, 'Record delivery'))
     assert(!openDialog() && exactDeliveries.length === 1 && exactDeliveries[0]!.bushels === 2_267.69 && exactDeliveries[0]!.allow_overdelivery === false, `Filling a contract exactly must not ask about "0 bu more than the contract": ${openDialog()?.textContent ?? ''} ${JSON.stringify(exactDeliveries)} ${container.querySelector('.contract-action-message')?.textContent}`)
     if (openDialog()) await click(dialogButton('Go back'))
+
+    // The form has no pending draft on reload, but the earlier delivery is in the workspace.
+    await change(control(container, 'Delivered bushels'), '0.01')
+    await change(control(container, 'Delivered on'), '2026-01-01')
+    const beforeDuplicate = ids
+    await click(button(container, 'Record delivery'))
+    assert(openDialog()?.textContent?.includes('already recorded') && ids === beforeDuplicate, 'A matching manual delivery must be checked before taking another ID.')
+    await click(dialogButton('Go back'))
+    assert(exactDeliveries.length === 1 && ids === beforeDuplicate, 'Declining a repeated delivery must not count it twice.')
+    await click(button(container, 'Record delivery'))
+    await click(dialogButton('Record another'))
+    assert(Number(exactDeliveries.length) === 2 && exactDeliveries[1]!.bushels === 0.01 && ids === beforeDuplicate + 1, 'A separate delivery of the same size must still be possible.')
 
     // Full review: a contract with both load-ticket and hand-typed deliveries names both undo paths.
     const mixedWorkspace = { ...actionsWorkspace, grain_contract_deliveries: [ticketDelivery, { ...ticketDelivery, id: uid(1406), grain_load_id: null }] } as GrainWorkspace
