@@ -4,7 +4,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$name = "farmrx-$Proof-$PID"
+$name = "farmrx-$Proof-$([guid]::NewGuid().ToString('N'))"
 $root = Split-Path -Parent $PSScriptRoot
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { throw "Docker CLI is required for the disposable $Proof proof but is not available on PATH." }
 
@@ -23,9 +23,12 @@ function Invoke-ExpectedFailure([string]$sql, [string]$expected, [string]$failur
   if ($exitCode -eq 0 -or ($output -join "`n") -notmatch [regex]::Escape($expected)) { throw $failure }
 }
 
-$container = docker run --rm -d --name $name -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=farmrx_disposable postgres:17
-if ($LASTEXITCODE -ne 0 -or $container -notmatch '^[0-9a-f]{64}$') { throw "Disposable postgres:17 failed to start for $Proof." }
+$id = docker run --rm -d --name $name -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=farmrx_disposable postgres:17
+if ($LASTEXITCODE -ne 0) { throw "Disposable postgres:17 failed to start for $Proof." }
+$container = $name
 try {
+  if ($id -isnot [string] -or $id -cnotmatch '^[0-9a-f]{64}$') { throw "Docker returned an invalid container ID for $Proof." }
+  $container = $id
   $ready = $false
   for ($i = 0; $i -lt 30; $i++) {
     if ((docker exec $container sh -c 'grep -qx postgres /proc/1/comm && pg_isready -U postgres -d farmrx_disposable' 2>$null) -match 'accepting connections') { $ready = $true; break }
