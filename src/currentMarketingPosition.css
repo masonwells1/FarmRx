@@ -3,8 +3,7 @@
   gap: 9px;
   min-width: 0;
   padding: 13px 15px;
-  border-left: 4px solid var(--deep-green);
-  border-radius: 0 8px 8px 0;
+  border-radius: 8px;
   background: var(--green-tint);
 }
 .marketing-position-summary > p { margin: 0; }
