@@ -66,7 +66,7 @@ function usePricedCrop(budget: CropBudget, enabled: boolean) {
   return result
 }
 
-function inputAmount(text: string, places: number, max: number) {
+export function inputAmount(text: string, places: number, max: number) {
   const value = Number(text)
   return /^(\d+\.?\d*|\.\d+)$/.test(text) && (text.split('.')[1]?.length ?? 0) <= places && value <= max ? value : null
 }
