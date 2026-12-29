@@ -1,4 +1,4 @@
-import { operationalIntegrityCapabilityFromProbe } from './operationalIntegrityCapability'
+import { capabilityFromProbe, cachedCapabilityProbe } from './operationalIntegrityCapability'
 import { dismissNeedsAttention, readNeedsAttention, appendNeedsAttention } from './needsAttentionStore'
 import { getSaveReceipt, setSaveReceipt } from '../lib/saveReceipt'
 import { cannotRetry } from '../components/NeedsAttentionList'
@@ -50,10 +50,16 @@ setSaveReceipt('save', 'confirmation needed'); assert(getSaveReceipt('save') ===
 setSaveReceipt('save', 'saved'); assert(getSaveReceipt('save') === 'saved', 'A saved receipt is visible before it clears.')
 await new Promise((resolve) => setTimeout(resolve, 1850))
 assert(getSaveReceipt('save') === null, 'A saved receipt clears after its confirmation window.')
-// The 0035 capability classifier must fail closed exactly like 0034's.
-assert(operationalIntegrityCapabilityFromProbe(null) === true, 'A successful 0035 probe proves the capability.')
-assert(operationalIntegrityCapabilityFromProbe({ code: undefined, message: 'fetch failed' }) === false, 'A transport 0035 probe error must fail closed.')
-assert(operationalIntegrityCapabilityFromProbe({ code: 'PGRST202', message: 'not found' }) === false, 'A missing 0035 RPC means the capability is absent.')
-assert(operationalIntegrityCapabilityFromProbe({ code: 'P0001', message: 'authentication is required' }) === true && operationalIntegrityCapabilityFromProbe({ code: '42501', message: 'you do not have permission to edit this farm' }) === true, 'The 0035 auth sentinels prove the RPC exists.')
-assert(operationalIntegrityCapabilityFromProbe({ code: 'P0001', message: 'some other raise' }) === false, 'A non-sentinel P0001 must fail closed.')
+assert(capabilityFromProbe(null), 'A successful probe proves the capability.')
+assert(!capabilityFromProbe({ message: 'fetch failed' }), 'A transport error must fail closed.')
+for (const code of ['P0001', '42501']) {
+  assert(capabilityFromProbe({ code, message: 'Authentication is required.' }) && capabilityFromProbe({ code, message: 'you do not have permission to edit this farm' }), 'Only the expected responses prove the RPC exists.')
+  assert(!capabilityFromProbe({ code, message: 'unexpected permission text' }), 'A different error must fail closed.')
+}
+assert(!capabilityFromProbe({ message: 'authentication is required' }) && !capabilityFromProbe({ code: 'unknown', message: 'permission to edit this farm' }), 'Unknown or absent probe codes must fail closed.')
+let attempts = 0
+const missing = cachedCapabilityProbe(async () => ++attempts === 1
+  ? { status: 503, error: { message: 'Unavailable' } }
+  : { status: 404, error: { code: 'PGRST202', message: 'not found' } })
+assert(!await missing() && !await missing() && !await missing() && attempts === 2, 'Retry an outage but remember a missing RPC.')
 console.log('save durability receipts and needs-attention regressions passed.')
