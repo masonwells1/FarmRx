@@ -1,4 +1,4 @@
-import { inactiveMarketingSettings } from './marketingBudget'
+import { inactiveMarketingSettings, marketingSettings } from './marketingBudget'
 import type { FieldsData } from './fields'
 import type { PositionScope } from './grain'
 import type { BudgetCostLineWrite } from './ProfitabilityDataGateway'
@@ -97,7 +97,7 @@ export class QueuedProfitabilityRepository implements ProfitabilityRepository {
 
   async createBudget(value: CropBudget) {
     const { context, memoryGuard } = await this.contextAndQueue()
-    const normalized: CropBudget = { ...value, farm_id: context.farmId, copied_from_budget_id: null }
+    const normalized: CropBudget = { ...value, ...inactiveMarketingSettings, farm_id: context.farmId, copied_from_budget_id: null }
     this.validateInsurance(normalized)
     const { priceValues, yieldValues } = defaultMatrixValues(normalized)
     const priceSteps: ProfitabilityMatrixStep[] = priceValues.map((amount, index) => ({ id: this.dependencies.createId(), budget_id: normalized.id, axis: 'price', value: amount, sort_order: index }))
@@ -192,7 +192,10 @@ export class QueuedProfitabilityRepository implements ProfitabilityRepository {
     let next = structuredClone(workspace)
     for (const entry of entries) {
       if (entry.kind === 'createBudget') { next.budgets = replace(next.budgets, entry.row); next.matrix_steps = [...next.matrix_steps.filter((step) => step.budget_id !== entry.row.id), ...entry.priceSteps, ...entry.yieldSteps] }
-      else if (entry.kind === 'saveBudget') next.budgets = replace(next.budgets, entry.row)
+      else if (entry.kind === 'saveBudget') {
+        const current = next.budgets.find(budget => budget.id === entry.row.id)
+        next.budgets = replace(next.budgets, { ...entry.row, ...marketingSettings(current) })
+      }
       else if (entry.kind === 'saveCostLine') { const { sort_order: _sortOrder, ...publicLine } = entry.row; next.cost_lines = replace(next.cost_lines, publicLine) }
       else if (entry.kind === 'deleteCostLine') next.cost_lines = next.cost_lines.filter((line) => line.id !== entry.id)
       else if (entry.kind === 'replaceMatrixSteps') next.matrix_steps = [...next.matrix_steps.filter((step) => step.budget_id !== entry.budgetId), ...entry.steps]

@@ -38,6 +38,9 @@ async function regression_roundTripCopyAndBytes() {
   const insuranceSaved = (await repo.getWorkspace()).budgets.find((budget) => budget.id === corn.id)!; assert(insuranceSaved.rp_coverage_pct === 80 && insuranceSaved.rp_aph_yield === 180 && insuranceSaved.rp_projected_price === 4.62 && insuranceSaved.rp_premium_per_acre === 28, 'Profitability insurance columns did not round-trip.')
   assert(insuranceSaved.marketing_active && insuranceSaved.profit_goal_per_acre === 75 && insuranceSaved.delivery_cost_per_bushel === 0.125, 'An ordinary budget save must preserve its marketing settings.')
   await repo.saveBudget({ ...insuranceSaved, crop_year: insuranceSaved.crop_year + 1 }).then(() => { throw new Error('Active marketing budget moved to another year.') }, () => undefined)
+  await repo.createBudget({ ...insuranceSaved, id: 'blank-budget', name: 'New blank budget' })
+  const blank = (await repo.getWorkspace()).budgets.find(item => item.id === 'blank-budget')
+  assert(blank?.marketing_active === false && blank.profit_goal_per_acre === 0 && blank.delivery_cost_per_bushel === 0, 'A blank budget must not inherit the selected budget’s marketing settings.')
   const copy: CropBudget = { ...insuranceSaved, id: 'copied-budget', name: 'Corn copy', copied_from_budget_id: corn.id, created_at: '', updated_at: '' }
   await repo.saveCostLine({ ...seed, amount_per_acre: 121, university_default_amount: 121 })
   await repo.copyBudget(corn.id, copy)

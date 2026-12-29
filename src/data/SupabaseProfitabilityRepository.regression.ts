@@ -338,6 +338,22 @@ async function run() {
   Object.assign(copyGateway.state.bundle.budgets[0], active)
   const copies = new QueuedProfitabilityRepository(repository(copyGateway), { ...offlineDependencies, storage: copyStorage })
   const source = (await copies.getWorkspace()).budgets[0]
+  const blankStorage = memoryStorage()
+  const blanks = new QueuedProfitabilityRepository(repository(copyGateway), { ...offlineDependencies, storage: blankStorage })
+  const draftBlank = { ...source, id: uid(755), name: 'New blank budget' }
+  await blanks.createBudget(draftBlank)
+  const pendingBlank = (await blanks.getWorkspace()).budgets.find(item => item.id === draftBlank.id)
+  assert(pendingBlank?.marketing_active === false && pendingBlank.profit_goal_per_acre === 0 && pendingBlank.delivery_cost_per_bushel === 0, 'A blank budget must start inactive even when created offline from the active budget.')
+  const blankQueue = new ProfitabilityWriteQueue(blankStorage, exactQueueKey)
+  const blankEntry = blankQueue.read().entries[0]
+  assert(blankEntry.kind === 'createBudget', 'Expected the blank creation to be queued.')
+  Object.assign(blankEntry.row, active)
+  blankStorage.setItem(exactQueueKey, JSON.stringify({ version: 1, entries: [blankEntry] }))
+  assert((await blanks.getWorkspace()).budgets.find(item => item.id === draftBlank.id)?.marketing_active === false, 'Reloading an old queue must not activate a blank budget.')
+  await blanks.saveBudget({ ...draftBlank, name: 'Renamed' })
+  await blanks.saveBudget({ ...source, marketing_active: false, profit_goal_per_acre: 0, delivery_cost_per_bushel: 0 })
+  const edited = (await blanks.getWorkspace()).budgets
+  assert(edited.filter(item => item.marketing_active).length === 1 && edited.find(item => item.marketing_active)?.id === source.id && edited.some(item => item.name === 'Renamed' && item.profit_goal_per_acre === 0), 'Ordinary offline edits must preserve the active selection and settings.')
   const nextYear = { ...source, id: uid(754), crop_year: source.crop_year + 1 }
   await copies.copyBudget(source.id, nextYear)
   const copied = (await copies.getWorkspace()).budgets.find(row => row.id === nextYear.id)
