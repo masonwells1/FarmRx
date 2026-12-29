@@ -402,7 +402,7 @@ export function foundationStaticGuard(root = process.cwd()) {
   const artifactStaticSource = read(root, 'scripts/foundation-static-guards.mjs')
   const artifactMutationSource = read(root, 'scripts/verify-foundation-mutations.mjs')
   if ((artifactStaticSource.split(artifactStaticBegin).length - 1) !== 1 || (artifactStaticSource.split(artifactStaticEnd).length - 1) !== 1) errors.push('artifact:soil-static-proof-span')
-  if ((artifactMutationSource.split(artifactMutationBegin).length - 1) !== 1 || (artifactMutationSource.split(artifactMutationEnd).length - 1) !== 1 || !artifactMutationSource.includes('const expectedMutationCount = 409')) errors.push('artifact:soil-mutation-proof')
+  if ((artifactMutationSource.split(artifactMutationBegin).length - 1) !== 1 || (artifactMutationSource.split(artifactMutationEnd).length - 1) !== 1 || !artifactMutationSource.includes('const expectedMutationCount = 412')) errors.push('artifact:soil-mutation-proof')
   for (const marker of ['artifactDiscoveryMutations.length !== 36', 'artifactReplacementMutations.length !== 19', 'artifactOmissionMutations.length !== 3', 'SOIL_ARTIFACT_MUTATION_MATRIX_PASS discovery=36 artifact=19 omission=3', 'FAKETIME_ARTIFACT_REPLACEMENT_GIT_AST_CHILD_PROOF_PASS']) {
     if (!artifactMutationSource.includes(marker) && !artifactSources[5].includes(marker)) errors.push('artifact:soil-mutation-proof')
   }
@@ -471,7 +471,7 @@ export function foundationStaticGuard(root = process.cwd()) {
   requireText(errors, passwordRecoverySupport, '`https://recovery.croprxsolutions.app/update-password`', 'auth:runbook-exact-recovery-redirect')
   requireText(errors, passwordRecoverySupport, 'same Vercel project', 'auth:runbook-same-project-boundary')
   requireText(errors, passwordRecoverySupport, 'Only after that deployment and stale-client gate are proven', 'auth:runbook-deploy-before-domain')
-  requireText(errors, passwordRecoverySupport, 'If any prior farmer client exists or any\n   known proof client cannot be enumerated and retired, stop and keep recovery unavailable.', 'auth:runbook-stale-client-customer-zero-gate')
+  requireText(errors, passwordRecoverySupport.replace(/\r\n/g, '\n'), 'If any prior farmer client exists or any\n   known proof client cannot be enumerated and retired, stop and keep recovery unavailable.', 'auth:runbook-stale-client-customer-zero-gate')
   requireText(errors, passwordRecoverySupport, '`https://farm-rx.vercel.app/login`', 'auth:runbook-canonical-return')
   if (/allow the exact redirect\s+`https:\/\/farm-rx\.vercel\.app\/update-password`/.test(passwordRecoverySupport)) errors.push('auth:runbook-stale-main-origin-redirect')
   const provisioning = read(root, 'scripts/provision-customer-lib.mjs')
@@ -712,7 +712,9 @@ export function foundationStaticGuard(root = process.cwd()) {
   requireText(errors, gl3bMigration, 'set buyer = v_buyer, bushels = v_bushels, delivery_start = v_start, delivery_end = v_end,\n         contract_number = v_number, notes = v_notes, updated_at = now()', 'gl3b:identity-and-math-not-editable')
   if (/(crop_year|commodity_id|contract_type|cash_price|futures_price|basis|premium_cents_per_bu)\s*=/.test(gl3bMigration.slice(gl3bMigration.indexOf('update public.grain_contracts'), gl3bMigration.indexOf('returning * into v_after')))) errors.push('gl3b:identity-and-math-not-editable')
   // The record of a delete has to outlive the row it removed, which is the whole point of the table.
-  if (gl3bMigration.indexOf("values (p_farm_id, p_contract_id, 'delete'") > gl3bMigration.indexOf('delete from public.grain_contracts')) errors.push('gl3b:audit-outlives-the-contract')
+  const deleteAuditAt = gl3bMigration.indexOf("values (p_farm_id, p_contract_id, 'delete'")
+  const deleteContractAt = gl3bMigration.indexOf('delete from public.grain_contracts')
+  if (deleteAuditAt < 0 || deleteContractAt < 0 || deleteAuditAt > deleteContractAt) errors.push('gl3b:audit-outlives-the-contract')
   if (/grain_contract_id uuid not null references/.test(gl3bMigration)) errors.push('gl3b:audit-outlives-the-contract')
   requireText(errors, gl3bMigration, 'create trigger grain_contract_audit_immutable', 'gl3b:audit-is-append-only')
   requireText(errors, gl3bMigration, 'grant select on public.grain_contract_audit to authenticated;', 'gl3b:audit-is-append-only')
@@ -762,7 +764,9 @@ export function foundationStaticGuard(root = process.cwd()) {
   // A write that commits and loses its response must not read as a failure the farmer cannot resolve.
   // The recognition has to come BEFORE the compare-and-swap, because a committed edit moved updated_at.
   requireText(errors, gl3bMigration, 'select * into v_replay from public.grain_contract_audit a where a.farm_id = p_farm_id and a.operation_id = p_operation_id;\n  if found then', 'gl3b:correction-survives-a-lost-response')
-  if (gl3bMigration.indexOf('a.operation_id = p_operation_id') > gl3bMigration.indexOf('is distinct from p_expected_updated_at')) errors.push('gl3b:correction-survives-a-lost-response')
+  const replayLookupAt = gl3bMigration.indexOf('a.operation_id = p_operation_id')
+  const compareAndSwapAt = gl3bMigration.indexOf('is distinct from p_expected_updated_at')
+  if (replayLookupAt < 0 || compareAndSwapAt < 0 || replayLookupAt > compareAndSwapAt) errors.push('gl3b:correction-survives-a-lost-response')
   requireText(errors, gl3bMigration, 'create unique index grain_contract_audit_operation_idx', 'gl3b:correction-survives-a-lost-response')
   requireText(errors, gl3bMigration, "if p_operation_id is null then raise exception 'a correction must carry its own operation id'; end if;", 'gl3b:correction-survives-a-lost-response')
   requireText(errors, grainModule, 'const operationId = useRef<string | null>(null);', 'gl3b:correction-survives-a-lost-response')
@@ -1078,25 +1082,22 @@ export function foundationStaticGuard(root = process.cwd()) {
       // pass against the broken code. A fixture that is wrong in the same direction as the code
       // does not test the code, it agrees with it.
       const journeys = read(root, 'tests/e2e/foundation-shell.spec.ts')
-      // Scoped to the bin_lots ROUTE, because the save mock beside it narrows to positive lots
-      // legitimately -- that is what the server's own default does. Both mock blocks are checked.
-      let from = 0
-      let routes = 0
-      for (;;) {
-        const start = journeys.indexOf("url.pathname === '/rest/v1/rpc/bin_lots'", from)
-        if (start < 0) break
-        routes += 1
-        const handler = journeys.slice(start, journeys.indexOf('\n', start))
-        if (/bushels\)?\s*>/.test(handler)) errors.push('ld4:the-browser-fixture-answers-like-the-database')
-        from = start + 1
-      }
-      if (routes !== 2) errors.push('ld4:the-browser-fixture-answers-like-the-database')
+      // One canonical mock owns the exact RPC behavior; independent journeys must fail closed.
+      const canonicalMockStart = journeys.indexOf('async function mockSupabase(')
+      const canonicalMockEnd = journeys.indexOf('\n}', canonicalMockStart)
+      const canonicalMock = journeys.slice(canonicalMockStart, canonicalMockEnd)
+      const binLotsRoute = "if (url.pathname === '/rest/v1/rpc/bin_lots')"
+      if (canonicalMockStart < 0 || canonicalMockEnd < 0 || canonicalMock.split(binLotsRoute).length !== 2 || journeys.split(binLotsRoute).length !== 2 || !canonicalMock.includes('declared.filter((lot) => lot.grain_bin_id === value.p_grain_bin_id)')) errors.push('ld4:the-browser-fixture-answers-like-the-database')
+      const replacementStart = journeys.indexOf("test('a direct signed-in A to B replacement")
+      const replacementEnd = journeys.indexOf("test('a previously loaded farm", replacementStart)
+      const replacement = journeys.slice(replacementStart, replacementEnd)
+      if (replacementStart < 0 || replacementEnd < 0 || !replacement.includes('unexpected.push(`${route.request().method()} ${url.pathname}`)') || !replacement.includes("await route.abort('blockedbyclient')") || replacement.includes('moduleRows') || replacement.includes('latest_cash_bids_per_commodity') || replacement.includes('save_grain_load') || replacement.includes('save_grain_settlement')) errors.push('ld4:the-browser-fixture-answers-like-the-database')
       // The void fixture answers like void_grain_load too: it used to return `voided` for
       // grain_loads[0] whatever id was asked for, always with an empty blocked_by, so the BLOCKED
       // branch was unreachable in every journey and the round that repaired its lot refresh had no
       // browser coverage. Fifth stand-in on this tranche found disagreeing with the server.
-      if ((journeys.split("const target = loads.find((row) => row.id === value.p_load_id)").length - 1) !== 2) errors.push('ld4:the-browser-fixture-answers-like-the-database')
-      if ((journeys.split("if (blockers.length) { await fulfillJson(route, { status: 'blocked', load: target, blocked_by: blockers }); return }").length - 1) !== 2) errors.push('ld4:the-browser-fixture-answers-like-the-database')
+      if ((canonicalMock.split("const target = loads.find((row) => row.id === value.p_load_id)").length - 1) !== 1) errors.push('ld4:the-browser-fixture-answers-like-the-database')
+      if ((canonicalMock.split("if (blockers.length) { await fulfillJson(route, { status: 'blocked', load: target, blocked_by: blockers }); return }").length - 1) !== 1) errors.push('ld4:the-browser-fixture-answers-like-the-database')
     }
     // The bin is locked before its lots are read, so this function's lot decision and
     // append_bin_movement's balance check are inside one serialised window.

@@ -82,9 +82,11 @@ async function signIn(page: Page) {
 
 test('@prairie-spray manager saves the exact completed application through the local desktop UI', async ({ page }) => {
   const requests = createSeasonRequestClassifier({ targetMutationRpcs: ['save_inventory_application_bundle'], blockUnexpectedNonReadRequests: true })
-  const network = await installDeterminismAndFence(page, requests); let retry: { url: string; headers: Record<string, string>; body: string } | null = null
-  page.on('request', request => {
-    if (new URL(request.url()).pathname.endsWith('/rpc/save_inventory_application_bundle')) retry = { url: request.url(), headers: request.headers(), body: request.postData() ?? '' }
+  const network = await installDeterminismAndFence(page, requests)
+  const retryRequest = new Promise<{ url: string; headers: Record<string, string>; body: string }>((resolve) => {
+    page.on('request', request => {
+      if (new URL(request.url()).pathname.endsWith('/rpc/save_inventory_application_bundle')) resolve({ url: request.url(), headers: request.headers(), body: request.postData() ?? '' })
+    })
   })
   await signIn(page)
   await page.getByRole('link', { name: 'Inventory' }).click(); await page.getByRole('button', { name: 'Spray record' }).click()
@@ -108,10 +110,11 @@ test('@prairie-spray manager saves the exact completed application through the l
     throw new Error(`Prairie save failed before durable confirmation: ${JSON.stringify({ identity, targetRpcs: requests.observedTargetMutationRpcs, unexpectedRpcs: requests.unexpectedRpcs, blocked: requests.blockedNonReadRequests })}`)
   }
   await expect(page.locator('.inventory-success')).toHaveText('Spray record saved.')
-  if (!retry || !retry.body) throw new Error('Prairie proof did not capture the exact completed-application request for idempotent replay.')
+  const retry = await retryRequest
+  if (!retry.body) throw new Error('Prairie proof did not capture the exact completed-application request for idempotent replay.')
   const retryResult = await page.evaluate(async ({ url, headers, body }) => {
     const safeHeaders = Object.fromEntries(Object.entries(headers).filter(([name]) => ['apikey', 'authorization', 'content-type', 'x-client-info', 'x-farm-rx-expected-user-id', 'x-farm-rx-access-epochs'].includes(name.toLowerCase())))
-    const response = await fetch(url, { method: 'POST', headers: safeHeaders, body })
+    const response = await fetch(url, { method: 'POST', headers: Object.entries(safeHeaders), body })
     return { status: response.status, body: await response.json() as { application?: { id?: string }, products?: Array<{ id?: string }> } }
   }, retry)
   expect(retryResult.status, 'idempotent application replay was rejected').toBe(200)

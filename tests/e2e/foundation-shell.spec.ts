@@ -216,10 +216,10 @@ const grainReadQueries: Record<string, (farm: FarmFixture) => Record<string, str
   production_estimates: (farm) => ({ select: '*', farm_id: `eq.${farm.id}`, order: 'crop_year.asc,commodity_id.asc,id.asc' }),
   // Summed reads page by id (readAllPages): the first page of each is the first 1,000 rows in id order, with the exact
   // count asked for, so a capped reply is never a short total. The repository restores the display order.
-  grain_contracts: (farm) => [
+  grain_contracts: (farm) => ([
     { select: '*', farm_id: 'eq.' + farm.id, order: 'id.asc', limit: '1000' },
     { select: 'sale_date,futures_month,pricing_deadline,delivery_location,fee_cents,marketing_type,minimum_price,deferred_payment_date,landlord_name,landlord_share_pct', farm_id: 'eq.' + farm.id, limit: '1' },
-  ],
+  ] as Record<string, string>[]),
   grain_contract_attachments: (farm) => ({ select: '*', farm_id: 'eq.' + farm.id }),
   grain_contract_deliveries: (farm) => ({ select: '*', farm_id: `eq.${farm.id}`, order: 'id.asc', limit: '1000' }),
   marketing_plan_targets: (farm) => ({ select: '*', farm_id: `eq.${farm.id}`, order: 'crop_year.asc,commodity_id.asc,target_month.asc,id.asc' }),
@@ -229,10 +229,10 @@ const grainReadQueries: Record<string, (farm: FarmFixture) => Record<string, str
   bin_transactions: (farm) => ({ select: '*', farm_id: `eq.${farm.id}`, order: 'id.asc', limit: '1000' }),
   // GL-2 repair: two bounded slices, newest first -- the recent window, and the farm's own bids so they
   // survive however much USDA feed history sits in front of them.
-  cash_bids: (farm) => [
+  cash_bids: (farm) => ([
     { select: '*', farm_id: `eq.${farm.id}`, order: 'bid_date.desc,id.desc', limit: '750' },
     { select: '*', farm_id: `eq.${farm.id}`, feed_source: 'is.null', or: '(notes.is.null,notes.not.like."[USDA MARS %")', order: 'bid_date.desc,id.desc', limit: '250' },
-  ],
+  ] as Record<string, string>[]),
   // GL-3b capability probe: one indexed read of at most one row, whose contents are not used.
   grain_contract_audit: (farm) => ({ select: 'id', farm_id: `eq.${farm.id}`, limit: '1' }),
   grain_settlements: (farm) => ({ select: '*', farm_id: `eq.${farm.id}`, order: 'id.asc', limit: '1000' }),
@@ -242,14 +242,14 @@ const grainReadQueries: Record<string, (farm: FarmFixture) => Record<string, str
   // LD-2 adds a second, narrower read for the "from loads" harvest figure. Both shapes are listed
   // rather than the table being claimed by name: matching by name would let any future grain_loads
   // query pass unexamined, which is the mock defect LD-1 recorded against `equipment`.
-  grain_loads: (farm) => [
+  grain_loads: (farm) => ([
     { select: '*', farm_id: `eq.${farm.id}`, order: 'id.asc', limit: '1000' },
     { select: '*', farm_id: `eq.${farm.id}`, order: 'load_date.desc,created_at.desc,id.desc', limit: '500' },
     { select: '*', farm_id: `eq.${farm.id}`, effect_harvest: 'eq.true', voided_at: 'is.null', order: 'id.asc', limit: '1000' },
     // LD-2's capability probe: it has to name a column the migration adds, because select('*') on
     // this table succeeds against an LD-1 database and tells the client nothing.
     { select: 'id,effect_harvest', farm_id: `eq.${farm.id}`, limit: '1' },
-  ],
+  ] as Record<string, string>[]),
 
   usda_report_dates: () => ({ select: '*', order: 'report_date.asc,id.asc' }),
   usda_market_reports: () => ({ select: '*', order: 'report_id.asc' }),
@@ -290,7 +290,7 @@ function bearerUserId(request: Request): string | null {
   try { const payload = JSON.parse(Buffer.from(bearer[2]!, 'base64url').toString('utf8')) as { sub?: unknown; aud?: unknown }; return payload.aud === 'authenticated' && typeof payload.sub === 'string' ? payload.sub : null } catch { return null }
 }
 
-async function mockSupabase(page: Page, accessible = farms, notifications: unknown[] = [], emptyUnknownReads = false, accessEpoch = 1, profile = ownerProfile, activeUser: string | (() => string) = userId, removedFarmEpochs: Readonly<Record<string, Readonly<Record<string, number>>>> = {}, moduleRows: Readonly<Partial<Record<string, unknown[]>>> = {}) {
+async function mockSupabase(page: Page, accessible = farms, notifications: unknown[] = [], emptyUnknownReads = false, accessEpoch = 1, profile = ownerProfile, activeUser: string | (() => string) = userId, removedFarmEpochs: Readonly<Record<string, Readonly<Record<string, number>>>> = {}, moduleRows: Partial<Record<string, unknown[]>> = {}) {
   const unexpected: string[] = []
   // GL-1: a saved market region lives only for the test that saved it.
   for (const key of Object.keys(farmRegions)) delete farmRegions[key]
@@ -347,7 +347,7 @@ async function mockSupabase(page: Page, accessible = farms, notifications: unkno
       const callerId = bearerUserId(route.request())
       const callerEpochs = callerId && Object.hasOwn(removedFarmEpochs, callerId) ? removedFarmEpochs[callerId] : undefined
       const removedEpoch = typeof targetFarmId === 'string' && callerEpochs ? callerEpochs[targetFarmId] : undefined
-      if (route.request().method() !== 'POST' || !value || Object.keys(value).length !== 1 || typeof targetFarmId !== 'string' || !farms.some((farm) => farm.id === targetFarmId) || accessible.some((farm) => farm.id === targetFarmId) || !callerId || !callerEpochs || !Object.hasOwn(callerEpochs, targetFarmId) || !Number.isSafeInteger(removedEpoch) || removedEpoch < 1) { await rejectShape('get_removed_farm_access_epoch body'); return }
+      if (route.request().method() !== 'POST' || !value || Object.keys(value).length !== 1 || typeof targetFarmId !== 'string' || !farms.some((farm) => farm.id === targetFarmId) || accessible.some((farm) => farm.id === targetFarmId) || !callerId || !callerEpochs || !Object.hasOwn(callerEpochs, targetFarmId) || typeof removedEpoch !== 'number' || !Number.isSafeInteger(removedEpoch) || removedEpoch < 1) { await rejectShape('get_removed_farm_access_epoch body'); return }
       await fulfillJson(route, [{ farm_id: targetFarmId, access_epoch: removedEpoch }])
       return
     }
@@ -774,7 +774,7 @@ test('two-tab sign-in falls back to a fail-closed storage lease when Web Locks a
     const originalRemoveItem = Storage.prototype.removeItem
     Storage.prototype.getItem = function getItem(key: string) {
       const value = originalGetItem.call(this, key)
-      const harness = window as Window & { __farmRxHideForeignLeaseOnce: boolean }
+      const harness = window as unknown as Window & { __farmRxHideForeignLeaseOnce: boolean }
       if (this === localStorage && key === leaseKey && value !== null && harness.__farmRxHideForeignLeaseOnce) {
         // Model the exact non-atomic localStorage race: tab B observed no lease
         // just before tab A's claim became visible, so B also attempts a claim.
@@ -849,7 +849,7 @@ test('two-tab sign-in falls back to a fail-closed storage lease when Web Locks a
   // submissions in one JavaScript task. Tab B's one-time stale read above
   // injects localStorage's real non-atomic race, forcing both module realms to
   // claim before either 30-49ms arbitration wait can finish.
-  await olderTab.evaluate(() => { (window as Window & { __farmRxHideForeignLeaseOnce: boolean }).__farmRxHideForeignLeaseOnce = true })
+  await olderTab.evaluate(() => { (window as unknown as Window & { __farmRxHideForeignLeaseOnce: boolean }).__farmRxHideForeignLeaseOnce = true })
   await page.evaluate(() => {
     const popup = (window as Window & { __farmRxFallbackTestTab?: Window }).__farmRxFallbackTestTab
     if (!popup) throw new Error('The fallback test tab is unavailable.')
@@ -871,7 +871,7 @@ test('two-tab sign-in falls back to a fail-closed storage lease when Web Locks a
   expect(await page.evaluate((key) => localStorage.getItem(key), authLeaseKey)).toBeNull()
 
   type LeaseAudit = { type: 'claim' | 'remove' | 'foreign-claim' | 'foreign-remove' | 'intent' | 'session-set' | 'session-remove'; tabId: string; token: string | null; value?: string }
-  const readAudits = () => Promise.all([olderTab, page].map((tab) => tab.evaluate(() => (window as Window & { __farmRxFallbackLeaseAudit: LeaseAudit[] }).__farmRxFallbackLeaseAudit)))
+  const readAudits = () => Promise.all([olderTab, page].map((tab) => tab.evaluate(() => (window as unknown as Window & { __farmRxFallbackLeaseAudit: LeaseAudit[] }).__farmRxFallbackLeaseAudit)))
   const acquisitionAudits = await readAudits()
   const lostClaimWasReclaimed = acquisitionAudits.some((entries) => entries.some((entry, claimIndex) => {
     if (entry.type !== 'claim' || !entry.token) return false
@@ -1248,96 +1248,6 @@ test('a direct signed-in A to B replacement hides Farm A before B access validat
     if (['can_access_farm', 'is_active_farm_member', 'can_edit_farm', 'can_manage_farm', 'can_read_private_financials', 'has_explicit_rep_access'].some((name) => url.pathname === `/rest/v1/rpc/${name}`)) { let body: unknown = null; try { body = route.request().postDataJSON() } catch { /* rejected below */ }; const value = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null; if (route.request().method() !== 'POST' || !value || Object.keys(value).length !== 1 || value.target_farm_id !== accessible[0]!.id) { await rejectShape(`${url.pathname} body`); return }; await fulfillJson(route, !url.pathname.endsWith('/has_explicit_rep_access')); return }
     if (['program_due_generation_status', 'service_due_generation_status'].some((name) => url.pathname === `/rest/v1/rpc/${name}`)) { const value = route.request().postDataJSON() as Record<string, unknown>; if (route.request().method() !== 'POST' || Object.keys(value).length !== 1 || value.p_farm_id !== accessible[0]!.id) { await rejectShape('due status body'); return }; await fulfillJson(route, { has_due: false, task_needed: false, notification_needed: false, local_date: '2026-07-12' }); return }
     if (['generate_due_program_items_v2', 'generate_due_service_tasks_v2'].some((name) => url.pathname === `/rest/v1/rpc/${name}`)) throw new Error(`False due preflight unexpectedly called ${url.pathname}`)
-    // GL-2 repair: the newest bid per commodity, fetched exactly rather than hoped for inside a cap.
-    // Row-level security applies to it, so the mock answers only for a farm this member can reach and
-    // serves the same rows the windowed reads do; the merge de-duplicates them by id.
-    if (url.pathname === '/rest/v1/rpc/latest_cash_bids_per_commodity') { let body: unknown = null; try { body = route.request().postDataJSON() } catch { /* rejected below */ }; const value = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null; if (route.request().method() !== 'POST' || !value || Object.keys(value).length !== 1 || typeof value.p_farm_id !== 'string' || !accessible.some((farm) => farm.id === value.p_farm_id)) { await rejectShape('latest_cash_bids_per_commodity body'); return }; const perCommodityFarm = accessible.find((item) => item.id === value.p_farm_id)!; await fulfillJson(route, moduleRows.cash_bids ?? grainRows('cash_bids', perCommodityFarm)); return }
-    if (url.pathname === '/rest/v1/rpc/edit_grain_contract' || url.pathname === '/rest/v1/rpc/delete_grain_contract') {
-      let body: unknown = null; try { body = route.request().postDataJSON() } catch { /* rejected below */ }
-      const value = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null
-      if (route.request().method() !== 'POST' || !value || typeof value.p_farm_id !== 'string' || typeof value.p_contract_id !== 'string' || typeof value.p_reason !== 'string') { await rejectShape(`${url.pathname.split('/').pop()} body`); return }
-      contractRepairCalls.push({ rpc: url.pathname.split('/').pop()!, body: value })
-      await fulfillJson(route, url.pathname.endsWith('edit_grain_contract') ? { id: value.p_contract_id } : { deleted: true, reopened_firm_offer_id: null, already_deleted: false }); return
-    }
-    if (url.pathname === '/rest/v1/rpc/save_grain_load' || url.pathname === '/rest/v1/rpc/void_grain_load') {
-      let body: unknown = null; try { body = route.request().postDataJSON() } catch { /* rejected below */ }
-      const value = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null
-      if (route.request().method() !== 'POST' || !value || typeof value.p_farm_id !== 'string') { await rejectShape(`${url.pathname.split('/').pop()} body`); return }
-      loadRecordCalls.push({ rpc: url.pathname.split('/').pop()!, body: value })
-      if (url.pathname.endsWith('save_grain_load')) {
-        const draft = value.p_load as Record<string, unknown>
-        // The server derives the lot; the fixture answers with one the browser never sent.
-        // LD-4: a confirmed bin-out really does take those bushels out of that lot, so a fixture
-        // that declares lots has to reflect it -- otherwise the next read hands the form balances
-        // the database would not agree with, and a test could pass against a bin that never empties.
-        const declaredLots = moduleRows.bin_lots as Record<string, unknown>[] | undefined
-        let savedYear = typeof draft.crop_year === 'number' ? draft.crop_year : 2026
-        if (declaredLots && draft.origin_kind === 'bin' && draft.effect_bin_out) {
-          const candidates = declaredLots.filter((lot) => lot.grain_bin_id === draft.origin_grain_bin_id && Number(lot.bushels) > 0)
-          const target = typeof draft.crop_year === 'number'
-            ? candidates.find((lot) => lot.crop_year === draft.crop_year)
-            : (candidates.length === 1 ? candidates[0] : undefined)
-          if (target) { savedYear = target.crop_year as number; target.bushels = Number(target.bushels) - Number(draft.net_bushels) }
-        }
-        const saved = { id: draft.id, farm_id: value.p_farm_id, load_date: draft.load_date, truck_equipment_id: draft.truck_equipment_id ?? null, truck_name: draft.truck_name ?? null, origin_kind: draft.origin_kind, origin_grain_bin_id: draft.origin_grain_bin_id ?? null, origin_crop_assignment_id: draft.origin_crop_assignment_id ?? null, destination_kind: draft.destination_kind, destination_buyer: draft.destination_buyer ?? null, destination_grain_contract_id: draft.destination_grain_contract_id ?? null, destination_grain_bin_id: draft.destination_grain_bin_id ?? null, commodity_id: commodityId, crop_year: savedYear, gross_lbs: draft.gross_lbs ?? null, tare_lbs: draft.tare_lbs ?? null, net_bushels: draft.net_bushels, moisture_pct: draft.moisture_pct ?? null, ticket_number: draft.ticket_number ?? null, photo_path: null, notes: draft.notes ?? null, voided_at: null, void_reason: null, created_at: now, updated_at: now }
-        await fulfillJson(route, saved); return
-      }
-      // LD-4 repair: the void fixture answers like void_grain_load, which it did not. It used to
-      // return `voided` for moduleRows.grain_loads[0] whatever load id was asked for, always with
-      // an empty blocked_by -- so no journey could reach the BLOCKED branch at all, and the round
-      // that repaired the blocked path's lot refresh had no browser coverage for it. Fifth and last
-      // stand-in on this tranche found disagreeing with the server.
-      {
-        const loads = (moduleRows.grain_loads ?? []) as Record<string, unknown>[]
-        const target = loads.find((row) => row.id === value.p_load_id)
-        // The farm fence, which the server raises and section 10j asserts against the real function.
-        if (!target) { await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ message: 'that load does not belong to this farm', code: 'P0001', details: null, hint: null }) }); return }
-        // A blocked void changes NOTHING -- not the ledger, not the lots. Declared by the fixture
-        // rather than re-derived here: simulating the server's blocking rule would be a fourth
-        // evaluator of it, which is the mistake this tranche keeps paying for.
-        const blockers = (moduleRows.void_blocked_by ?? []) as Record<string, unknown>[]
-        if (blockers.length) { await fulfillJson(route, { status: 'blocked', load: target, blocked_by: blockers }); return }
-        // A successful void puts the bushels back, so a fixture that declares lots has to reflect
-        // it -- the same reason the save decrements them.
-        const declaredLots = moduleRows.bin_lots as Record<string, unknown>[] | undefined
-        if (declaredLots && target.origin_kind === 'bin' && target.effect_bin_out) {
-          const restored = declaredLots.find((lot) => lot.grain_bin_id === target.origin_grain_bin_id && lot.crop_year === target.crop_year)
-          if (restored) restored.bushels = Number(restored.bushels) + Number(target.net_bushels)
-        }
-        target.voided_at = now; target.void_reason = value.p_reason as string
-        await fulfillJson(route, { status: 'voided', load: target, blocked_by: [] }); return
-      }
-    }
-    if (url.pathname === '/rest/v1/rpc/save_grain_settlement' || url.pathname === '/rest/v1/rpc/save_grain_settlement_payment') {
-      let body: unknown = null; try { body = route.request().postDataJSON() } catch { /* rejected below */ }
-      const value = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null
-      const isSettlement = url.pathname.endsWith('save_grain_settlement')
-      const key = isSettlement ? 'p_settlement' : 'p_payment'
-      const row = value?.[key] && typeof value[key] === 'object' && !Array.isArray(value[key]) ? value[key] as Record<string, unknown> : null
-      if (route.request().method() !== 'POST' || !value || value.p_farm_id !== farmA || !row || typeof row.id !== 'string') { await rejectShape(`${url.pathname.split('/').pop()} body`); return }
-      settlementRecordCalls.push({ rpc: url.pathname.split('/').pop()!, body: value })
-      if (isSettlement) {
-        const expected = ['checkoff_cents','discounts_cents','dry_bushels','grain_contract_delivery_id','grain_load_id','id','note','paid_bushels','payment_due_on','price_dollars_per_bu','settled_on','wet_bushels'].sort()
-        if (JSON.stringify(Object.keys(row).sort()) !== JSON.stringify(expected) || row.grain_load_id !== null || typeof row.grain_contract_delivery_id !== 'string') { await rejectShape('save_grain_settlement payload'); return }
-        const gross = Math.round(Number(row.paid_bushels) * Number(row.price_dollars_per_bu) * 100)
-        const saved = { ...row, farm_id: value.p_farm_id, gross_cents: gross, shrink_bushels: Number(row.wet_bushels) - Number(row.dry_bushels), net_cents: gross - Number(row.checkoff_cents) - Number(row.discounts_cents), created_at: now }
-        const rows = (moduleRows.grain_settlements ?? []) as Record<string, unknown>[]; rows.push(saved); moduleRows.grain_settlements = rows
-        await new Promise((resolve) => setTimeout(resolve, 120))
-        await fulfillJson(route, saved); return
-      }
-      const expected = ['amount_cents','grain_settlement_id','id','note','paid_on','payment_kind'].sort()
-      if (JSON.stringify(Object.keys(row).sort()) !== JSON.stringify(expected)) { await rejectShape('save_grain_settlement_payment payload'); return }
-      const saved = { ...row, farm_id: value.p_farm_id, created_at: now }
-      const rows = (moduleRows.grain_settlement_payments ?? []) as Record<string, unknown>[]; rows.push(saved); moduleRows.grain_settlement_payments = rows
-      await fulfillJson(route, saved); return
-    }
-    // LD-4: the capability probe asking whether public.bin_lots is installed. Declared by shape
-    // rather than matched by name, so a future call with a different body is still rejected.
-    // LD-4: the capability probe uses the nil bin id and reads nothing. The lot picker calls the
-    // same function with a real bin id, and the rows it gets back are the fixture's own -- NOT
-    // derived from bin_transactions here, because deriving them in the mock would make the test
-    // agree with the browser by construction and prove nothing about the repair.
-    if (url.pathname === '/rest/v1/rpc/bin_lots') { let body: unknown = null; try { body = route.request().postDataJSON() } catch { /* rejected below */ }; const value = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null; if (route.request().method() !== 'POST' || !value || Object.keys(value).length !== 2 || typeof value.p_farm_id !== 'string' || typeof value.p_grain_bin_id !== 'string' || !/^[0-9a-f-]{36}$/i.test(value.p_grain_bin_id)) { await rejectShape('bin_lots body'); return }; if (value.p_grain_bin_id === '00000000-0000-0000-0000-000000000000') { await fulfillJson(route, []); return }; const declared = (moduleRows.bin_lots ?? (moduleRows.bin_inventory ?? []).map((entry) => entry as Record<string, unknown>)) as Record<string, unknown>[]; await fulfillJson(route, declared.filter((lot) => lot.grain_bin_id === value.p_grain_bin_id).map((lot) => ({ commodity_id: lot.commodity_id, crop_year: lot.crop_year, bushels: lot.bushels }))); return }
     if (url.pathname === '/rest/v1/rpc/operational_integrity_capability_probe') { let body: unknown = null; try { body = route.request().postDataJSON() } catch { /* rejected below */ }; const value = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null; if (route.request().method() !== 'POST' || !value || Object.keys(value).length !== 1 || typeof value.p_farm_id !== 'string' || !/^[0-9a-f-]{36}$/i.test(value.p_farm_id)) { await rejectShape('operational_integrity_capability_probe body'); return }; await fulfillJson(route, true); return }
     if (url.pathname === '/rest/v1/rpc/generate_due_service_tasks' || url.pathname === '/rest/v1/rpc/generate_due_program_items') throw new Error(`False due preflight unexpectedly called legacy ${url.pathname}`)
     if (url.pathname === '/auth/v1/user') { await fulfillJson(route, isUserB ? sessionB.user : session().user); return }
@@ -2399,7 +2309,7 @@ test('Today waits for a harvest total and counts a recorded zero as a real harve
 
 test('Today priorities and unfinished entries stay with the selected farm', async ({ page, context }) => {
   await seedSession(context)
-  const fields = farms.flatMap(farm => rowsFor('fields', farm))
+  const fields = farms.flatMap(farm => rowsFor('fields', farm) as unknown[])
   const unexpected = await mockSupabase(page, farms, [], false, 1, ownerProfile, userId, {}, { fields })
   await page.goto('/today')
   await page.getByRole('button', { name: 'Prairie View' }).click()
@@ -3495,7 +3405,7 @@ test('settlement records a contract delivery once, accepts an advance, and guard
   await settleForm.getByLabel('Settlement date').fill('2026-10-06')
   await settleForm.getByLabel('Payment due date').fill('2026-10-30')
   const settleButton = settleForm.getByRole('button', { name: 'Save settlement' })
-  await settleForm.evaluate((form: HTMLFormElement) => { const button = form.querySelector('button[type="submit"]')!; form.requestSubmit(button); form.requestSubmit(button) })
+  await settleForm.evaluate((form: HTMLFormElement) => { const button = form.querySelector<HTMLButtonElement>('button[type="submit"]')!; form.requestSubmit(button); form.requestSubmit(button) })
   await expect.poll(() => settlementRecordCalls.filter((call) => call.rpc === 'save_grain_settlement').length).toBe(1)
   await expect(panel.locator('.grain-settlement-summary')).toContainText('$3,252.70')
   await expect(page.locator('tfoot td[data-label="Value"]')).toContainText('$5,156.45')
