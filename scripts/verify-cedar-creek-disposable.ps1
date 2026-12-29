@@ -15,7 +15,9 @@ function Assert-CedarContract {
   $migrationPath = Join-Path $root "supabase/migrations/$migration"
   if (-not (Test-Path -LiteralPath $migrationPath)) { throw "CEDAR_CREEK_REQUIRED_MIGRATION_MISSING:$migration" }
   $head = (Get-ChildItem (Join-Path $root 'supabase/migrations') -File | Sort-Object Name | Select-Object -Last 1).Name
-  if ($head -cne $fkIndexMigration) { throw "CEDAR_CREEK_MIGRATION_HEAD_MISMATCH:$head" }
+  if ($head -cne '20261229170016_program_cancellation_reasons.sql') { throw "CEDAR_CREEK_MIGRATION_HEAD_MISMATCH:$head" }
+  $headBlob = (& git -C $root hash-object (Join-Path $root "supabase/migrations/$head")).Trim()
+  if ($headBlob -cne 'fe81fe17551d35c7f91430e62b822cffea6d1cea') { throw 'CEDAR_CREEK_MIGRATION_HEAD_BLOB_MISMATCH' }
   $actualBlob = (& git -C $root hash-object (Join-Path $root "supabase/migrations/$migration")).Trim()
   if ($actualBlob -cne $migrationBlob) { throw 'CEDAR_CREEK_MIGRATION_BLOB_MISMATCH' }
   if ((Get-FileHash -LiteralPath (Join-Path $root "supabase/migrations/$fkIndexMigration") -Algorithm SHA256).Hash.ToLowerInvariant() -cne $fkIndexMigrationSha256) { throw 'CEDAR_CREEK_FK_INDEX_MIGRATION_HASH_MISMATCH' }
