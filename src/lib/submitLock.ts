@@ -34,18 +34,3 @@ export function createSubmitLockMap(): SubmitLockMap {
     },
   }
 }
-
-export function withLock<T>(lock: SubmitLock, fn: () => T): T | undefined {
-  if (!lock.acquire()) return undefined
-  try {
-    const result = fn()
-    if (result && typeof (result as unknown as Promise<unknown>).then === 'function') {
-      return Promise.resolve(result).finally(() => lock.release()) as T
-    }
-    lock.release()
-    return result
-  } catch (error) {
-    lock.release()
-    throw error
-  }
-}
