@@ -30,7 +30,7 @@ export function hasBundledNonLandCosts(lines: Array<{ name: string }>) {
 
 export function compatibleWithBundle(lines: CostIdentity[], next: CostIdentity) {
   const bundle = lines.find(isNonLandBundle)
-  if (!bundle) return true
+  if (!bundle) return !isNonLandBundle(next) || lines.every(line => line.id === next.id || line.category === 'land')
   if (next.id === bundle.id) return next.name === bundle.name && next.category === bundle.category
   return next.category === 'land' && !isNonLandBundle(next)
 }

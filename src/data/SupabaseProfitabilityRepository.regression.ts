@@ -140,6 +140,9 @@ async function run() {
   const incompleteRepo = repository(incompleteGateway); const incompleteBudget = (await incompleteRepo.getWorkspace()).budgets[0]
   await rejects(() => incompleteRepo.saveMarketingBudget(incompleteBudget, 50, 0, null, incompleteBudget.updated_at), 'An incomplete preset setup must not activate marketing at the repository boundary.')
   assert((incompleteGateway.state.bundle.budgets[0] as Record<string, unknown>).marketing_active !== true, 'Rejected incomplete marketing activation must leave the saved selection unchanged.')
+  const itemized = repository(new FakeGateway())
+  const itemizedBudget = (await itemized.getWorkspace()).budgets[0]
+  await rejects(() => itemized.saveCostLine({ id: uid(703), budget_id: itemizedBudget.id, category: 'custom', name: '[U of I 2027] Published non-land costs — replace before itemizing', amount_per_acre: 885, created_at: stamp, updated_at: stamp }), 'A published total must not be added over existing itemized costs.')
   const bundledGateway = new FakeGateway(); (bundledGateway.state.bundle.cost_lines[0] as Record<string, unknown>).label = 'Published non-land costs — replace before itemizing'
   const bundledRepo = repository(bundledGateway); const bundledBudget = (await bundledRepo.getWorkspace()).budgets[0]
   const published = (await bundledRepo.getWorkspace()).cost_lines.find(line => line.name.startsWith('Published non-land costs'))!

@@ -70,8 +70,10 @@ export function planShare(
     proceeds += production * pct * (scaled(month.price) - scaled(delivery))
   }
   if (share > 100n * unit || !area) return null
+  // Both dollar amounts have three scaled factors: bushels × price × percent, acres × cost × percent.
+  const allocatedCost = area * scaled(cost) * share
   return {
     netProceeds: dollars(proceeds, 100n * unit ** 3n),
-    contributionPerAcre: dollars(proceeds - scaled(cost) * area * share, 100n * area * unit ** 2n),
+    contributionPerAcre: dollars(proceeds - allocatedCost, 100n * area * unit ** 2n),
   }
 }

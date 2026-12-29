@@ -97,6 +97,8 @@ async function regression_marketingRequiresReviewedCostsAndBlocksBundleOverlap()
 
   const bundleStorage = new MemoryStorage(); const bundleRepo = new MockProfitabilityRepository(fieldsRepository, { storage: bundleStorage }); const bundled = await bundleRepo.getWorkspace(); const bundledBudget = bundled.budgets.find((item) => item.commodity_id === 'corn_yellow')!
   const baseLine = bundled.cost_lines.find((line) => line.budget_id === bundledBudget.id)!
+  await bundleRepo.saveCostLine({ ...baseLine, id: 'new-bundle', name: 'Published non-land costs — replace before itemizing', category: 'custom' }).then(() => { throw new Error('A bundled estimate was added on top of itemized costs.') }, () => undefined)
+  for (const cost of bundled.cost_lines.filter(line => line.budget_id === bundledBudget.id && line.id !== baseLine.id && line.category !== 'land')) await bundleRepo.deleteCostLine(cost.id)
   await bundleRepo.saveCostLine({ ...baseLine, name: 'Published non-land costs — replace before itemizing', category: 'custom' })
   await bundleRepo.saveCostLine({ ...baseLine, name: 'Seed', category: 'seed' }).then(() => { throw new Error('Renaming the bundled estimate must not remove its protection.') }, () => undefined)
   await bundleRepo.saveCostLine({ ...baseLine, id: 'new-seed-cost', category: 'seed', name: 'Seed', amount_per_acre: 100 }).then(() => { throw new Error('An itemized cost was added on top of a bundled non-land estimate.') }, () => undefined)

@@ -17,7 +17,8 @@ create table public.marketing_plan_settings (
   unique nulls not distinct (farm_id, crop_year, commodity_id, operating_entity_id, enterprise_label)
 );
 
-create index marketing_plan_settings_farm_id_idx on public.marketing_plan_settings(farm_id);
+create index marketing_plan_settings_commodity_idx on public.marketing_plan_settings(commodity_id);
+create index marketing_plan_settings_entity_idx on public.marketing_plan_settings(operating_entity_id);
 alter table public.marketing_plan_settings enable row level security;
 create policy marketing_plan_settings_select on public.marketing_plan_settings
   for select to authenticated using (public.can_read_private_financials(farm_id));
