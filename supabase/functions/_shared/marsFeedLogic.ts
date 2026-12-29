@@ -112,25 +112,21 @@ function rowsOf(body: unknown): { shape: MarsParseResult['shape']; rows: Row[] }
 }
 
 /** A stated range is kept as its midpoint with the range written into the note; a single value is kept as is. */
-function rangeOrValue(row: Row, single: readonly string[], low: string, high: string, label: string): { value: number | null; note: string | null; present: boolean; malformed: boolean } {
-  for (const key of single) {
-    if (row[key] !== undefined && row[key] !== null && row[key] !== '') {
-      const value = finiteNumber(row[key])
-      return { value, note: null, present: true, malformed: value === null }
-    }
+function rangeOrValue(row: Row, single: readonly string[], low: string, high: string, label: 'basis' | 'price') {
+  const present = (key: string) => row[key] !== undefined && row[key] !== null && row[key] !== ''
+  const key = single.find(present)
+  const keys = key ? [key] : [low, high].filter(present)
+  const values: number[] = []
+  for (const name of keys) {
+    const value = finiteNumber(row[name])
+    if (value === null) return { error: label + '_malformed', value: null, note: null }
+    const outside = label === 'basis' ? Math.abs(value) > MARS_LIMITS.maximumAbsoluteBasis : value < 0 || value > MARS_LIMITS.maximumCashPrice
+    if (outside) return { error: label + '_implausible', value: null, note: null }
+    values.push(value)
   }
-  const lowPresent = row[low] !== undefined && row[low] !== null && row[low] !== ''
-  const highPresent = row[high] !== undefined && row[high] !== null && row[high] !== ''
-  if (!lowPresent && !highPresent) return { value: null, note: null, present: false, malformed: false }
-  const lowValue = lowPresent ? finiteNumber(row[low]) : null
-  const highValue = highPresent ? finiteNumber(row[high]) : null
-  if ((lowPresent && lowValue === null) || (highPresent && highValue === null)) return { value: null, note: null, present: true, malformed: true }
-  if (lowValue !== null && highValue !== null) {
-    if (lowValue === highValue) return { value: lowValue, note: null, present: true, malformed: false }
-    const lo = Math.min(lowValue, highValue); const hi = Math.max(lowValue, highValue)
-    return { value: Math.round(((lo + hi) / 2) * 10000) / 10000, note: `${label} range ${lo.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')} to ${hi.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')}`, present: true, malformed: false }
-  }
-  return { value: lowValue ?? highValue, note: null, present: true, malformed: false }
+  if (values.length < 2 || values[0] === values[1]) return { value: values[0] ?? null, note: null }
+  const lo = Math.min(...values); const hi = Math.max(...values)
+  return { value: Math.round(((lo + hi) / 2) * 10000) / 10000, note: `${label} range ${Number(lo.toFixed(4))} to ${Number(hi.toFixed(4))}` }
 }
 
 export function parseMarsReport(body: unknown, options: { reportId: string; commodityMap?: Readonly<Record<string, string>> }): MarsParseResult {
@@ -156,17 +152,18 @@ export function parseMarsReport(body: unknown, options: { reportId: string; comm
 
     const commodityLabel = textValue(row.commodity)
     if (!commodityLabel) return skip('missing_commodity')
-    const commodityId = commodityMap[commodityLabel.toLowerCase()]
-    if (!commodityId) return skip('commodity_not_whitelisted')
+    const label = commodityLabel.toLowerCase()
+    const commodityId = Object.hasOwn(commodityMap, label) ? commodityMap[label] : null
+    const grainClass = textValue(row.class)?.toLowerCase()
+    if (!commodityId || (commodityId === 'corn_yellow' && grainClass && !['yellow', 'yellow corn'].includes(grainClass))) return skip('commodity_not_whitelisted')
+    for (const unit of [row.price_unit, row.basis_unit]) {
+      if (unit != null && unit !== '' && !/^(?:(?:usd|\$|dollars?)\s*(?:\/|per)\s*)?(?:bu\.?|bushels?)$/i.test(textValue(unit) ?? '')) return skip('unsupported_unit')
+    }
 
     const basis = rangeOrValue(row, ['basis', 'basis_avg', 'avg_basis'], 'basis_min', 'basis_max', 'basis')
-    if (!basis.present) return skip('missing_basis')
-    if (basis.malformed || basis.value === null) return skip('basis_malformed')
-    if (Math.abs(basis.value) > MARS_LIMITS.maximumAbsoluteBasis) return skip('basis_implausible')
-
+    if (basis.value === null) return skip(basis.error ?? 'missing_basis')
     const price = rangeOrValue(row, ['price', 'cash_price', 'price_avg', 'avg_price'], 'price_min', 'price_max', 'price')
-    if (price.present && (price.malformed || price.value === null)) return skip('price_malformed')
-    if (price.value !== null && (price.value < 0 || price.value > MARS_LIMITS.maximumCashPrice)) return skip('price_implausible')
+    if (price.error) return skip(price.error)
 
     const deliveryStartRaw = row.delivery_start ?? row.delivery_period_start ?? row.delivery_begin
     const deliveryEndRaw = row.delivery_end ?? row.delivery_period_end
