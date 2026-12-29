@@ -3,7 +3,7 @@ import type { CropBudget, BudgetCostLine } from '../data/profitability'
 import type { GrainServices, GrainWorkspace, PositionScope } from '../data/grain'
 import { sameScope } from '../data/grain'
 import type { MarketingPlanTarget } from '../data/grain'
-import { marketingBudget } from '../data/marketingBudget'
+import { marketingBudget, missingMarketingCosts } from '../data/marketingBudget'
 import { productionCost, planShare } from '../data/cropTargets'
 import { calculateCurrentMarketingPosition } from '../data/currentMarketingPosition'
 import { validateMarketingPlanSettings, type MarketingPlanSettingValues as PlanChecks } from '../data/marketingPlanSettings'
@@ -90,6 +90,8 @@ export function MarketingPlanBuilder({
 
   const { budget, costLines } = budgetData
   const total = productionCost(costLines)
+  const costReminder = missingMarketingCosts(costLines).length
+    ? 'Check that ' + money.format(total) + '/ac covers all costs. Some categories have no separate entry.' : ''
   const delivery = budget.delivery_cost_per_bushel ?? 0
   const position = calculateCurrentMarketingPosition({ workspace, scope, budget, costLines })
   const budgetPrice = position?.goalBid ?? null
@@ -176,7 +178,8 @@ export function MarketingPlanBuilder({
   const paid = receivedBy(workspace, scope, cashNeededBy)
   const estimatedStorageNeed = timingForecast?.storage ?? null
   const exceedsStorage = storageCapacityValue !== null && estimatedStorageNeed !== null && estimatedStorageNeed > storageCapacityValue
-  const pendingTargets = !additions.length || price === null || invalidChecks || exceedsLimit || exceedsTotal || invalidAmounts || invalidPrices
+  const pendingTargets = exceedsLimit || exceedsTotal || invalidChecks
+    || !additions.length || price === null || invalidAmounts || invalidPrices
   const updateTiming = (month: string, deliveryMonth: string, paymentDate: string | null) => {
     const next = { ...timing }
     if (deliveryMonth) next[month] = { delivery_month: deliveryMonth, payment_date: paymentDate }
@@ -243,6 +246,7 @@ export function MarketingPlanBuilder({
       title: 'Add monthly targets for ' + scope.crop_year + '?',
       body: 'Add ' + bushels + ' bu (' + newPct.toFixed(1) + '%) at ' + (customPrices ? 'the individual prices shown' : money.format(price) + '/bu') +
         ' for ' + budget.name + '. Keep ' + selectedTargets.length + ' saved months. Total planned ' + plannedTotal.toFixed(1) + '%.' +
+        (costReminder ? ' ' + costReminder : '') +
         (canSaveChecks && dirty ? ' Save checks first. If the targets fail to save, the checks will still apply.' : '') + ' No sale or payment is recorded.',
       confirmLabel: 'Add new targets',
       destructive: false,
@@ -284,6 +288,7 @@ export function MarketingPlanBuilder({
       onChange={() => { setNotice(''); setFormError('') }}>
       <div className="section-heading"><div><h2 id="marketing-plan-builder-title">{preview ? 'Build plan from budget' : 'Your saved targets'}</h2>
         <p>{budget.name} · {money.format(total)}/ac costs · {money.format(delivery)}/bu extra delivery</p></div></div>
+      {costReminder && <strong className="panel-note">{costReminder}</strong>}
       {position && <MarketingPositionSummary position={position} />}
       {position && <p className="panel-note"><Link to={'/profitability/budgets?budget=' + budget.id}>Review budget</Link>
         {selectedTargets.some(row => row.target_price !== position.goalBid) && ' · Saved prices are unchanged. Review them against the current goal.'}</p>}

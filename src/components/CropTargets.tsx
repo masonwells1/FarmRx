@@ -154,7 +154,8 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
       <label>Extra hauling &amp; fees ($/bu)<input inputMode="decimal" value={deliveryText} disabled={saving} onChange={e => { setDelivery(e.target.value); pick(null) }} /></label>
     </div>
     <p>Only add costs missing from the budget. Targets round up to the next cent when needed.</p>
-    {!lines.some(l => l.category === 'land') && <strong>No separate land cost. Check that your total covers land.</strong>}
+    {saved && missingCosts.length > 0 ? <strong>Check that {show(cost)}/ac covers all costs. Some categories have no separate entry.</strong>
+      : !lines.some(l => l.category === 'land') && <strong>No separate land cost. Check that your total covers land.</strong>}
     {!valid ? <p role="alert">Enter a goal from $0 to $999,999 with up to two decimals and fees from $0 to $1,000 with up to four decimals.</p> : <>
       {saved && canSeeGrain && <strong>Original budget at {amount.format(expected)} bu/ac, before sales</strong>}
       <dl className="target-prices" aria-live="polite">
