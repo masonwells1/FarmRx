@@ -92,7 +92,7 @@ test('@prairie-spray manager saves the exact completed application through the l
   await page.getByRole('link', { name: 'Inventory' }).click(); await page.getByRole('button', { name: 'Spray record' }).click()
   const form = page.locator('form.spray-form')
   await form.getByLabel('Field').selectOption({ label: 'Prairie South 120' })
-  await form.getByLabel('Crop', { exact: true }).selectOption({ label: 'Soybeans · 120 ac' })
+  await form.getByRole('combobox', { name: 'Crop', exact: true }).selectOption({ label: 'Soybeans · 2027 · 120 ac' })
   await form.getByLabel('Applied acres').fill('120.00'); await form.getByLabel('Date').fill('2027-06-15'); await form.getByLabel('Time sprayed').fill('14:10')
   await form.getByLabel('Target pest').fill('Synthetic broadleaf')
   const product = form.locator('.spray-product-row').first()
@@ -109,7 +109,9 @@ test('@prairie-spray manager saves the exact completed application through the l
     const identity = await page.evaluate(() => ({ observations: window.__farmRxPrairieIdentityObservations, consumptions: window.__farmRxPrairieIdentityConsumptions }))
     throw new Error(`Prairie save failed before durable confirmation: ${JSON.stringify({ identity, targetRpcs: requests.observedTargetMutationRpcs, unexpectedRpcs: requests.unexpectedRpcs, blocked: requests.blockedNonReadRequests })}`)
   }
-  await expect(page.locator('.inventory-success')).toHaveText('Spray record saved.')
+  const success = page.locator('.inventory-success')
+  await expect(success).toContainText('Spray record saved.')
+  await expect(success.getByRole('link', { name: 'Link to a program pass' })).toHaveAttribute('href', `/programs?application=${applicationId}`)
   const retry = await retryRequest
   if (!retry.body) throw new Error('Prairie proof did not capture the exact completed-application request for idempotent replay.')
   const retryResult = await page.evaluate(async ({ url, headers, body }) => {

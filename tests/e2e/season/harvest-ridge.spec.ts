@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Request } from '@playwright/test'
+import { fillSeasonCashContract } from './season-cash-contract'
 import { createSeasonRequestClassifier } from './season-request-classifier'
 
 const ids = {
@@ -148,7 +149,7 @@ test('@harvest-ridge-canonical-extension-in adds one independent inbound movemen
 test('@harvest-ridge-canonical-extension-contract creates one contract without changing either bin', async ({ page }) => {
   const requests = phaseRequests({ direct: ['POST /rest/v1/grain_contracts'] }); const { external } = await fence(page, requests); await signIn(page); await page.goto('/grain/contracts')
   // Buyer is a required box; the verifier expects the contract to name Synthetic Elevator.
-  const form = page.locator('form.contract-entry'); await form.getByLabel('Buyer').fill('Synthetic Elevator'); await form.getByLabel('Type').selectOption('cash_spot'); await form.getByLabel('Bushels').fill('2600'); await form.getByLabel('Cash $/bu').fill('4.25'); await form.getByText('Delivery dates, contract #, premium (optional)', { exact: true }).click(); await form.getByLabel('Start').fill('2027-11-01'); await form.getByLabel('End').fill('2027-12-15'); await form.getByLabel('Contract #').fill('HR-2027-PROOF-001'); await id(page, ids.contract); await form.getByRole('button', { name: 'Add contract' }).click()
+  const form = page.locator('form.contract-entry'); await fillSeasonCashContract(form, '2600', '2027-11-01', 'HR-2027-PROOF-001'); await id(page, ids.contract); await form.getByRole('button', { name: 'Add contract' }).click()
   await expect(page.getByText('Saved', { exact: true }).first()).toBeVisible(); await expect(page.locator('tr.contract-row').filter({ hasText: 'HR-2027-PROOF-001' }).locator('td[data-label="Bushels"]')).toHaveText('2,600')
   await page.goto('/grain/storage'); await expect(page.locator('article.bin-card').filter({ hasText: 'Harvest Ridge Main Bin' })).toContainText('30,000 bu'); await expect(page.locator('article.bin-card').filter({ hasText: 'Harvest Ridge Proof Bin' })).toContainText('2,600 bu')
   expect(requests.observedTargetMutationPaths).toEqual(['POST /rest/v1/grain_contracts']); assertFence(requests, external)
