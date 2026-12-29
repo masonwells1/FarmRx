@@ -819,11 +819,10 @@ tbody tr:nth-child(even) td { background: var(--cream); }
 .allocation-row, .allocated-field { border-top: 1px solid var(--hairline); }
 .allocation-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0; }
 .allocation-row div, .field-edit > div { display: grid; gap: 3px; }
-.allocation-row span, .field-edit > span { color: var(--matte-gray); font-size: 16px; }
+.allocation-row span, .field-edit span { color: var(--matte-gray); font-size: 16px; }
 .allocated-field { padding: 16px 0; }
 .field-edit { display: grid; grid-template-columns: 1.5fr repeat(3, minmax(92px, .65fr)); gap: 10px; align-items: end; }
-.field-edit strong, .field-edit > span { grid-column: 1; }
-.field-edit label { grid-row: 1 / span 2; }
+.cost-add-row .profitability-error { grid-column: 1 / -1; }
 .field-results { display: flex; align-items: center; gap: 18px; margin-top: 12px; padding: 12px; border-radius: 9px; background: var(--cream); font-variant-numeric: tabular-nums; }
 .field-results span { display: grid; gap: 2px; color: var(--matte-gray); font-size: 16px; }
 .field-results strong { color: var(--deep-green); font-size: 17px; }
@@ -841,7 +840,7 @@ tbody tr:nth-child(even) td { background: var(--cream); }
 .profitability-page, .profitability-page p, .profitability-page span, .profitability-page th, .profitability-page td,
 .profitability-page label, .profitability-page summary, .profitability-page .eyebrow { font-size: 16px; }
 .profitability-page button, .profitability-page input, .profitability-page select, .profitability-page summary { min-height: 48px; font-size: 16px; }
-.profitability-kpi span, .matrix-controls, .profit-matrix th, .remove-cost, .allocation-row span, .field-edit > span,
+.profitability-kpi span, .matrix-controls, .profit-matrix th, .remove-cost, .allocation-row span, .field-edit span,
 .field-results span, .arrangement-comparison p, .arrangement-comparison span { font-size: 16px; }
 .field-results { flex-wrap: wrap; }
 
@@ -875,8 +874,6 @@ tbody tr:nth-child(even) td { background: var(--cream); }
   .profit-matrix { min-width: 630px; }
   .profit-matrix button { min-width: 86px; }
   .cost-add-row, .allocation-list { padding-right: 16px; padding-left: 16px; }
-  .field-edit strong, .field-edit > span { grid-column: auto; }
-  .field-edit label { grid-row: auto; }
   .field-results { align-items: start; flex-direction: column; gap: 8px; }
   .field-results .remove-cost { margin-left: 0; }
   .allocation-row { align-items: start; flex-direction: column; }

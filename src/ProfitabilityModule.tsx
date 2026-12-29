@@ -242,6 +242,7 @@ export function ProfitabilityPage() {
     category: "seed" as CostCategory,
     amount: "",
   });
+  const [invalidNewCost, setInvalidNewCost] = useState(false);
   const [savingAllocation, setSavingAllocation] = useState(false);
   const [overviewYear, setOverviewYear] = useState<number | null>(null);
   const [collapsedCategories, setCollapsedCategories] = useState<
@@ -788,7 +789,7 @@ export function ProfitabilityPage() {
                 />
               </table>
             </div>
-            <div className="cost-add-row">
+            <div className="cost-add-row" onInput={() => setInvalidNewCost(false)}>
               <input
                 aria-label="New cost name"
                 value={newCost.name}
@@ -827,11 +828,8 @@ export function ProfitabilityPage() {
                 type="button"
                 onClick={() => {
                   const amount = budgetDecimal(newCost.amount, 14, 4);
-                  if (
-                    !newCost.name.trim() ||
-                    !Number.isFinite(amount)
-                  ) {
-                    setError("Enter a cost name and dollars per acre with up to 4 decimal places.");
+                  if (!newCost.name.trim() || !Number.isFinite(amount)) {
+                    setInvalidNewCost(true);
                     return;
                   }
                   const at = new Date().toISOString();
@@ -852,6 +850,11 @@ export function ProfitabilityPage() {
               >
                 Add cost
               </button>
+              {invalidNewCost && (
+                <p role="alert" className="profitability-error">
+                  Enter a cost name and dollars per acre with up to 4 decimal places.
+                </p>
+              )}
             </div>
             <EquipmentCostImporter
               requestedMachine={new URLSearchParams(location.search).get("machine")}
@@ -2122,6 +2125,7 @@ function CostLine({
         <input
           aria-label={`${line.name} dollars per acre`}
           key={line.amount_per_acre}
+          onInput={() => setInvalidAmount(false)}
           defaultValue={line.amount_per_acre}
           inputMode="decimal"
           onBlur={(event) => {
@@ -2191,7 +2195,7 @@ function FieldAllocation({
     }
     allocatedTotalCost += figures.costTotal;
   }
-  const [inputError, setInputError] = useState("");
+  const [inputError, setInputError] = useState<{ id: string; message: string } | null>(null);
   const unmatched = allocations.filter((item) => !financials.has(item.id));
   return (
     <section
@@ -2211,7 +2215,6 @@ function FieldAllocation({
         </p>
       )}
       <div className="allocation-list">
-        {inputError && <p role="alert" className="profitability-error">{inputError}</p>}
         {unmatched.map((item) => (
           <p key={item.id} className="report-note settlement-block">
             Check Fields. This budget no longer matches a field crop for {decimal.format(item.allocated_acres)} acres.
@@ -2260,20 +2263,21 @@ function FieldAllocation({
           if (!figures) return null;
           const partial = allocation.allocated_acres < assignment.planted_acres;
           const overridden = allocation.expected_yield_override !== null || allocation.expected_price_override !== null;
+          const showError = (message: string) => setInputError({ id: allocation.id, message });
           const edit = (input: HTMLInputElement, key: "allocated_acres" | "expected_yield_override" | "expected_price_override") => {
             const acres = key === "allocated_acres";
             const scale = acres ? 2 : key === "expected_yield_override" ? 4 : 6;
             const value = budgetDecimal(input.value, 12, scale);
-            setInputError("");
+            setInputError(null);
             if (value === Number(input.defaultValue)) return;
             if (!Number.isFinite(value) || value <= 0 || (acres && value > assignment.planted_acres)) {
               input.value = input.defaultValue;
-              setInputError(acres ? `Enter more than 0 and up to ${assignment.planted_acres} acres with up to 2 decimal places.` : `Enter a positive ${key === "expected_yield_override" ? "yield" : "price"} with up to ${scale} decimal places.`);
+              showError(acres ? `Enter more than 0 and up to ${assignment.planted_acres} acres with up to 2 decimal places.` : `Enter a positive ${key === "expected_yield_override" ? "yield" : "price"} with up to ${scale} decimal places.`);
               return;
             }
             if (acres && value < assignment.planted_acres && overridden) {
               input.value = input.defaultValue;
-              setInputError("Use the budget yield and price before allocating only part of a crop.");
+              showError("Use the budget yield and price before allocating only part of a crop.");
               return;
             }
             onSave({ ...allocation, [key]: value });
@@ -2283,10 +2287,10 @@ function FieldAllocation({
           return (
             <div className="allocated-field" key={allocation.id}>
               <div className="field-edit">
-                <strong>{field.name}</strong>
-                <span>
-                  {decimal.format(allocation.allocated_acres)} ac in this budget
-                </span>
+                <div>
+                  <strong>{field.name}</strong>
+                  <span>{decimal.format(allocation.allocated_acres)} ac in this budget</span>
+                </div>
                 <label>
                   Acres
                   <input
@@ -2318,11 +2322,12 @@ function FieldAllocation({
                   />
                 </label>
               </div>
+              {inputError?.id === allocation.id && <p role="alert" className="profitability-error">{inputError.message}</p>}
               {partial && !overridden && <p>Partial acres use the budget yield and price.</p>}
               {overridden && (
                 <button className="secondary-action" type="button" disabled={saving}
                   onClick={() => {
-                    setInputError("");
+                    setInputError(null);
                     onSave({ ...allocation, expected_yield_override: null, expected_price_override: null });
                   }}>
                   Use budget yield and price
