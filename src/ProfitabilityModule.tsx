@@ -66,6 +66,7 @@ import {
   fertilizerCostPerAcreCents,
   isIncompleteBudget,
   missingPresetCostLines,
+  pendingPresetLines,
   seedCostPerAcreCents,
 } from "./data/budgetInputCosts";
 import type { Commodity } from "./data/fields";
@@ -578,32 +579,10 @@ export function ProfitabilityPage() {
     createPreset(created);
   };
   const resumePresetSetup = () => {
-    if (!presetSetupIncomplete) return;
-    const finalName = budget.name;
-    const kind = farmdocCropKind(commodity?.crop_family ?? commodity?.name ?? "");
-    if (!kind) return;
-    let preset: BudgetPreset;
-    let sourceLabel: string;
-    if (budget.notes === "farmrx:setup:Purdue 2027") {
-      preset = PURDUE_2027[kind];
-      sourceLabel = "Purdue 2027";
-    } else if (budget.notes === "farmrx:setup:U of I 2027") {
-      preset = ILLINOIS_2027[kind];
-      sourceLabel = "U of I 2027";
-    } else {
-      preset = FARMDOC_2026[kind];
-      sourceLabel = "U of I 2026";
-    }
-    const expected = presetBudget(
-      budget.farm_id,
-      commodity!,
-      budget.crop_year,
-      finalName,
-      preset,
-      sourceLabel,
-    );
+    if (!presetSetupIncomplete || !cropKind) return;
+    const lines = universityLines(budget.id, pendingPresetLines(budget, cropKind), new Date().toISOString());
     void save(budget.id, async () => {
-      const result = await finishPreset(budget.id, expected.lines);
+      const result = await finishPreset(budget.id, lines);
       for (const [key, entry] of pendingPresets.current) {
         if (entry.budget.id === budget.id) pendingPresets.current.delete(key);
       }

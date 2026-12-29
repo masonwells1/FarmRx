@@ -1,3 +1,5 @@
+import { isIncompleteBudget, missingPresetCostLines, pendingPresetLines } from './budgetInputCosts'
+import { farmdocCropKind } from './farmdocDefaults'
 import { boundedDecimal, nullableBoundedDecimal } from './decimal'
 import type { FieldsData, FieldsRepository } from './fields'
 import type { PositionScope } from './grain'
@@ -296,6 +298,12 @@ export class SupabaseProfitabilityRepository implements ProfitabilityRepository,
     this.validateBudget(normalized, farmId, fields)
     const raw = await this.loadRaw(farmId)
     const existing = raw.budgets.find((item) => item.id === normalized.id)
+    if (existing && isIncompleteBudget(existing) && !isIncompleteBudget(normalized)) {
+      const commodity = fields.commodities.find(item => item.id === existing.commodity_id)
+      const kind = farmdocCropKind(commodity?.crop_family ?? commodity?.name ?? '')
+      const costs = raw.cost_lines.filter(line => line.budget_id === existing.id)
+      if (!kind || missingPresetCostLines(pendingPresetLines(existing, kind), costs).length) fail('Finish saving the missing costs before using this budget.')
+    }
     if (existing?.marketing_active && (existing.crop_year !== normalized.crop_year || existing.commodity_id !== normalized.commodity_id || existing.operating_entity_id !== normalized.operating_entity_id || existing.enterprise_label !== normalized.enterprise_label)) fail('Copy this marketing budget before changing its crop, year, business or enterprise.')
     if (existing && (existing.crop_year !== normalized.crop_year || existing.commodity_id !== normalized.commodity_id || existing.operating_entity_id !== normalized.operating_entity_id) && raw.allocations.some((item) => item.budget_id === normalized.id)) fail('Remove field allocations before changing this budget’s crop, year, or entity.')
     const saved = mapBudget(await this.dependencies.gateway.upsertBudget(farmId, normalized, context))

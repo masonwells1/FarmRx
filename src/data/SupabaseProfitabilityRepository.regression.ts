@@ -108,7 +108,7 @@ class FakeGateway implements ProfitabilityDataGateway {
   }
   async createBudgetWithMatrix(input: { farmId: string; budget: CropBudget; matrixSteps: ProfitabilityMatrixStep[]; context: import('./farmOperationContext').FarmOperationContext }) {
     this.guard(); this.budgetInputs.push(structuredClone(input.budget)); this.matrixInputs.push({ farmId: input.farmId, budgetId: input.budget.id, steps: structuredClone(input.matrixSteps), expectedSteps: null, context: input.context })
-    return { ...input.budget, farm_id: this.state.scope.farm_id, notes: null }
+    return { ...input.budget, farm_id: this.state.scope.farm_id }
   }
   async copyBudget(input: CopyBudgetInput) {
     this.guard(); this.copyInputs.push(structuredClone(input))
@@ -332,6 +332,56 @@ async function run() {
   await replay.inspectAndReplay()
   assert(replayGateway.budgetInputs[0]?.id === uid(750) && replayGateway.deletedAllocationIds[0] === uid(30), 'FIFO replay did not preserve operation order and ids.')
   assert(getSyncStatus().kind !== 'blocked', 'A clean FIFO replay must not classify as blocked.')
+  // A preset can lose the connection between creating the budget and finishing its costs.
+  for (const rejectRent of [false, true]) {
+    const presetGateway = new FakeGateway()
+    const presetStorage = memoryStorage()
+    const presetWriter = repository(presetGateway)
+    let connected = false
+    const dependencies = { ...offlineDependencies, storage: presetStorage, isOffline: () => !connected }
+    const presetRepo = new QueuedProfitabilityRepository(presetWriter, dependencies)
+    const draft = { ...savedBudget, id: uid(751), notes: 'farmrx:setup:U of I 2027', updated_at: stamp }
+    const created = { ...draft, updated_at: microStamp }
+    const budgets = presetGateway.state.bundle.budgets as Array<Record<string, unknown>>
+    let loseResponse = true
+    presetGateway.createBudgetWithMatrix = async ({ budget }) => {
+      if (!budgets.some(row => row.id === budget.id)) budgets.push(created)
+      if (loseResponse) throw new TypeError('Failed to fetch')
+      return created
+    }
+    let interrupt = true
+    presetGateway.mutate.costLine = row => {
+      if (interrupt) throw new TypeError('Failed to fetch')
+      if (rejectRent && row.category === 'land') throw new Error('Cost line refused')
+      const costs = presetGateway.state.bundle.cost_lines as Array<Record<string, unknown>>
+      costs.push(row)
+      return row
+    }
+    await presetRepo.getWorkspace()
+    await presetRepo.createBudget(draft)
+    await presetRepo.saveCostLine({ ...newLine, id: uid(752), budget_id: draft.id, category: 'custom', name: '[U of I 2027] Published non-land costs — replace before itemizing' })
+    await presetRepo.saveCostLine({ ...newLine, id: uid(753), budget_id: draft.id, category: 'land', name: '[U of I 2027] Cash rent' })
+    await presetRepo.saveBudget({ ...draft, notes: null })
+    connected = true
+    await presetRepo.inspectAndReplay()
+    const queue = new ProfitabilityWriteQueue(presetStorage, exactQueueKey)
+    assert(queue.read().entries[0]?.kind === 'createBudget' && budgets.some(row => row.id === draft.id), 'A lost create response must retain the queued create.')
+    loseResponse = false
+    await presetRepo.inspectAndReplay()
+    assert(budgets.filter(row => row.id === draft.id).length === 1, 'A retried create must use the original budget id.')
+    const waiting = queue.read().entries
+    assert(waiting.length === 3 && waiting[0].kind === 'saveCostLine', 'A disconnect must leave the cost lines and completion queued.')
+    interrupt = false
+    await new QueuedProfitabilityRepository(presetWriter, dependencies).inspectAndReplay()
+    const parked = readNeedsAttention(presetStorage, exactQueueKey)
+    if (rejectRent) {
+      assert(!presetGateway.budgetInputs.length && parked.length === 2, 'A missing preset line must not clear the setup marker.')
+    } else {
+      const [completion] = presetGateway.budgetInputs
+      assert(completion?.id === draft.id && completion.updated_at === microStamp && completion.notes === null, 'Preset completion must use the persisted create version even after restarting.')
+      assert(!queue.read().entries.length && !parked.length, 'A completed preset must leave no queued or parked saves.')
+    }
+  }
   // 19: the queued matrix keeps its enqueue-time snapshot; a different server matrix parks instead of overwriting it.
   const casGateway = new FakeGateway(); const casStorage = memoryStorage(); let casOnline = false
   const casKey = profitabilityWriteQueueKey(supabaseConfig.projectRef, uid(10), gateway.state.scope.farm_id)
