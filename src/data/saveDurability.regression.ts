@@ -57,9 +57,11 @@ for (const code of ['P0001', '42501']) {
   assert(!capabilityFromProbe({ code, message: 'unexpected permission text' }), 'A different error must fail closed.')
 }
 assert(!capabilityFromProbe({ message: 'authentication is required' }) && !capabilityFromProbe({ code: 'unknown', message: 'permission to edit this farm' }), 'Unknown or absent probe codes must fail closed.')
-let attempts = 0
-const missing = cachedCapabilityProbe(async () => ++attempts === 1
-  ? { status: 503, error: { message: 'Unavailable' } }
-  : { status: 404, error: { code: 'PGRST202', message: 'not found' } })
-assert(!await missing() && !await missing() && !await missing() && attempts === 2, 'Retry an outage but remember a missing RPC.')
+for (const status of [429, 408, 503]) {
+  let attempts = 0
+  const probe = cachedCapabilityProbe(async () => ++attempts === 1
+    ? { status, error: { message: 'Temporarily unavailable' } }
+    : { status: 404, error: { code: 'PGRST202', message: 'not found' } })
+  assert(!await probe() && !await probe() && !await probe() && attempts === 2, 'Retry ' + status + ' but remember a missing RPC.')
+}
 console.log('save durability receipts and needs-attention regressions passed.')

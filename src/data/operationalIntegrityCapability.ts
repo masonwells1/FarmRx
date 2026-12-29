@@ -15,7 +15,7 @@ export function cachedCapabilityProbe(probe: () => PromiseLike<{ status: number;
   return () => {
     cached ??= Promise.resolve().then(probe).then(({ status, error }) => {
       // PostgREST resolves network failures with status zero. A later visit can retry.
-      if (status === 0 || status >= 500) { cached = null; return false }
+      if (status === 0 || status === 408 || status === 429 || status >= 500) { cached = null; return false }
       return capabilityFromProbe(error)
     }).catch(() => { cached = null; return false })
     return cached
