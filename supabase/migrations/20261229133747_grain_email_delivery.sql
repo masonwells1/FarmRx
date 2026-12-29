@@ -22,6 +22,8 @@ create table public.grain_email_deliveries (
 );
 create index grain_email_deliveries_claimed_at_idx on public.grain_email_deliveries(claimed_at);
 alter table public.grain_email_deliveries enable row level security;
+create trigger farm_access_epoch_guard before insert or update or delete on public.grain_email_deliveries
+for each row execute function public.guard_row_farm_access_epoch();
 revoke all on public.grain_email_deliveries from public, anon, authenticated, service_role;
 grant select, update (sent_at) on public.grain_email_deliveries to service_role;
 
@@ -213,6 +215,8 @@ as $function$
       when p_farm_id is not null then true
       when d.id is null then true
       when d.sent_at is not null then false
+      -- A failed request may already have been accepted. Never retarget or
+      -- replay that private email under a different owner's access grant.
       else d.owner_id=c.owner_id and d.access_epoch=c.access_epoch
         and d.claimed_at<=p_now-interval '2 minutes' and d.first_attempt_at>p_now-interval '23 hours'
     end
