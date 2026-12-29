@@ -1035,6 +1035,8 @@ test('the sidebar opens Grade Rx with the configured Farm Rx account', async ({ 
   await expect(page).toHaveURL(/\/login/)
   await expect(workspace).toHaveCount(0)
 
+  // Navigating during the initial claim can leave the next page without a controller.
+  await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated')
   await seedSession(context)
   const unexpected = await mockSupabase(page)
   await page.goto('/fields')
@@ -1043,10 +1045,7 @@ test('the sidebar opens Grade Rx with the configured Farm Rx account', async ({ 
   await page.goto('/fields')
   await expect(page.getByText('North Forty')).toBeVisible()
   await expect(page.locator('main').getByText(/Grade Rx/)).toHaveCount(0)
-  await page.evaluate(async () => {
-    await navigator.serviceWorker.ready
-    if (!navigator.serviceWorker.controller) await new Promise<void>((resolve) => navigator.serviceWorker.addEventListener('controllerchange', () => resolve(), { once: true }))
-  })
+  expect(await page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true)
   await launch()
   await expect(page).toHaveURL(/\/fields\/grade-rx$/)
   await expect(workspace).toHaveAttribute('data-grade-scope', `${userId}:${farmA}`)

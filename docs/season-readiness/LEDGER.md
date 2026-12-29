@@ -738,3 +738,9 @@ Mason approved sending the private change set to OpenAI for the required Luna re
 - 4edd399c05d7e7ea9305fdec50673e9280591858 identified the rate-limit case. The service, offer-note and completion questions are covered by the direct tests above. No executable caller remains for either old probe helper. This application is private and has no package exports.
 
 First Foundation run passed during repair and does not certify the final commit. Harvest Ridge is in progress. The final candidate still needs the six full scenarios, Foundation, season checks, scope verification and a fresh Luna review. Keep exact run results with the final revision in the local packet and pull request. No merge or deployment is approved.
+
+## SR-068 - Browser timing and repeat season (December 29, 2026, 12:16 Central)
+
+- Foundation passed on c93684a319a7908faf5d494ca0b03e869eca2383, including 414 deliberate mutations, 225 standard browser cases and two password-form cases. The six-farm rerun began on the same application and season inputs after checking all 703 files and 48 test-only identity substitutions. Maple Ridge passed January through December with 36 browser cases. The other farms are running separately.
+- The optional Grade Rx test timed out twice on the phone. A parallel desktop reproduction found an activated worker with an uncontrolled page after fast navigations. The test now waits for control on the first page and verifies control again before opening Grade Rx. All 42 parallel repetitions of the three focused tests passed across both layouts. The application and season runners did not change.
+- The high-effort review of c93684a found no blocker or high issue. The two medium findings cover separate devices entering matching sales or deliveries before either sees the other record. Keep these limitations explicit. Do not silently merge distinct transactions with equal terms.
