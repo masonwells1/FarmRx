@@ -123,6 +123,11 @@ async function fenceNetwork(context: BrowserContext): Promise<NetworkEvidence> {
   return evidence
 }
 
+async function openFieldsAfterFarmSwitch(page: Page) {
+  await expect(page).toHaveURL(/\/today$/)
+  await page.goto('/fields')
+}
+
 async function signIn(page: Page, email: string, farm?: string, blocked = false) {
   await page.goto('/fields')
   await page.getByLabel('Email address').fill(email)
@@ -138,6 +143,7 @@ async function signIn(page: Page, email: string, farm?: string, blocked = false)
   if (farm) {
     await expect(page.getByRole('heading', { name: 'Choose a farm' })).toBeVisible()
     await page.getByRole('button', { name: farm }).click()
+    await openFieldsAfterFarmSwitch(page)
   }
   if (blocked) {
     await expect(page.getByText('Crop RX needs to finish your farm setup.')).toBeVisible()
@@ -298,7 +304,7 @@ test('@north-fork-nf1 owner baseline, farm switching, rep/outsider denial', asyn
   const network = await fenceNetwork(context)
   await signIn(page, emails.owner, 'North Fork')
   await page.goto('/privacy')
-  await expect(page.getByRole('heading', { name: 'Farm privacy' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Farm settings' })).toBeVisible()
   await expect(page.getByText('Private', { exact: true })).toBeVisible()
   await page.goto('/grain'); await expect(page.getByText(/15,200 bu/).first()).toBeVisible()
   await page.goto('/profitability'); await expect(page.getByText('Synthetic North 2027 Base').first()).toBeVisible()
@@ -320,11 +326,12 @@ test('@north-fork-nf1 owner baseline, farm switching, rep/outsider denial', asyn
   await expect(page.getByLabel('Active farm')).toBeHidden()
   await expect(page.getByText('Opening your farm…')).toBeVisible()
   releaseMapleRequest()
-  await expect(page).toHaveURL(/\/fields/)
+  await openFieldsAfterFarmSwitch(page)
   await expect(page.getByLabel('Active farm')).toHaveValue(ids.maple)
   await expect(page.locator('.stats-grid').getByText('Fields', { exact: true }).locator('..').getByText('0', { exact: true })).toBeVisible()
   await expect(page.getByText('North Home 80')).toHaveCount(0)
   await page.getByLabel('Active farm').selectOption(ids.north)
+  await openFieldsAfterFarmSwitch(page)
   await expect(page.getByText('North Home 80')).toBeVisible()
 
   const ownerStorage = await scopeStorage(page, ids.owner)
@@ -379,7 +386,7 @@ test('@north-fork-nf3 rep reads private sentinels and writes nothing', async ({ 
   await signIn(page, emails.rep)
   await page.goto('/grain'); await expect(page.getByText(/15,200 bu/).first()).toBeVisible()
   await page.goto('/profitability'); await expect(page.getByText('Synthetic North 2027 Base').first()).toBeVisible()
-  await page.goto('/tasks'); await expect(page).toHaveURL(/\/fields/)
+  await page.goto('/tasks'); await expect(page).toHaveURL(/\/today$/)
   expect(rows(await directRest(page, 'GET', `/rest/v1/production_estimates?id=eq.${ids.estimate}&select=id`))).toHaveLength(1)
   expect(rows(await directRest(page, 'GET', `/rest/v1/crop_budgets?id=eq.${ids.budget}&select=id`))).toHaveLength(1)
   expect(rows(await directRest(page, 'GET', `/rest/v1/farm_tasks?farm_id=eq.${ids.north}&select=id`))).toEqual([])
@@ -400,8 +407,8 @@ test('@north-fork-nf4 worker creates only the manifest task', async ({ context, 
   await installDeterminism(page, [ids.workerToken])
   const network = await fenceNetwork(context)
   await signIn(page, emails.worker)
-  await page.goto('/grain'); await expect(page).toHaveURL(/\/fields/)
-  await page.goto('/profitability'); await expect(page).toHaveURL(/\/fields/)
+  await page.goto('/grain'); await expect(page).toHaveURL(/\/today$/)
+  await page.goto('/profitability'); await expect(page).toHaveURL(/\/today$/)
   expectDenied(await directRest(page, 'GET', `/rest/v1/production_estimates?id=eq.${ids.estimate}&select=id`))
   expectDenied(await directRest(page, 'GET', `/rest/v1/crop_budgets?id=eq.${ids.budget}&select=id`))
   await page.goto('/tasks')
@@ -432,7 +439,7 @@ test('@north-fork-nf5 read-only member reads but direct writes fail closed', asy
   await expect(page.getByRole('heading', { name: 'Inspect North Home gate' })).toBeVisible()
   await expect(page.locator('fieldset[aria-label="Read-only farm data"]')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Add task' })).toBeDisabled()
-  await page.goto('/grain'); await expect(page).toHaveURL(/\/fields/)
+  await page.goto('/grain'); await expect(page).toHaveURL(/\/today$/)
   expectDenied(await directRest(page, 'GET', `/rest/v1/production_estimates?id=eq.${ids.estimate}&select=id`))
   expectDenied(await directRest(page, 'GET', `/rest/v1/crop_budgets?id=eq.${ids.budget}&select=id`))
   expectDenied(await directRest(page, 'POST', '/rest/v1/farm_tasks?select=id', {
@@ -456,7 +463,7 @@ test('@north-fork-nf6 manager completes only the manifest task', async ({ contex
   const task = page.locator('article.task-card').filter({ hasText: 'Inspect North Home gate' })
   await task.getByRole('button', { name: 'Done' }).click()
   await expect(page.getByText('Saved', { exact: true })).toBeVisible()
-  await expect(task.getByText('Done by north.manager · 2/9/2027', { exact: true })).toBeVisible()
+  await expect(task.getByText('Done by north.manager · Feb 9, 2027', { exact: true })).toBeVisible()
   const storage = await scopeStorage(page, ids.manager)
   expect(storage.fence).toMatchObject({ version: 2, generation: 2, token: ids.managerToken, serverEpoch: 1, revoked: false })
   expect(await page.evaluate(() => ({ taskIds: window.__nfTaskIds, operationIds: window.__nfTaskOperationIds }))).toEqual({ taskIds: [], operationIds: [] })
@@ -480,7 +487,7 @@ test('@north-fork-nf7 concurrent owner disables sharing and stale rep loses priv
 
   const owner = await newGovernedContext(browser, page.viewportSize(), [ids.ownerMapleToken, ids.ownerNorthToken])
   await signIn(owner.page, emails.owner, 'North Fork')
-  await followFarmRxLink(owner.page, 'Privacy')
+  await followFarmRxLink(owner.page, 'Farm settings')
   const sharing = owner.page.getByRole('switch', { name: 'Share my grain, financial, and Soil Rx data with my Crop RX rep' })
   await expect(sharing).toHaveAttribute('aria-checked', 'true')
   await sharing.click()
