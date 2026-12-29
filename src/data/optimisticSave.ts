@@ -2,7 +2,6 @@ import { supabase } from '../lib/supabaseClient'
 import { bindFarmOperationRequest, type FarmOperationContext } from './farmOperationContext'
 
 export const STALE_WRITE_CODE = 'FARM_RX_STALE_WRITE'
-export const STALE_WRITE_MESSAGE = 'This record changed in another tab or device. Reload before saving again.'
 
 export class StaleWriteConflictError extends Error {
   readonly code = STALE_WRITE_CODE

@@ -19,7 +19,7 @@ function validISODate(value: unknown): value is string {
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
 }
 
-function isWeatherSprayPrefillShape(value: unknown): value is WeatherSprayPrefillIntent {
+export function isWeatherSprayPrefillIntent(value: unknown): value is WeatherSprayPrefillIntent {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const row = value as Record<string, unknown>
   return Object.keys(row).sort().join(',') === 'applicationDate,fieldId,kind,temperatureF,version,windDirection,windSpeedMph'
@@ -51,17 +51,13 @@ export function createWeatherSprayPrefillIntent(value: WeatherSprayPrefillIntent
   return parsed
 }
 
-export function isWeatherSprayPrefillIntent(value: unknown): value is WeatherSprayPrefillIntent {
-  return isWeatherSprayPrefillShape(value)
-}
-
 /**
  * Route state is untrusted browser input. Accept only the two exact, versioned
  * handoff shapes and copy weather values before a form can use them.
  */
 export function parseWeatherSprayHandoff(value: unknown): WeatherSprayHandoff | null {
   if (isManualSprayRecordIntent(value)) return manualSprayRecordIntent
-  if (!isWeatherSprayPrefillShape(value)) return null
+  if (!isWeatherSprayPrefillIntent(value)) return null
   return Object.freeze({
     kind: 'weather-spray-prefill',
     version: 1,

@@ -5,9 +5,6 @@ const blocked = 'Saved changes on this device need attention. Nothing was delete
 const leaseTtlMs = 6_000
 const leaseAcquireTimeoutMs = leaseTtlMs * 2
 const processLocks = new Map<string, Promise<void>>()
-const changeListeners = new Set<(key: string) => void>()
-let changeChannel: BroadcastChannel | null = null
-let storageListening = false
 
 function pause(milliseconds: number) { return new Promise<void>((resolve) => setTimeout(resolve, milliseconds)) }
 function expiry(raw: string | null, now: number) {
@@ -70,27 +67,9 @@ async function leased<T>(key: string, storage: StorageLike, createId: () => stri
  * Locks coordinate tabs; the renewable localStorage lease is the fail-closed
  * fallback for browsers without Web Locks. The task must call verify directly
  * before each persistence step and after every awaited remote operation. */
-function publish(key: string) { changeChannel?.postMessage({ version: 1, key }) }
-function ensureChangeFeed() {
-  if (typeof window === 'undefined') return
-  if (typeof BroadcastChannel !== 'undefined' && !changeChannel) {
-    changeChannel = new BroadcastChannel('farm-rx-queue-change:v1')
-    changeChannel.onmessage = (event: MessageEvent<unknown>) => {
-      const value = event.data as { version?: unknown; key?: unknown }
-      if (value?.version === 1 && typeof value.key === 'string') for (const listener of changeListeners) listener(value.key)
-    }
-  }
-  if (!storageListening) {
-    window.addEventListener('storage', (event) => { if (event.key?.startsWith('farm-rx-') && !event.key.endsWith(':lease')) for (const listener of changeListeners) listener(event.key) })
-    storageListening = true
-  }
-}
-
-export function subscribeQueueTransactions(listener: (key: string) => void) { ensureChangeFeed(); changeListeners.add(listener); return () => changeListeners.delete(listener) }
-
 /** Cross-tab transaction for device state that is not a write queue. It uses
  * the same Web Locks/localStorage fallback as queue transactions without
- * applying a farm fence or publishing a queue-change notification. */
+ * applying a farm fence. */
 export function createDeviceTransactionCoordinator() {
   // Each browser tab has its own module realm and therefore its own in-process
   // queue. Cross-tab exclusion comes from Web Locks or the storage lease.
@@ -117,7 +96,6 @@ export function coordinatedFarmCustodyTransaction<T>(scope: FarmRevocationScope,
 }
 
 export async function queueTransaction<T>(key: string, storage: StorageLike, createId: () => string, task: (verify: () => void) => Promise<T>): Promise<T> {
-  let touched = false
   const scope = queueFarmRevocationScope(key)
   const run = async (verifyCustody: () => void) => serial(key, async () => {
     if (scope) ensureQueueFarmGrant(storage, scope)
@@ -126,7 +104,6 @@ export async function queueTransaction<T>(key: string, storage: StorageLike, cre
       verifyCustody()
       coordination?.()
       if (fence) verifyFarmRevocationFence(storage, fence)
-      touched = true
     }
     const lockName = `farm-rx-queue:${key}`
     if (typeof navigator !== 'undefined' && navigator.locks) return navigator.locks.request(lockName, async () => {
@@ -143,6 +120,5 @@ export async function queueTransaction<T>(key: string, storage: StorageLike, cre
     })
   })
   const result = scope ? await coordinatedFarmCustodyTransaction(scope, storage, createId, run) : await run(() => undefined)
-  if (touched) publish(key)
   return result
 }

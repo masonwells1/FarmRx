@@ -2,7 +2,7 @@ import { settlementGross } from './settlementSummary'
 import { amendPreview, type Amendment } from './grainAmendments'
 import type { FieldsRepository } from './fields'
 import { isLotMovementSuperseded } from './committedFree'
-import type { BinTransaction, BinTransactionDirection, CashBid, FirmOffer, FuturesQuote, GrainAlertSettings, GrainBin, GrainCarryGrid, GrainCarrySettings, GrainContract, GrainContractAttachment, GrainContractCorrection, GrainContractDelivery, GrainData, GrainLoad, GrainLoadDraft, GrainRepository, GrainSaleLimit, GrainWorkspace, LoadVoidBlocker, LoadVoidResult, MarketDataService, MarketingAlertRule, MarketingPlanTarget, PositionScope, ProductionEstimate, UsdaMarketReport, UsdaReportDate } from './grain'
+import type { BinTransaction, BinTransactionDirection, CashBid, FirmOffer, GrainAlertSettings, GrainBin, GrainCarryGrid, GrainCarrySettings, GrainContract, GrainContractAttachment, GrainContractCorrection, GrainContractDelivery, GrainData, GrainLoad, GrainLoadDraft, GrainRepository, GrainSaleLimit, GrainWorkspace, LoadVoidBlocker, LoadVoidResult, MarketingAlertRule, MarketingPlanTarget, PositionScope, ProductionEstimate, UsdaMarketReport, UsdaReportDate } from './grain'
 import { normalizeGrainCarryGrid, normalizeGrainCarrySettings, normalizeGrainSaleLimit, validateGrainCarryGrid, validateGrainCarrySettings, validateGrainSaleLimit } from './grainSettings'
 import { contractIsCorrectable, typedAmount, contractIsDeletable, enterpriseLabelFits, isCalendarDate, MARKETING_PLAN_PERCENT_TOLERANCE, validateTarget, loadEffectsAvailable, loadLotFor, lotsSaveResolvesAgainst, recordedBinLots, sameScope, scopeOf, validateAssignedCropYear, validateContractCorrectionReason, validateGrainContract, validateGrainLoad, validateGrainLoadShape, validateLoadVoidReason } from './grain'
 import { validateAlertEmails, validateMarketingAlertRule } from './marketingAlerts'
@@ -155,10 +155,6 @@ function sameContractContent(a: GrainContract, b: GrainContract): boolean {
 }
 
 function grainSlice(workspace: GrainWorkspace): GrainData { const { fields: _fields, ...grain } = workspace; return grain }
-
-export class MockMarketDataService implements MarketDataService {
-  async getQuotes(): Promise<FuturesQuote[]> { const as_of = `Delayed · ${new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Chicago' }).format(new Date(Date.now() - 15 * 60_000))} CT`; const suffix = String(year).slice(-2); const next = String(year + 1).slice(-2); return [{ symbol: 'ZC', contract: `Sep ${suffix}`, label: 'Sep corn', price: 4.44, crop_year: year, new_crop: false, delayed: true, as_of }, { symbol: 'ZC', contract: `Dec ${suffix}`, label: 'Dec corn', price: 4.68, crop_year: year, new_crop: true, delayed: true, as_of }, { symbol: 'ZS', contract: `Aug ${suffix}`, label: 'Aug beans', price: 10.18, crop_year: year, new_crop: false, delayed: true, as_of }, { symbol: 'ZS', contract: `Nov ${suffix}`, label: 'Nov beans', price: 10.42, crop_year: year, new_crop: true, delayed: true, as_of }, { symbol: 'ZW', contract: `Sep ${suffix}`, label: 'Sep wheat', price: 5.33, crop_year: year, new_crop: false, delayed: true, as_of }, { symbol: 'ZW', contract: `Jul ${next}`, label: 'Jul wheat', price: 5.61, crop_year: year, new_crop: true, delayed: true, as_of }] }
-}
 
 export class MockGrainRepository implements GrainRepository {
   constructor(private readonly fieldsRepository: FieldsRepository) {}

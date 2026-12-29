@@ -6,7 +6,7 @@ import { validateRevenueProtectionInputs } from './insuranceMath'
 import { SOURCED_COST_LINE_EDIT_MESSAGE, type BudgetCostLine, type BudgetFieldAllocation, type CropBudget, type EquipmentCostSnapshotRequest, type InsuranceBudgetPatch, type ProfitabilityMatrixStep, type ProfitabilityRepository, type ProfitabilityWorkspace } from './profitability'
 import { ProfitabilityWriteQueue, type ProfitabilityQueueEntryV1, profitabilityWriteQueueKey } from './profitabilityWriteQueue'
 import { isTransportFailure } from './QueuedFieldsRepository'
-import { manualCostLineWrite, type ProfitabilityOperationWriter } from './SupabaseProfitabilityRepository'
+import { manualCostLineWrite, mintCostLine, type ProfitabilityOperationWriter } from './SupabaseProfitabilityRepository'
 import { setModuleSyncStatus } from './syncStatus'
 import { readNeedsAttention } from './needsAttentionStore'
 import { isFarmReplayContextChangedError, launchReplayInBackground, type StorageLike } from './writeQueue'
@@ -21,12 +21,6 @@ type Context = { userId: string; farmId: string }
 type Dependencies = { getContext: () => Promise<Context>; projectRef: string; storage: StorageLike; createId: () => string; clock: () => string; isOffline: () => boolean }
 const blocked = 'Saved changes on this device need attention. Nothing was deleted.'; const offlineMessage = 'Your saved entries are waiting on this device. Connect to load your farm.'
 function replace<T extends { id: string }>(rows: T[], value: T) { return rows.some((row) => row.id === value.id) ? rows.map((row) => row.id === value.id ? value : row) : [...rows, value] }
-function mintCostLine(value: BudgetCostLine, siblings: BudgetCostLineWrite[]): BudgetCostLineWrite {
-  const existing = siblings.find((line) => line.id === value.id)
-  if (existing) return { ...value, sort_order: existing.sort_order }
-  const budgetSiblings = siblings.filter((line) => line.budget_id === value.budget_id)
-  return { ...value, sort_order: budgetSiblings.length ? Math.max(...budgetSiblings.map((line) => line.sort_order)) + 1 : 0 }
-}
 function overlayRawCostLines(raw: BudgetCostLineWrite[], entries: ProfitabilityQueueEntryV1[]): BudgetCostLineWrite[] {
   let next = raw
   for (const entry of entries) {

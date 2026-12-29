@@ -203,7 +203,6 @@ async function run() {
   // 7: live failure stays live — no mock fallback exists to fall back to.
   gateway.fail = true; await rejects(() => repo.getWorkspace(), 'Live failure must never become a mock success.'); gateway.fail = false
   // 8: privacy — the sentinel becomes one calm farmer-English denial, and nothing loads.
-  gateway.fail = false
   const originalLoad = gateway.loadWorkspace.bind(gateway)
   gateway.loadWorkspace = async () => { throw new Error('PROFITABILITY_PRIVATE_ACCESS_DENIED') }
   try { await repo.getWorkspace(); assert(false, 'Privacy denial must reject.') } catch (error) { assert(error instanceof Error && /private/i.test(error.message) && !/PROFITABILITY_PRIVATE_ACCESS_DENIED/.test(error.message), 'Privacy denial must be a calm farmer-English message, not the raw sentinel.') }
