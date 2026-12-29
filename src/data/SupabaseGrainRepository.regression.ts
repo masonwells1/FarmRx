@@ -108,6 +108,14 @@ class FakeGateway implements GrainDataGateway {
 function repository(gateway: FakeGateway, verifyOperationContext: (context: ReturnType<typeof operationContext>) => Promise<void> = async () => undefined, fieldsRepository?: FieldsRepository) { const fields = gateway.state.fields; const configuredFields = fieldsRepository ?? { getData: async () => structuredClone(fields), getSnapshot: async (_context: FarmOperationContext) => ({ data: structuredClone(fields), source: 'live' as const, capturedAt: stamp }), saveField: async () => { throw new Error('not used') } }; return new SupabaseGrainRepository({ gateway, fieldsRepository: configuredFields, getFarmId: async () => fields.farm.id, getOperationContext: async () => operationContext(fields.farm.id), verifyOperationContext, createId: () => uid(99), clock: () => stamp }) }
 async function run() {
   const gateway = new FakeGateway(); const repo = repository(gateway); const data = await repo.getData()
+  {
+    const settings = { farm_id: data.fields.farm.id, alert_emails: ['office@example.test'], updated_at: stamp }
+    const emailGateway = new FakeGateway()
+    const emailRepo = repository(emailGateway)
+    await rejects(() => emailRepo.saveGrainAlertSettings(settings), 'An unchanged list without the owner confirmation must not show Saved.')
+    emailGateway.upsertGrainAlertSettings = async (_farm, row) => ({ ...row, recipient_owner_id: uid(10), recipient_access_epoch: 1 })
+    await emailRepo.saveGrainAlertSettings(settings)
+  }
   // 1-5: eight row sets map strictly, numeric strings/nulls survive, reconcile from injected Fields.
   assert(data.production_estimates.length === 1 && data.grain_bins.length === 1 && data.usda_report_dates.length === 1 && data.grain_contracts[0].cash_price === 4.5, 'All Grain result sets must map numeric strings exactly.')
   const acres = gateway.state.fields.crop_assignments.filter((row) => row.crop_year === 2026 && row.commodity_id === data.production_estimates[0].commodity_id).reduce((sum, row) => sum + row.planted_acres, 0); assert(data.production_estimates[0].planted_acres === acres && data.production_estimates[0].expected_bushels === acres * 200, 'Production was not reconciled from injected Fields.')

@@ -19,13 +19,13 @@ only the human handoff to the first customers.
   sends the narrow first-password link, and has an owner-validated resend path after partial mail
   failure. The older starting-password journey was proven 2026-07-13; the new email-first journey
   still needs the production SMTP and phone proof below.
-- Email alerts: Resend key installed; delivery proven to mason@croprxsolutions.com.
+- Grain email has reached the operator's inbox from Resend's test address on opening Grain.
+  The permanent sender and closed-app delivery need a separate live check.
 
 ## What MASON must decide/do before or at ship
 1. **Pick the customers** (a handful) + collect: email, farm name, cell number.
-2. **Resend domain** (5 min): verify croprxsolutions.com at resend.com/domains → 3 DNS
-   records into Hostinger → alert emails can then reach ANY address (today: only Mason's).
-   Until then, farmers still get every alert in-app — email is a bonus, not a blocker.
+2. **Grain email.** Complete the [sender and background delivery checks](#grain-email-release)
+   before enabling grower email. Keep password and invitation delivery separate.
 3. **Custom SMTP — CUSTOMER-ONBOARDING BLOCKER, NOT A DEFAULT-OFF CODE-MERGE BLOCKER:** Supabase's built-in email
    is test-rate-limited, and the July 18 read-only Auth check confirmed SMTP host, user, and sender
    are all unconfigured. Configure and prove custom SMTP before provisioning a real customer, then
@@ -58,3 +58,29 @@ only the human handoff to the first customers.
 - Decide fate of test data: farmtest's "Test Farm (Claude verification)" and the two
   role-test accounts (farmworker@/farmrep@) are RLS-isolated and invisible to customers —
   safe to keep for ongoing verification. If Mason prefers a pristine DB, delete them.
+
+## Grain email release
+
+- Check the authoritative DNS host before editing records. Verify the sending domain in Resend
+  using its DKIM and return-path records. Leave receiving disabled and keep existing root mail
+  records intact. Configure `GRAIN_ALERT_FROM` for Farm Rx only after verification. The intended
+  sender is `Farm Rx <alerts@croprxsolutions.com>`. Keep the existing provider key private.
+- After protected delivery approval, apply the committed migration by the
+  [fingerprinted route](database-migrations.md). The old client cannot confirm new recipients.
+  Deploy `deliver-grain-alert` first and `scheduled-alert-sweep` second. Keep their existing
+  user and scheduler checks. Turn on the permanent sender only with both new handlers in place
+  so a legacy function cannot send detailed alerts to an unconfirmed address.
+- The owner selected by the farm's notification sweep gets the email. Only addresses saved by
+  that current owner under the same access grant get a blind copy. Ask the owner to review and
+  save previous lists again under Grain → Alerts. Clearing the list stops future copies.
+- The scheduled workflow requests a run every 15 minutes. Runs can be delayed. Check actual
+  completion times and the aggregate grain email counts. A failed batch or more pending work
+  returns an error for the workflow to retry. A busy claim can be retried after two minutes
+  while the event is still current, within 23 hours of the first attempt. Reuse the same delivery
+  ID. Investigate unconfirmed receipts against the provider before considering a manual resend.
+- For live proof, obtain approval for a single operator-only reminder, confirm no other due
+  recipients, leave Grain closed, and observe a scheduled run, one inbox message and its sent
+  receipt. Open Grain once to check for duplicates, then remove the approved reminder.
+- To stop scheduled email, restore the previous scheduler function first. For a full rollback,
+  pause the sender before restoring the older direct function and revert the client by reviewed
+  pull request. Preserve the receipt history and keep the owner controls in place.

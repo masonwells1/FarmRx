@@ -84,7 +84,7 @@ export interface GrainSettlementPayment { id: string; farm_id: string; grain_set
 export interface GrainContractDelivery { id: string; farm_id: string; grain_contract_id: string; bushels: number; delivered_on: string; note: string | null; created_at: string; allow_overdelivery?: boolean; /** LD-2: set when a saved load recorded this delivery as a confirmed effect. */ grain_load_id?: string | null }
 export type GrainContractAttachmentState = 'uploading' | 'ready' | 'removing'
 export interface GrainContractAttachment { id: string; farm_id: string; grain_contract_id: string; object_path: string; file_name: string; content_type: 'application/pdf' | 'image/jpeg' | 'image/png'; size_bytes: number; upload_state: GrainContractAttachmentState; created_at: string }
-export interface GrainCapabilities { bin_movements: boolean; contract_price_finalization: boolean; contract_deliveries: boolean; /** False until the slice-3 tables exist on the live database; the screens then keep their session-only behavior. */ persisted_settings?: boolean;
+export interface GrainCapabilities { grain_email?: boolean; bin_movements: boolean; contract_price_finalization: boolean; contract_deliveries: boolean; /** False until the slice-3 tables exist on the live database; the screens then keep their session-only behavior. */ persisted_settings?: boolean;
   /** GL-2: false until the live database carries the crop-year eligibility rule. A merge deploys this
    * client to production on its own, while applying the migration is a separate owner action, so the
    * two are guaranteed to be out of step for a while. In that window the browser and the sweep judge a
@@ -234,7 +234,13 @@ export interface CashBid { id: string; farm_id: string; elevator: string; commod
 export interface MarketingAlertRule extends PositionScope { id: string; rule_type: MarketingAlertRuleType; direction: MarketingAlertDirection | null; threshold: number | null; remind_on: string | null; message: string | null; active: boolean; last_triggered_at: string | null; created_at: string; updated_at: string }
 export interface FirmOffer extends PositionScope { id: string; buyer: string; offer_type: FirmOfferType; bushels: number; price: number | null; basis: number | null; contract_month: string | null; expires_on: string | null; delivery_location: string | null; notes: string | null; status: FirmOfferStatus; filled_contract_id: string | null; created_at: string; updated_at: string }
 export interface FirmOfferFill { contract: GrainContract; offer: FirmOffer }
-export interface GrainAlertSettings { farm_id: string; alert_emails: string[]; updated_at: string }
+export interface GrainAlertSettings {
+  farm_id: string
+  alert_emails: string[]
+  updated_at: string
+  recipient_owner_id?: string | null
+  recipient_access_epoch?: number | null
+}
 /** The farmer's own planning limit for one crop-year position; null means no limit set. Never an insurance guarantee. */
 export interface GrainSaleLimit extends PositionScope { id: string; sale_limit_bushels: number | null; created_at: string; updated_at: string }
 export type GrainCarryMode = 'monthly' | 'flat'

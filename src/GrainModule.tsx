@@ -619,10 +619,8 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
       // that branch stamps last_triggered_at, which hides the alert from the page for the rest of the
       // day, and then asks for a delivery the server refuses.
       //
-      // It reaches no further than that. A plan-target or USDA report reminder carries no ruleId, owes
-      // nothing to crop-year eligibility, and is emailed by the same check-on-open path it always was --
-      // which the page still tells the farmer. Holding those back too would silence real emails for the
-      // length of the rollout gap. The delivery below is the same call either way; only its input narrows.
+      // Plan and USDA reminders can still request delivery on open. The server
+      // shares one receipt with the scheduled check so only one path sends.
       const deliveries = mayRecordAlertTransitions(data.capabilities)
         ? recordMarketingAlertTransitions(data.fields.farm.id, ruleEvaluation.conditions, alertOperationContext).then((transitioned) => {
           if (transitioned !== null) return requestOwnerAlertDelivery(nextAlerts.filter((alert) => !alert.ruleId || transitioned.has(alert.ruleId)), data.fields.farm.id, alertOperationContext);
@@ -1600,8 +1598,8 @@ export function MarketingAlerts({
           <div>
             <h2>Marketing alerts</h2>
             <p>
-              Farm Rx checks these on the server about every 15 minutes, even
-              when Grain is closed, and
+              Farm Rx checks saved alerts even when the app is closed.
+              Checks can be delayed. Farm Rx also
               sends the alert to your phone, if you have turned notifications on.
               A USDA cash price can reach your target, but USDA prices never
               change your position or revenue numbers.
@@ -2702,9 +2700,8 @@ function AlertRuleForm({
           {/* A paused rule never sends, and one that has already sent waits until the goal is reached first. */}
           {threshold !== "" && Number(threshold) > currentPct && (!rule || (rule.active && !rule.last_triggered_at)) && (
             <p className="alert-fact">
-              You are below this goal now, so this alert goes off within about
-              15 minutes (on your phone, if notifications are on, and in Grain
-              alerts here). After that it only alerts again if you reach the goal
+              You are below this goal now, so the next check can trigger an alert.
+              After that, you’ll get another alert only if you reach the goal
               and then drop below it.
             </p>
           )}
@@ -2766,6 +2763,12 @@ function AlertEmailSettings({
   services: GrainServices;
   onSaved: () => Promise<void>;
 }) {
+  const access = useOptionalFarmAccess();
+  const profile = access?.profile;
+  const savedRecipients = workspace.grain_alert_settings;
+  const needsConfirmation = savedRecipients?.alert_emails.length && profile &&
+    (savedRecipients.recipient_owner_id !== profile.userId ||
+      savedRecipients.recipient_access_epoch !== profile.accessEpoch);
   const [emails, setEmails] = useState(
     (workspace.grain_alert_settings?.alert_emails ?? []).join(", "),
   );
@@ -2818,6 +2821,10 @@ function AlertEmailSettings({
       setSaving(false);
     }
   };
+  if (profile && profile.memberRole !== "owner") return null;
+  if (workspace.capabilities?.grain_email === false) {
+    return <p>Email settings are being updated. Your existing alert addresses are saved.</p>;
+  }
   return (
     <section className="grain-section alert-email-card">
       <div className="section-heading">
@@ -2825,14 +2832,15 @@ function AlertEmailSettings({
           <span className="eyebrow">Delivery</span>
           <h2>Email these alerts</h2>
           <p>
-            Add up to three addresses. Emails go out while the farm owner has
-            Grain open: plan targets, USDA report reminders, and marketing
-            alerts reached then. Alerts the server finds while Grain is closed
-            are never emailed; they show in Alerts, and also go to your phone
-            if you have turned notifications on.
+            The owner gets plan reminders, USDA report dates and marketing
+            alerts by email. Add up to three people you trust to see your
+            prices and marketing goals. They’ll receive a private copy.
           </p>
         </div>
       </div>
+      {needsConfirmation ? (
+        <p role="status">Extra copies are paused. Check these addresses and save them to confirm who gets alerts.</p>
+      ) : null}
       <form onSubmit={(event) => void submit(event)}>
         <label>
           Email addresses <small>Separate addresses with commas.</small>

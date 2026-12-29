@@ -26,6 +26,7 @@ export interface ScheduledAlertDependencies {
   database: ScheduledAlertDatabase
   fetchWeather: (field: ScheduledWeatherField, signal: AbortSignal) => Promise<unknown>
   runPushSweep: (signal: AbortSignal) => Promise<unknown>
+  runGrainEmailSweep?: (signal: AbortSignal) => Promise<{ sent: number; failed: number; more: boolean }>
   log?: (entry: Record<string, unknown>) => void
   weatherConcurrency?: number
   weatherDeadlineMs?: number
@@ -40,6 +41,7 @@ export interface ScheduledAlertRunResult {
   weatherTimedOut: boolean
   sprayFired: number
   push: unknown
+  grainEmail?: { sent: number; failed: number; more: boolean }
 }
 
 const failureReason = (error: unknown) => error instanceof Error && error.name ? error.name : 'Error'
@@ -51,7 +53,7 @@ function positiveCount(value: unknown, key: string) {
 }
 
 export function scheduledAlertRunHasFailures(result: ScheduledAlertRunResult) {
-  return result.weatherFailed > 0 || positiveCount(result.sweep, 'farm_failure_count')
+  return result.weatherFailed > 0 || (result.grainEmail?.failed ?? 0) > 0 || result.grainEmail?.more === true || positiveCount(result.sweep, 'farm_failure_count')
 }
 
 export async function runScheduledAlertSweep(dependencies: ScheduledAlertDependencies): Promise<ScheduledAlertRunResult> {
@@ -64,6 +66,9 @@ export async function runScheduledAlertSweep(dependencies: ScheduledAlertDepende
   try {
   const sweep = await dependencies.database.runAlertSweep(nowIso, runController.signal)
   if (runController.signal.aborted) throw new DOMException('Scheduler deadline reached', 'TimeoutError')
+  // Start after the database records transitions, independently of weather and push.
+  const grainEmail = dependencies.runGrainEmailSweep?.(runController.signal)
+    .catch(() => ({ sent: 0, failed: 1, more: false }))
   const fields = await dependencies.database.listWeatherFields(runController.signal)
   if (runController.signal.aborted) throw new DOMException('Scheduler deadline reached', 'TimeoutError')
   let weatherChecked = 0
@@ -132,7 +137,9 @@ export async function runScheduledAlertSweep(dependencies: ScheduledAlertDepende
   // Deliberately last and deliberately not caught: a push sweep failure must
   // make the HTTP request fail so monitoring never reports false success.
   if (runController.signal.aborted) throw new DOMException('Scheduler deadline reached', 'TimeoutError')
-  const push = await dependencies.runPushSweep(runController.signal)
-  return { sweep, weatherChecked, weatherFailed: weatherFailureFields.length, weatherFailureFields, weatherTimedOut, sprayFired, push }
-  } finally { clearTimeout(runTimer) }
+  const [push, email] = await Promise.allSettled([dependencies.runPushSweep(runController.signal), grainEmail])
+  if (push.status === 'rejected') throw push.reason
+  if (email.status === 'rejected') throw email.reason
+  return { sweep, weatherChecked, weatherFailed: weatherFailureFields.length, weatherFailureFields, weatherTimedOut, sprayFired, push: push.value, grainEmail: email.value }
+  } finally { clearTimeout(runTimer); runController.abort() }
 }

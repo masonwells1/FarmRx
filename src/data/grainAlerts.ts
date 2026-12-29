@@ -15,9 +15,7 @@ export interface GrainAlert { key: string; kind: 'price_target' | 'target_deadli
 const quarterCent = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 4 })
 const readableDate = (value: string) => new Date(`${value}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
 
-/** Plan targets and USDA report reminders are evaluated here, when the owner opens Grain. The saved
- * marketing alert rules folded in below are the server sweep's (run_scheduled_alert_sweep, every
- * fifteen minutes); this evaluation of them exists so the page agrees with the email that arrives. */
+/** Mirror the background checks on open. Both paths use the same server email receipt. */
 export function evaluateGrainAlerts(workspace: GrainWorkspace, now = new Date()): GrainAlert[] {
   // The farm's calendar day, the same day the marketing rules folded in below are judged on.
   const today = farmCalendarDate(now, workspace.fields.farm.time_zone); const alerts: GrainAlert[] = []
