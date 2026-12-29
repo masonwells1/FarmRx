@@ -72,7 +72,8 @@ only the human handoff to the first customers.
   so a legacy function cannot send detailed alerts to an unconfirmed address.
 - The owner selected by the farm's notification sweep gets the email. Only addresses saved by
   that current owner under the same access grant get a blind copy. Ask the owner to review and
-  save previous lists again under Grain → Alerts. Clearing the list stops future copies.
+  save previous lists again under Grain → Alerts. The last authorization check immediately
+  precedes dispatch. A change saved after that check cannot recall an email in flight.
 - The scheduled workflow requests a run every 15 minutes. Runs can be delayed. Check actual
   completion times and the aggregate grain email counts. A failed batch or more pending work
   returns an error for the workflow to retry. A busy claim can be retried after two minutes
@@ -81,8 +82,9 @@ only the human handoff to the first customers.
   supports `Idempotency-Key` for `POST /emails` for 24 hours. An identical request within that
   window returns the first response without sending again. Farm Rx stops at 23 hours, measured
   from the first attempt. Successful sends clear the saved wording. If the sender or recipients
-  change mid-attempt, the service sets `review_needed` and stops delivery. Reconcile held or
-  unconfirmed receipts against the provider before considering a manual resend.
+  differ from the saved fingerprint at a pre-dispatch check, the service sets `review_needed`
+  and holds the attempt. Reconcile held or unconfirmed receipts against the provider before
+  considering a manual resend.
 - For live proof, obtain approval for a single operator-only reminder, confirm no other due
   recipients, leave Grain closed, and observe a scheduled run, one inbox message and its sent
   receipt. Open Grain once to check for duplicates, then remove the approved reminder.

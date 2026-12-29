@@ -34,6 +34,7 @@ Deno.test("scheduler HTTP handler delivers privately, idempotently, and reports 
   let needsReview = false
   let loseReceipt = false
   let revokeOnSave = false
+  let removeCopyOnSave = false
   const sent: Array<Record<string, unknown>> = []
   const env: Record<string, string> = {
     SUPABASE_URL: "https://farmrx-test.supabase.invalid",
@@ -85,6 +86,7 @@ Deno.test("scheduler HTTP handler delivers privately, idempotently, and reports 
       if ("pending_copy" in payload) pending = payload.pending_copy
       if (payload.review_needed) needsReview = true
       if (payload.pending_copy && revokeOnSave) current = null
+      if (payload.pending_copy && removeCopyOnSave && current) current = { ...current, approved_emails: [] }
       return row({ id: deliveryId })
     }
     if (pathname.endsWith("/functions/v1/send-push")) return row({ sent: 0, failed: 0 })
@@ -118,6 +120,12 @@ Deno.test("scheduler HTTP handler delivers privately, idempotently, and reports 
     assert((await schedule()).status === 200 && Number(providerCalls) === 1, "Revocation after saving the copy must still prevent dispatch.")
     revokeOnSave = false
     pending = null
+    claimAvailable = true
+    current = { ...candidate, approved_emails: ["remove-before-send@example.com"] }
+    removeCopyOnSave = true
+    assert((await schedule()).status === 503 && needsReview && Number(providerCalls) === 1, "A copy removed at the last check must stop the entire provider request.")
+    removeCopyOnSave = false
+    needsReview = false
     claimAvailable = true
     current = { ...candidate, access_epoch: 8 }
     const stale = await schedule()
