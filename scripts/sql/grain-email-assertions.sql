@@ -1,6 +1,7 @@
 -- Disposable Farm Rx backend assertions for grain email candidates and leases.
 -- Run after all migrations on a fresh local database. No live project is used.
 \set ON_ERROR_STOP on
+begin;
 \set OWN '''00000000-0000-4000-8000-00000000ea01'''
 \set WRK '''00000000-0000-4000-8000-00000000ea02'''
 \set EMPTY '''00000000-0000-4000-8000-00000000ea03'''
@@ -71,6 +72,9 @@ begin
     then raise exception 'anonymous can call grain email candidates'; end if;
   if has_function_privilege('authenticated','public.claim_grain_email(uuid,text,uuid,bigint)','EXECUTE')
     then raise exception 'authenticated can claim email leases'; end if;
+  if has_column_privilege('service_role','public.grain_email_deliveries','first_attempt_at','UPDATE')
+    or not has_column_privilege('service_role','public.grain_email_deliveries','sent_at','UPDATE')
+    then raise exception 'receipt updates must be limited to sent_at'; end if;
   if not has_function_privilege('service_role','public.claim_grain_email(uuid,text,uuid,bigint)','EXECUTE')
     then raise exception 'service role cannot claim email leases'; end if;
   if (select relrowsecurity from pg_catalog.pg_class where oid='public.grain_email_deliveries'::regclass) is not true
@@ -120,6 +124,16 @@ begin
     then raise exception 'a completed email was claimable twice'; end if;
   if exists(select 1 from public.grain_email_candidates(null,'marketing_price_target',null,v_now)
     where event_key=v_key) then raise exception 'a completed candidate was returned to the batch'; end if;
+  -- A whole batch of completed reports must leave only the next unsent report.
+  insert into public.usda_report_dates(report_name,report_date)
+    select 'Batch report '||n, v_today from generate_series(1,21) n;
+  insert into public.grain_email_deliveries(farm_id,event_key,owner_id,access_epoch,sent_at)
+    select farm_id,event_key,owner_id,access_epoch,v_now from public.grain_email_candidates(null,'usda_report',null,v_now)
+    where report_name like 'Batch report %';
+  if (select count(*) from public.grain_email_candidates(null,'usda_report',null,v_now))<>1
+    or not exists(select 1 from public.grain_email_candidates(null,'usda_report',null,v_now)
+      where report_name='Fixture USDA Report')
+    then raise exception 'completed emails crowded out a pending batch'; end if;
   select * into v_expired from public.claim_grain_email(v_candidate.farm_id,'expired-fixture',
     v_candidate.owner_id,v_candidate.access_epoch);
   update public.grain_email_deliveries set first_attempt_at=now()-interval '23 hours 1 second',
@@ -196,3 +210,4 @@ begin
   raise notice 'GRAIN_EMAIL_DISPOSABLE_PASS';
 end;
 $$;
+rollback;

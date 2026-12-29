@@ -22,8 +22,8 @@ create table public.grain_email_deliveries (
 );
 create index grain_email_deliveries_claimed_at_idx on public.grain_email_deliveries(claimed_at);
 alter table public.grain_email_deliveries enable row level security;
-revoke all on public.grain_email_deliveries from public, anon, authenticated;
-grant select, insert, update on public.grain_email_deliveries to service_role;
+revoke all on public.grain_email_deliveries from public, anon, authenticated, service_role;
+grant select, update (sent_at) on public.grain_email_deliveries to service_role;
 
 -- Keep legacy recipient lists disabled until the current owner saves them.
 alter table public.grain_alert_settings
@@ -110,6 +110,8 @@ as $function$
     join public.commodities c on c.id=t.commodity_id
     where t.deadline in(f.today,f.today+7)
   ),
+  -- The gateway's manual and per-commodity slices both read public.cash_bids
+  -- (latest_cash_bids_per_commodity in 20260920160000). SQL needs no page cap.
   plan_prices as (
     select f.farm_id,f.owner_id,f.access_epoch,'price_target'::text as kind,
       t.id as source_id,b.id as observation_id,
@@ -206,10 +208,14 @@ as $function$
   left join public.grain_alert_settings settings on settings.farm_id=c.farm_id
   left join public.grain_email_deliveries d on d.farm_id=c.farm_id and d.event_key=c.event_key
   where (p_kind is null or c.kind=p_kind) and (p_source_id is null or c.source_id=p_source_id)
-    and (p_farm_id is not null or d.id is null or (
-      d.sent_at is null and d.owner_id=c.owner_id and d.access_epoch=c.access_epoch
-      and d.claimed_at<=p_now-interval '2 minutes' and d.first_attempt_at>p_now-interval '23 hours'
-    ))
+    and case
+      -- The final check for a single farm must see its own lease.
+      when p_farm_id is not null then true
+      when d.id is null then true
+      when d.sent_at is not null then false
+      else d.owner_id=c.owner_id and d.access_epoch=c.access_epoch
+        and d.claimed_at<=p_now-interval '2 minutes' and d.first_attempt_at>p_now-interval '23 hours'
+    end
   order by d.claimed_at nulls first, c.farm_id, c.event_key
 $function$;
 revoke all on function public.grain_email_candidates(uuid,text,uuid,timestamptz) from public,anon,authenticated;
