@@ -122,7 +122,7 @@ function readDeal(form: DealForm, lines: RentDeal['lines']): RentDeal | null {
 function AmountField({ label, value, error, onChange }: { label: string; value: string; error: string | false; onChange: (text: string) => void }) {
   const id = useId()
   return <div className="rent-deal-field">
-    <label>{label}<input inputMode="decimal" autoComplete="off" value={value} aria-invalid={Boolean(error && value)} aria-describedby={error ? id : undefined} onChange={(e) => onChange(e.target.value)} /></label>
+    <label>{label}<input inputMode="decimal" autoComplete="off" value={value} aria-invalid={Boolean(error)} aria-describedby={error ? id : undefined} onChange={(e) => onChange(e.target.value)} /></label>
     {error && <p id={id} className={value ? 'rent-deal-error' : ''}>{error}</p>}
   </div>
 }

@@ -88,6 +88,7 @@ export function EquipmentPage({
   const params = new URLSearchParams(useLocation().search);
   const navigate = useNavigate();
   const selected = params.get("machine");
+  const [serviceWarning, setServiceWarning] = useState<string | null>(null);
   const addMachine = () => navigate("/equipment?new=1");
   const showMachines = () => navigate("/equipment", { replace: true });
   const [lastReceiptId, setLastReceiptId] = useState<string | null>(null);
@@ -125,6 +126,7 @@ export function EquipmentPage({
       </header>
       <Notice error={error} />
       <SaveReceipt state={receipt} />
+      {!current && !adding && <Notice error={serviceWarning} />}
       <NeedsAttentionList module="equipment_tasks" queueKey={attentionQueueKey} onChanged={reload} />
       {adding && (
         <EquipmentForm
@@ -144,7 +146,8 @@ export function EquipmentPage({
           workspace={workspace}
           equipment={current}
           serviceId={params.get("service")}
-          close={(receiptId) => {
+          close={(receiptId, warning) => {
+            setServiceWarning(warning ?? null);
             if (receiptId) setLastReceiptId(receiptId);
             showMachines();
             void reload();
@@ -408,7 +411,7 @@ function EquipmentDetail({
   workspace: EquipmentTasksWorkspace;
   equipment: Equipment;
   serviceId: string | null;
-  close: (receiptId?: string) => void;
+  close: (receiptId?: string, warning?: string) => void;
 }) {
   const access = useOptionalFarmAccess();
   const [editing, setEditing] = useState(false);
@@ -537,9 +540,10 @@ function EquipmentDetail({
     try {
       const f = new FormData(e.currentTarget);
       const intervalId = String(f.get("interval")) || null;
+      const logId = crypto.randomUUID();
       try {
         await repository.addServiceLogEntry({
-          id: crypto.randomUUID(),
+          id: logId,
           equipment_id: equipment.id,
           service_date: String(f.get("date")),
           work_performed: String(f.get("work")).trim(),
@@ -583,12 +587,10 @@ function EquipmentDetail({
             expected_updated_at: task.updated_at,
           });
       } catch {
-        setError(
-          "The service was logged. One open service task card could not be closed automatically — you can mark it done on the Tasks board.",
-        );
+        close(logId, "The service was logged. Check the Tasks board for service tasks that still need to be marked done.");
         return;
       }
-      close();
+      close(logId);
     } finally {
       equipmentLock.current.release();
     }
