@@ -432,15 +432,16 @@ export function ProfitabilityPage() {
     const commodity = workspace.fields.commodities.find((item) => item.id === startCommodityId) ?? workspace.fields.commodities[0];
     const kind = farmdocCropKind(commodity?.crop_family ?? commodity?.name ?? "");
     const cropYear = budgetYearToPlan();
-    const enteredYield = Number(startYield);
-    const enteredPrice = Number(startPrice);
+    const enteredYield = budgetDecimal(startYield, 12, 4);
+    const enteredPrice = budgetDecimal(startPrice, 12, 6);
+    const validInputs = enteredYield > 0 && enteredPrice > 0;
     const createBlank = () => {
       if (!commodity) {
         setError("Add a crop in Fields before starting a budget.");
         return;
       }
       const at = new Date().toISOString();
-      if (enteredYield <= 0 || enteredPrice <= 0) {
+      if (!validInputs) {
         setError("Enter your expected yield and price to start a blank budget.");
         return;
       }
@@ -500,7 +501,7 @@ export function ProfitabilityPage() {
           </label>
         </div>
         <div className="budget-start-actions">
-          <button className="primary-action" type="button" disabled={!commodity || enteredYield <= 0 || enteredPrice <= 0 || !durabilityAvailable} onClick={createBlank}>Start with my numbers</button>
+          <button className="primary-action" type="button" disabled={!commodity || !validInputs || !durabilityAvailable} onClick={createBlank}>Start with my numbers</button>
           {kind && <button className="secondary-action" type="button" disabled={!durabilityAvailable} onClick={() => createPreset(presetBudget(workspace.fields.farm.id, commodity!, 2027, `2027 ${commodity!.name} — U of I central high-productivity`, ILLINOIS_2027[kind], "U of I 2027"))}>Start from U of I's 2027 estimate</button>}
           {kind && <button className="secondary-action" type="button" disabled={!durabilityAvailable} onClick={() => createPreset(presetBudget(workspace.fields.farm.id, commodity!, 2027, `2027 ${commodity!.name} — Purdue average-soil`, PURDUE_2027[kind], "Purdue 2027"))}>Start from Purdue's 2027 estimate</button>}
         </div>
@@ -2154,6 +2155,7 @@ export function BudgetInputCostBuilder({
   const [pounds, setPounds] = useState("");
 
   const calculation = () => {
+    if (!price.trim() || (kind === "fertilizer" && !pounds.trim())) return null;
     try {
       if (kind === "seed") {
         const input = {
@@ -2207,7 +2209,10 @@ export function BudgetInputCostBuilder({
       <div className="cost-add-row">
         <label>
           Input type
-          <select aria-label="Input type" value={kind} onChange={(event) => setKind(event.target.value as typeof kind)}>
+          <select aria-label="Input type" value={kind} onChange={(event) => {
+            setKind(event.target.value as typeof kind);
+            setPrice("");
+          }}>
             <option value="seed">Seed by bag</option>
             <option value="fertilizer">Fertilizer by ton</option>
             <option value="chemical">Whole chemical program per acre</option>
