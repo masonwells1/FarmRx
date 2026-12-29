@@ -4057,7 +4057,7 @@ export function ContractEntry({
   // Controlled, so a problem with a field inside it (a delivery date, the premium) can open it to show
   // that field rather than reporting a box the farmer cannot see.
   const [detailsOpen, setDetailsOpen] = useState(!!initialOffer);
-  const pendingContractId = useRef<string | null>(null);
+  const pendingContract = useRef<GrainContract | null>(null);
   const submitLock = useRef(createSubmitLock());
   const contracted = directSaleBushels(workspace, scope) + scopeRows(workspace.grain_contracts, scope).reduce((sum, item) => sum + item.bushels, 0);
   const pending = pendingFirmOfferBushels(workspace, scope);
@@ -4081,7 +4081,8 @@ export function ContractEntry({
     event.preventDefault();
     if (isSaving || submitting || !submitLock.current.acquire()) return;
     try {
-      const timestamp = new Date().toISOString();
+      const previous = pendingContract.current;
+      const timestamp = previous?.created_at ?? new Date().toISOString();
       const draft: Omit<GrainContract, "id"> = {
       ...scope,
       contract_type: type,
@@ -4135,7 +4136,7 @@ export function ContractEntry({
       }
       setSubmitting(true);
       // A lost response must retry the same sale. Only a confirmed save starts another.
-      const contractId = pendingContractId.current ??= services.createGrainId();
+      const contractId = previous?.id ?? services.createGrainId();
       const contract: GrainContract = {
         ...draft,
         id: contractId,
@@ -4143,13 +4144,18 @@ export function ContractEntry({
           ? offerToContract(initialOffer, contractId, timestamp, workspace.fields.farm.time_zone).notes
           : null,
       };
+      if (previous && (Object.keys(contract) as (keyof GrainContract)[]).some(key => previous[key] !== contract[key])) {
+        setError("Check Contracts for the earlier sale before changing it. Retry with the original terms, or reload after checking.");
+        return;
+      }
+      pendingContract.current = contract;
       onReceipt(contract.id);
       if (onFilled) await onFilled(contract);
       else {
         await services.grainRepository.saveContract(contract);
         await onSaved();
       }
-      pendingContractId.current = null;
+      pendingContract.current = null;
       // Buyer and type stay for the next sale to the same buyer; the delivery window does not, so it can never ride along hidden.
       if (!initialOffer) {
         setBushelCount("");
