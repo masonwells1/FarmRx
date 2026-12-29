@@ -112,7 +112,7 @@ function rowsOf(body: unknown): { shape: MarsParseResult['shape']; rows: Row[] }
 }
 
 /** A stated range is kept as its midpoint with the range written into the note; a single value is kept as is. */
-function rangeOrValue(row: Row, single: readonly string[], low: string, high: string, label: 'basis' | 'price') {
+function rangeOrValue(row: Row, single: readonly string[], low: string, high: string, label: 'basis' | 'price'): { value: number | null; note: string | null; error?: string } {
   const present = (key: string) => row[key] !== undefined && row[key] !== null && row[key] !== ''
   const keys = [...single, low, high].filter(present)
   const values: number[] = []

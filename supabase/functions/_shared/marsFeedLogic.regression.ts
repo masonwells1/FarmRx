@@ -48,6 +48,8 @@ assert(reasons({ price_unit: 'CWT' }).join() === 'unsupported_unit', 'Per-hundre
 assert(reasons({ basis_min: -35, basis_max: 35 }).join() === 'basis_implausible', 'A single bid must not mask impossible range endpoints.')
 assert(reasons({ price_min: 'bad' }).join() === 'price_malformed', 'A cash price cannot hide invalid range data.')
 assert(parseMarsReport([row({ price_min: 4, price_max: 4.20 })], { reportId }).observations[0]?.cash_price === 4.12, 'Keep the reported price when a valid range is also present.')
+const aliases = parseMarsReport([row({ price: 4, cash_price: 6 })], { reportId }).observations[0]
+assert(aliases?.cash_price === 4 && aliases.source_note === null, 'Alternate price columns must not become a range.')
 assert(reasons({ basis: undefined, basis_min: -35, basis_max: 35 }).join() === 'basis_implausible', 'A midpoint must not hide implausible basis endpoints.')
 assert(reasons({ price: undefined, price_min: -2, price_max: 10 }).join() === 'price_implausible', 'A midpoint must not hide an impossible price.')
 assert(reasons({ class: 'Yellow', price_unit: 'BU', basis: undefined, basis_min: -3, basis_max: 3, price: undefined, price_min: 0, price_max: 50 }).length === 0, 'Valid per-bushel endpoints must survive the range checks.')
