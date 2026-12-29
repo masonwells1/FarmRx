@@ -164,7 +164,8 @@ test('@harvest-ridge-canonical-hr4 bin-out changes only the selected bin', async
 
 test('@harvest-ridge-canonical-hr5 delivery changes only the assigned contract', async ({ page }) => {
   const requests = phaseRequests({ rpcs: ['record_grain_contract_delivery'] }); const { external, writes } = await fence(page, requests); await signIn(page); await page.goto('/grain/contracts')
-  const contract = contractActions(page, 'HR-2027-001'); await expect(contract.getByText('Recording a delivery does not remove grain from a bin.')).toBeVisible(); await contract.getByLabel('Delivered bushels').fill('5000'); await id(page, ids.delivery); await contract.getByRole('button', { name: 'Record delivery' }).click()
+  await expect(page.locator('tr.contract-actions-row').first().getByText('Recording a delivery does not remove grain from a bin.')).toBeVisible()
+  const contract = contractActions(page, 'HR-2027-001'); await contract.getByLabel('Delivered bushels').fill('5000'); await id(page, ids.delivery); await contract.getByRole('button', { name: 'Record delivery' }).click()
   await expect(contractDelivered(page, 'HR-2027-001')).toHaveText(/^5,000 bu delivered\s*0 bu left$/); await replay(page, writes, 'delivery', ids.delivery); await page.goto('/grain/storage'); await expect(page.locator('article.bin-card').filter({ hasText: 'Harvest Ridge Main Bin' })).toContainText('25,000 bu')
   expect(requests.observedTargetMutationRpcs).toEqual(['record_grain_contract_delivery', 'record_grain_contract_delivery']); assertFence(requests, external)
 })
@@ -176,7 +177,7 @@ async function noOverflow(page: Page, label: string) {
 
 test('@harvest-ridge-canonical-phone phone Grain, Storage, and Contracts remain readable and read-only', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 }); const requests = phaseRequests(); const { external } = await fence(page, requests); await signIn(page)
-  await page.getByRole('navigation').getByRole('button', { name: 'More' }).click(); await page.getByRole('link', { name: 'Grain' }).click(); await page.locator('article.position-card').first().getByRole('button', { name: 'More details' }).click(); await expect(page.getByText('Harvest reconciliation')).toBeVisible(); await expect(page.locator('.grain-reconciliation p').first()).toContainText('Harvest actuals: 27,600 bu · Grain actual production: 27,600 bu'); await noOverflow(page, 'Grain')
+  await page.getByRole('navigation').getByRole('link', { name: 'Grain', exact: true }).click(); await page.locator('article.position-card').first().getByRole('button', { name: 'More details' }).click(); await expect(page.getByText('Harvest reconciliation')).toBeVisible(); await expect(page.locator('.grain-reconciliation p').first()).toContainText('Harvest actuals: 27,600 bu · Grain actual production: 27,600 bu'); await noOverflow(page, 'Grain')
   await page.goto('/grain/storage'); await expect(page.locator('article.bin-card').filter({ hasText: 'Harvest Ridge Main Bin' })).toContainText('25,000 bu'); await expect(page.locator('article.bin-card').filter({ hasText: 'Harvest Ridge Proof Bin' })).toContainText('2,600 bu'); await noOverflow(page, 'Storage')
   await page.goto('/grain/contracts'); await expect(contractDelivered(page, 'HR-2027-001')).toHaveText(/^5,000 bu delivered\s*0 bu left$/); await expect(contractRow(page, 'HR-2027-PROOF-001').locator('td[data-label="Bushels"]')).toHaveText('2,600'); await noOverflow(page, 'Contracts')
   expect(requests.observedTargetMutationRpcs).toEqual([]); expect(requests.observedTargetMutationPaths).toEqual([]); assertFence(requests, external)

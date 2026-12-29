@@ -1424,8 +1424,9 @@ function BudgetControls({
   durabilityAvailable: boolean;
 }) {
   const [copyFrom, setCopyFrom] = useState("");
-  const update = (patch: Partial<CropBudget>) =>
-    onSave({ ...budget, ...patch });
+  const update = <K extends keyof CropBudget>(key: K, value: CropBudget[K]) => {
+    if (value !== budget[key]) onSave({ ...budget, [key]: value });
+  };
   return (
     <section className="budget-controls profitability-card">
       <label>
@@ -1448,7 +1449,7 @@ function BudgetControls({
           defaultValue={budget.name}
           onBlur={(event) =>
             event.target.value.trim() &&
-            update({ name: event.target.value.trim() })
+            update("name", event.target.value.trim())
           }
         />
       </label>
@@ -1460,7 +1461,7 @@ function BudgetControls({
           inputMode="numeric"
           onBlur={(event) => {
             const value = Number(event.target.value);
-            if (Number.isInteger(value)) update({ crop_year: value });
+            if (Number.isInteger(value)) update("crop_year", value);
           }}
         />
       </label>
@@ -1468,7 +1469,7 @@ function BudgetControls({
         Commodity
         <select
           value={budget.commodity_id}
-          onChange={(event) => update({ commodity_id: event.target.value })}
+          onChange={(event) => update("commodity_id", event.target.value)}
         >
           {workspace.fields.commodities.map((commodity) => (
             <option key={commodity.id} value={commodity.id}>
@@ -1485,7 +1486,7 @@ function BudgetControls({
           inputMode="decimal"
           onBlur={(event) => {
             const value = Number(event.target.value);
-            if (value > 0) update({ expected_yield_per_acre: value });
+            if (value > 0) update("expected_yield_per_acre", value);
           }}
         />
       </label>
@@ -1497,7 +1498,7 @@ function BudgetControls({
           inputMode="decimal"
           onBlur={(event) => {
             const value = Number(event.target.value);
-            if (value > 0) update({ expected_price_per_bushel: value });
+            if (value > 0) update("expected_price_per_bushel", value);
           }}
         />
       </label>

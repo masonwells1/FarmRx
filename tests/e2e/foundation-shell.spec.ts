@@ -1894,6 +1894,10 @@ test('Budget costs reject missing amounts and protect adjacent edits during a sa
     await fulfillJson(route, line)
   })
   await page.goto('/profitability/budgets')
+  await page.getByLabel('Budget name', { exact: true }).press('Tab')
+  await expect(page.getByLabel('Crop year', { exact: true })).toBeFocused()
+  await page.getByLabel('Expected yield (bu/ac)', { exact: true }).press('Tab')
+  await expect(page.getByLabel('Expected price ($/bu)', { exact: true })).toBeFocused()
   const amount = page.getByLabel('Seed dollars per acre')
   for (const invalid of ['', '  ', '-1', 'Infinity', 'oops', '0.00001', '10000000000']) {
     await amount.fill(invalid)
