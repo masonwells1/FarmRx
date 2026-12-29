@@ -2,7 +2,7 @@ import { useEffect, useState, useRef } from 'react'
 import type { CropBudget, BudgetCostLine } from '../data/profitability'
 import type { GrainServices, GrainWorkspace, PositionScope } from '../data/grain'
 import { sameScope } from '../data/grain'
-import type { MarketingPlanTarget } from '../data/grain'
+import type { MarketingPlanSettings, MarketingPlanTarget } from '../data/grain'
 import { marketingBudget, missingMarketingCosts } from '../data/marketingBudget'
 import { productionCost, planShare } from '../data/cropTargets'
 import { calculateCurrentMarketingPosition } from '../data/currentMarketingPosition'
@@ -34,6 +34,7 @@ export function MarketingPlanBuilder({
   scope,
   budgetId,
   saleLimit,
+  onChecksSaved,
   onSaved,
 }: {
   workspace: GrainWorkspace
@@ -41,6 +42,7 @@ export function MarketingPlanBuilder({
   scope: PositionScope
   budgetId?: string | null
   saleLimit: number | null
+  onChecksSaved: (row: MarketingPlanSettings) => void
   onSaved: () => Promise<void>
 }) {
   const [budgetData, setBudgetData] = useState<BudgetData>(null)
@@ -188,6 +190,7 @@ export function MarketingPlanBuilder({
   }
   async function persistChecks() {
     const result = await services.grainRepository.saveMarketingPlanSettings(scope, checks, savedChecks?.updated_at ?? null)
+    onChecksSaved(result)
     setSavedChecks(result)
     setTiming(result.timing_by_month)
   }

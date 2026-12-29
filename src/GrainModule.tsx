@@ -1245,6 +1245,11 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
               scope={selectedScope}
               budgetId={budgetPlanId}
               saleLimit={saleLimits[scopeKey(selectedScope)] ?? null}
+              onChecksSaved={saved => setWorkspace(current => {
+                if (!current || current.fields.farm.id !== saved.farm_id) return current;
+                const otherCrops = (current.marketing_plan_settings ?? []).filter(row => !sameScope(row, saved));
+                return { ...current, marketing_plan_settings: [...otherCrops, saved] };
+              })}
               onSaved={refresh}
             />}
             {!canWriteSettings && <p className="panel-note plan-read-only">{READ_ONLY_GRAIN}</p>}
