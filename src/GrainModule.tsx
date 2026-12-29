@@ -136,11 +136,6 @@ export function buildProductionSaveInput(estimate: ProductionEstimate, aphValue:
   return { ...estimate, aph_yield: typedAmount(aphValue) ?? Number.NaN, actual_bushels: actualOverride ?? (actualValue.trim() === "" ? null : typedAmount(actualValue) ?? Number.NaN), drives_math };
 }
 
-/** Harvest reconciliation changes only the persisted Grain actual and its math basis. */
-export function buildHarvestReconciliationInput(estimate: ProductionEstimate, harvestActual: number): ProductionEstimate {
-  return { ...estimate, actual_bushels: harvestActual, drives_math: "actual" };
-}
-
 /** A bin with active lots may only offer those commodities; an empty bin offers every commodity. */
 export function movementCommodityOptions<T extends { id: string }>(commodities: T[], inventory: BinInventory | undefined, transactions: BinTransaction[]) {
   const activeCommodityIds = activeBinCommodityIds(inventory, transactions);
@@ -637,7 +632,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
             const stamp = new Date().toISOString();
             void Promise.all(ruleEvaluation.firedRuleIds.map((id) => {
               const rule = data.marketing_alert_rules.find((item) => item.id === id);
-              return rule ? verifyGrainAlertOperationContext(alertOperationContext).then(() => services.grainRepository.saveMarketingAlertRule({ ...rule, last_triggered_at: stamp, updated_at: stamp })) : Promise.resolve();
+              return rule ? verifyGrainAlertOperationContext(alertOperationContext).then(() => services.grainRepository.saveMarketingAlertRule({ ...rule, last_triggered_at: stamp })) : Promise.resolve();
             })).finally(() => refreshWriteLock.current.release());
           }
           return requestOwnerAlertDelivery(nextAlerts, data.fields.farm.id, alertOperationContext);
@@ -1588,7 +1583,6 @@ export function MarketingAlerts({
       await services.grainRepository.saveMarketingAlertRule({
         ...rule,
         active: !rule.active,
-        updated_at: new Date().toISOString(),
       });
       setError("");
       await onSaved();
@@ -1934,7 +1928,6 @@ export function FirmOffers({
         ...offer,
         status: "canceled",
         filled_contract_id: null,
-        updated_at: new Date().toISOString(),
       });
       setError("");
       await onSaved();
@@ -2357,7 +2350,7 @@ function FirmOfferForm({
         status: offer?.status ?? "open",
         filled_contract_id: offer?.filled_contract_id ?? null,
         created_at: offer?.created_at ?? timestamp,
-        updated_at: timestamp,
+        updated_at: offer?.updated_at ?? timestamp,
       };
       // Form-only checks on top of the database's own rules: a $0 price and a past expiry are almost always typing slips.
       // An expiry date the farmer did not change is left alone, so an old offer's note can still be edited, and a leftover
@@ -2606,7 +2599,7 @@ function AlertRuleForm({
         active: rule?.active ?? true,
         last_triggered_at: rule?.last_triggered_at ?? null,
         created_at: rule?.created_at ?? timestamp,
-        updated_at: timestamp,
+        updated_at: rule?.updated_at ?? timestamp,
       };
       // The form skips the browser's own English bubbles (noValidate), so a blank or out-of-range number is said here.
       const errors = validateMarketingAlertRule(next);
@@ -2798,7 +2791,7 @@ function AlertEmailSettings({
     const settings: GrainAlertSettings = {
       farm_id: workspace.fields.farm.id,
       alert_emails: addresses,
-      updated_at: new Date().toISOString(),
+      updated_at: workspace.grain_alert_settings?.updated_at ?? new Date().toISOString(),
     };
     // Checked here too, so an address typed offline is refused now instead of failing later on replay.
     const problems = validateAlertEmails(addresses);
@@ -5000,7 +4993,7 @@ function BinForm({
         moisture_pct: moisture.trim() === "" ? null : Number(moisture),
         moisture_checked_on: checkedOn || null,
         created_at: bin?.created_at ?? timestamp,
-        updated_at: timestamp,
+        updated_at: bin?.updated_at ?? timestamp,
       };
       const errors = validateGrainBin(next, planDateFor(new Date(), workspace.fields.farm.time_zone));
       if (errors.length) {

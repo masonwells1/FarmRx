@@ -21,7 +21,8 @@ const wrongDirectMethod = exactDirect.observe('POST', 'http://127.0.0.1:55321/re
 assert.equal(wrongDirectMethod.kind, 'unexpected-non-read')
 assert.equal(wrongDirectMethod.block, true)
 
-for (const statusRpc of ['program_due_generation_status', 'service_due_generation_status']) {
+const reads = ['program_due_generation_status', 'service_due_generation_status', 'get_removed_farm_access_epoch', 'latest_cash_bids_per_commodity']
+for (const statusRpc of reads) {
   const status = immediateRpc.observe('POST', `http://127.0.0.1:55321/rest/v1/rpc/${statusRpc}`)
   assert.equal(status.kind, 'read-only-rpc')
   assert.equal(status.block, false)
@@ -52,9 +53,11 @@ assert.equal(wrongMethod.observe('POST', 'http://127.0.0.1:55321/rest/v1/rpc/gen
 for (const method of ['GET', 'PATCH', 'DELETE']) {
   const nonPostReadName = createSeasonRequestClassifier({ blockUnexpectedNonReadRequests: true })
   nonPostReadName.observe('POST', 'http://127.0.0.1:55321/auth/v1/token?grant_type=password')
-  const result = nonPostReadName.observe(method, 'http://127.0.0.1:55321/rest/v1/rpc/can_access_farm')
-  assert.equal(result.kind, 'unexpected-rpc')
-  assert.equal(result.block, true)
+  for (const name of ['can_access_farm', ...reads]) {
+    const result = nonPostReadName.observe(method, 'http://127.0.0.1:55321/rest/v1/rpc/' + name)
+    assert.equal(result.kind, 'unexpected-rpc')
+    assert.equal(result.block, true)
+  }
 }
 
 console.log('SEASON_REQUEST_CLASSIFIER_REGRESSION_PASS')

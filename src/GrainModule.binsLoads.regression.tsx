@@ -1,6 +1,7 @@
 import { Window } from 'happy-dom'
 import React, { createElement, useState } from 'react'
 import { act } from 'react'
+import { change, flush } from './grainTestControls'
 import { MemoryRouter } from 'react-router'
 import { Basis, Bins, displayBushels, LoadsTab, movementSourceLabel } from './GrainModule'
 import { ConfirmDialogHost } from './components/ConfirmDialog'
@@ -89,7 +90,6 @@ const win = new Window({ url: 'http://farmrx.test/grain' })
 Object.assign(globalThis, { React, window: win, document: win.document, HTMLElement: win.HTMLElement, HTMLInputElement: win.HTMLInputElement, Node: win.Node, Event: win.Event, InputEvent: win.InputEvent, MouseEvent: win.MouseEvent, IS_REACT_ACT_ENVIRONMENT: true })
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: win.navigator })
 const { createRoot } = await import('react-dom/client')
-const flush = async () => { await Promise.resolve(); await new Promise<void>((resolve) => setTimeout(resolve, 0)) }
 const openDialog = () => document.querySelector('[role="dialog"]') as HTMLElement | null
 function dialogButton(text: string) { const found = [...document.querySelectorAll('[role="dialog"] button')].find((item) => item.textContent === text) as HTMLButtonElement | undefined; assert(found, `Dialog button ${text} did not render.`); return found }
 function control(container: HTMLElement, label: string, scope = 'label') {
@@ -97,15 +97,6 @@ function control(container: HTMLElement, label: string, scope = 'label') {
   const element = row?.querySelector('input,select') as HTMLInputElement | HTMLSelectElement | null
   assert(element, `Missing ${label} control.`)
   return element
-}
-async function change(element: HTMLInputElement | HTMLSelectElement, value: string) {
-  await act(async () => {
-    const prototype = element instanceof win.HTMLSelectElement ? win.HTMLSelectElement.prototype : win.HTMLInputElement.prototype
-    Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(element, value)
-    element.dispatchEvent(new Event('change', { bubbles: true }))
-    element.dispatchEvent(new (win.InputEvent ?? win.Event)('input', { bubbles: true }) as unknown as Event)
-    await flush()
-  })
 }
 function button(container: ParentNode, text: string) {
   const found = [...container.querySelectorAll('button')].find((item) => item.textContent === text) as HTMLButtonElement | undefined
@@ -163,7 +154,7 @@ try {
   const bravoForm = cardFor('Bravo bin').querySelector('form.bin-form') as HTMLFormElement
   assert((control(bravoForm, 'Location name') as HTMLInputElement).value === 'North yard', 'Add then Edit shows the edited bin, not the blank Add values.')
   await act(async () => { bravoForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await flush() })
-  assert(savedBins.length === 1 && savedBins[0]!.id === binB.id && savedBins[0]!.name === 'Bravo bin' && savedBins[0]!.capacity_bu === 25_000 && savedBins[0]!.location_name === 'North yard', `The save carries Bravo's id with Bravo's values: ${JSON.stringify(savedBins[0])}`)
+  assert(savedBins.length === 1 && savedBins[0]!.id === binB.id && savedBins[0]!.updated_at === binB.updated_at && savedBins[0]!.name === 'Bravo bin' && savedBins[0]!.capacity_bu === 25_000 && savedBins[0]!.location_name === 'North yard', `The save carries Bravo's id with Bravo's values: ${JSON.stringify(savedBins[0])}`)
   // ---- Bins: the movement form has its own button (B10), and the empty bin's text (B41, B25).
   const bravo = cardFor('Bravo bin')
   assert((bravo.querySelector('.bin-move') as HTMLElement).hidden, 'The movement form waits behind its own button.')
@@ -455,7 +446,8 @@ try {
   await click([...container.querySelectorAll('fieldset.load-destination label')].find((label) => label.textContent?.includes('Against a contract'))!.querySelector('input') as HTMLInputElement)
   const exactSelect = control(container, 'Contract', 'fieldset.load-destination label') as HTMLSelectElement
   const exactOptions = [...exactSelect.options].map((option) => option.textContent)
-  assert(exactOptions.includes('Hilltop Grain · 2026 · delivered in full') && exactOptions.indexOf('Riverside Elevator · 2026 · 100 bu left of 1,000') < exactOptions.indexOf('Hilltop Grain · 2026 · delivered in full'), `The decimal contract reads "delivered in full" and sorts after the open one: ${exactOptions.join(' | ')}`)
+  const openContractIndex = exactOptions.indexOf('Riverside Elevator · 2026 · 100 bu left of 1,000'); const fullContractIndex = exactOptions.indexOf('Hilltop Grain · 2026 · delivered in full')
+  assert(openContractIndex >= 0 && fullContractIndex > openContractIndex, `The decimal contract reads "delivered in full" and sorts after the open one: ${exactOptions.join(' | ')}`)
   await change(exactSelect, exactFill.id)
   assert(container.textContent?.includes('This contract is delivered in full. Saving will ask before recording more.'), 'The chosen decimal contract says it is delivered in full, not "0.00 bu left".')
 

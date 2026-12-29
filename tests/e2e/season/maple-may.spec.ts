@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { signInMapleOwner } from './maple-shared'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createSeasonRequestClassifier } from './season-request-classifier'
@@ -7,7 +8,6 @@ import { seasonLoopbackOrigin, seasonLoopbackPort } from './season-loopback-port
 const manifest = JSON.parse(readFileSync(resolve('tests/season/season-2027.manifest.json'), 'utf8')) as { fixtures: Array<{ label: string; uuid: string }> }
 const fixtures = new Map(manifest.fixtures.map(({ label, uuid }) => [label, uuid]))
 const fixture = (label: string) => { const id = fixtures.get(label); if (!id) throw new Error(`Missing season fixture: ${label}`); return id }
-const ownerEmail = 'maple.owner@farmrx.local.test'
 const fixedInstant = new Date('2027-05-20T10:15:00-05:00')
 const draftId = fixture('Maple draft application record')
 const operationId = '27ff0000-0000-4000-8000-000000000005'
@@ -55,17 +55,10 @@ async function installDeterminismAndFence(page: Page, requests: ReturnType<typeo
   return forbidden
 }
 
-async function signIn(page: Page) {
-  const password = process.env.FARMRX_SEASON_OWNER_PASSWORD
-  if (!password) throw new Error('FARMRX_SEASON_OWNER_PASSWORD is required for the local synthetic owner.')
-  await page.goto('/fields'); await page.getByLabel('Email address').fill(ownerEmail); await page.getByLabel('Password').fill(password)
-  await page.getByRole('button', { name: 'Sign in' }).click(); await expect(page).toHaveURL(/\/fields(?:$|\/)/)
-}
-
 test('@may-write marks the Maple pass applied and exposes its draft Inventory record', async ({ page }) => {
   const requests = createSeasonRequestClassifier({ targetMutationRpcs: ['mark_program_pass_applied'], blockUnexpectedNonReadRequests: true })
   const forbidden = await installDeterminismAndFence(page, requests)
-  await signIn(page)
+  await signInMapleOwner(page)
   await page.evaluate(() => window.__farmRxMayArmManifestIds())
   await page.getByRole('link', { name: 'Programs' }).click()
   await page.getByRole('button', { name: 'Season progress' }).click()
@@ -108,7 +101,7 @@ test('@may-write-phone phone view confirms the applied pass without writing', as
   await page.setViewportSize({ width: 390, height: 844 })
   const requests = createSeasonRequestClassifier({ blockUnexpectedNonReadRequests: true })
   const forbidden = await installDeterminismAndFence(page, requests)
-  await signIn(page); await page.getByRole('navigation').getByRole('button', { name: 'More' }).click(); await page.getByRole('link', { name: 'Programs' }).click(); await page.getByRole('button', { name: 'Season progress' }).click()
+  await signInMapleOwner(page); await page.getByRole('navigation').getByRole('button', { name: 'More' }).click(); await page.getByRole('link', { name: 'Programs' }).click(); await page.getByRole('button', { name: 'Season progress' }).click()
   const pass = page.locator('section.tracker-pass').filter({ hasText: 'Post-emerge synthetic pass' })
   await expect(pass.getByText(/Applied May 20, 2027 · 160 acres/)).toBeVisible(); await expect(pass.getByRole('button', { name: 'Mark applied' })).toHaveCount(0)
   expect(requests.observedTargetMutationRpcs).toEqual([])

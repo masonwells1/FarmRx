@@ -24,6 +24,7 @@ import { FarmSearch } from "./components/FarmSearch";
 import { LazyRouteErrorBoundary } from "./components/LazyRouteErrorBoundary";
 import { GradeRxPage, isGradeRxPilot } from "./GradeRxPage";
 import { createSubmitLock } from "./lib/submitLock";
+import { replayProgramsThenGenerateDueItems } from "./data/programDueItems";
 import { RequireSession } from "./auth/RequireSession";
 import { NotificationsPage, NotificationBell } from "./NotificationsModule";
 import {
@@ -646,7 +647,7 @@ export function installFarmRetryActions(
   if (canReplayFarmModule(latestProfile, "field_log")) setRetryAction("fieldLog", authorizedFarmRetry(latestProfile, "field_log", actions.replayFieldLogQueue));
   if (canReplayFarmModule(latestProfile, "scouting")) setRetryAction("scouting", authorizedFarmRetry(latestProfile, "scouting", actions.replayScoutingQueue));
   if (canReplayFarmModule(latestProfile, "harvest")) setRetryAction("harvest", authorizedFarmRetry(latestProfile, "harvest", actions.replayHarvestQueue));
-  if (canReplayFarmModule(latestProfile, "programs")) setRetryAction("programs", authorizedFarmRetry(latestProfile, "programs", async () => { await actions.replayProgramsQueue(); if (latestProfile.source === "live") await actions.generateDueProgramItems() }));
+  if (canReplayFarmModule(latestProfile, "programs")) setRetryAction("programs", authorizedFarmRetry(latestProfile, "programs", () => replayProgramsThenGenerateDueItems(actions.replayProgramsQueue, latestProfile.source === "live" ? actions.generateDueProgramItems : undefined)));
   if (canReplayFarmModule(latestProfile, "notifications")) setRetryAction("notifications", authorizedFarmRetry(latestProfile, "notifications", actions.replayNotificationsQueue));
   if (actions.replaySoilRxQueue && canReplayFarmModule(latestProfile, "soil_rx")) setRetryAction("soilRx", authorizedFarmRetry(latestProfile, "soil_rx", actions.replaySoilRxQueue));
 }

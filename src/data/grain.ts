@@ -248,8 +248,6 @@ export interface UsdaMarketReport { report_id: string; name: string; geography: 
 /** Mirrors public.usda_report_dates in 20260711222703_module2_grain.sql. */
 export interface UsdaReportDate { id: string; report_name: string; report_date: string; release_at: string | null; source_url: string | null; notes: string | null; created_at: string; updated_at: string }
 
-export interface FuturesQuote { symbol: 'ZC' | 'ZS' | 'ZW'; contract: string; label: string; price: number; crop_year: number; new_crop: boolean; delayed: true; as_of: string }
-export interface MarketDataService { getQuotes(): Promise<FuturesQuote[]> }
 /** LD-1: where the grain on a truck came from. A field origin is grain coming off the combine or
  * the cart; a bin origin is grain coming out of storage. */
 export type LoadOriginKind = 'bin' | 'field'
@@ -874,8 +872,7 @@ export interface GrainRepository {
   saveGrainCarrySettings(settings: GrainCarrySettings): Promise<GrainCarrySettings>
   saveGrainCarryGrid(grid: GrainCarryGrid): Promise<GrainCarryGrid>
 }
-export interface GrainServices { grainRepository: GrainRepository; marketDataService: MarketDataService; profitabilityRepository: ProfitabilityRepository; createGrainId: () => string }
-export interface GrainContext { commodity: Commodity; data: GrainWorkspace }
+export interface GrainServices { grainRepository: GrainRepository; profitabilityRepository: ProfitabilityRepository; createGrainId: () => string }
 
 const finite = (value: number | null) => value === null || Number.isFinite(value)
 export function validateGrainContract(contract: GrainContract, commodityIds: Set<string>): string[] {

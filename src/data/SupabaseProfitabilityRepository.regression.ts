@@ -181,6 +181,10 @@ async function run() {
   gateway.mutate = {}
   gateway.mutate.allocation = (row) => ({ ...row, budget_id: uid(502) })
   await rejects(() => repo.saveAllocation(workspace.allocations[0]), 'An allocation response with a wrong budget must reject.')
+  for (const key of ['expected_yield_override', 'expected_price_override'] as const) {
+    gateway.mutate.allocation = (row) => ({ ...row, [key]: 10 })
+    await rejects(() => repo.saveAllocation(workspace.allocations[0]), 'A reset must reject a response that keeps a ' + key)
+  }
   gateway.mutate = {}
   gateway.mutate.matrix = (rows) => rows.slice(0, rows.length - 1)
   await rejects(() => repo.replaceMatrixSteps(savedBudget.id, workspace.matrix_steps.filter((step) => step.budget_id === savedBudget.id)), 'An incomplete matrix response must reject.')
@@ -199,7 +203,6 @@ async function run() {
   // 7: live failure stays live — no mock fallback exists to fall back to.
   gateway.fail = true; await rejects(() => repo.getWorkspace(), 'Live failure must never become a mock success.'); gateway.fail = false
   // 8: privacy — the sentinel becomes one calm farmer-English denial, and nothing loads.
-  gateway.fail = false
   const originalLoad = gateway.loadWorkspace.bind(gateway)
   gateway.loadWorkspace = async () => { throw new Error('PROFITABILITY_PRIVATE_ACCESS_DENIED') }
   try { await repo.getWorkspace(); assert(false, 'Privacy denial must reject.') } catch (error) { assert(error instanceof Error && /private/i.test(error.message) && !/PROFITABILITY_PRIVATE_ACCESS_DENIED/.test(error.message), 'Privacy denial must be a calm farmer-English message, not the raw sentinel.') }

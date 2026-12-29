@@ -124,7 +124,7 @@ async function fenceNetwork(context: BrowserContext): Promise<NetworkEvidence> {
 }
 
 async function signIn(page: Page, email: string, farm?: string, blocked = false) {
-  await page.goto('/login')
+  await page.goto('/fields')
   await page.getByLabel('Email address').fill(email)
   await page.getByLabel('Password').fill(required('FARMRX_SEASON_OWNER_PASSWORD'))
   const unavailable = page.getByText('We could not reach Farm Rx. Check your signal and try again.', { exact: true })

@@ -32,9 +32,6 @@ export function getModuleSyncStatus(module: SyncModule): SyncState { return stat
 export function subscribeSyncStatus(listener: () => void) { listeners.add(listener); return () => listeners.delete(listener) }
 export function setModuleSyncStatus(module: Module, next: SyncState) { states[module] = next; snapshot = aggregate(); listeners.forEach((listener) => listener()) }
 export function setModuleSyncRetryAction(module: Module, action: (() => void | Promise<unknown>) | null) { if (action) retries[module] = action; else delete retries[module] }
-/** Compatibility for non-queue callers; queues must identify their module. */
-export function setSyncStatus(next: SyncState) { setModuleSyncStatus('fields', next) }
-export function setSyncRetryAction(action: (() => void | Promise<unknown>) | null) { setModuleSyncRetryAction('fields', action) }
 export function getSyncNoticeState(status: SyncState, retryError: string | null): SyncNoticeState {
   return retryError ? { kind: 'retry_failed', message: retryError } : status
 }

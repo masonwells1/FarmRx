@@ -1,6 +1,7 @@
 import { Window } from 'happy-dom'
 import React, { createElement, useState } from 'react'
 import { act } from 'react'
+import { change, flush } from './grainTestControls'
 import { ActualVsPlan, Bins, ContractActions, ContractEntry, deliveryDefaultEstimate, FirstEstimate, lotGapText, NeedsEstimate, planSavedNoticeFor, PlanStatus, planWithoutMonth, PositionCard, READ_ONLY_GRAIN, TargetEditor, UntrackedStoredGrain, upcomingCropMissing } from './GrainModule'
 import { SaveReceipt } from './components/SaveReceipt'
 import { ConfirmDialogHost } from './components/ConfirmDialog'
@@ -37,15 +38,14 @@ const win = new Window({ url: 'http://farmrx.test/grain' })
 Object.assign(globalThis, { React, window: win, document: win.document, HTMLElement: win.HTMLElement, HTMLInputElement: win.HTMLInputElement, Node: win.Node, Event: win.Event, InputEvent: win.InputEvent, MouseEvent: win.MouseEvent, IS_REACT_ACT_ENVIRONMENT: true })
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: win.navigator })
 const { createRoot } = await import('react-dom/client')
-const flush = async () => { await Promise.resolve(); await new Promise<void>((resolve) => setTimeout(resolve, 0)) }
 const openDialog = () => document.querySelector('[role="dialog"]') as HTMLElement | null
 function dialogButton(text: string) { const found = [...document.querySelectorAll('[role="dialog"] button')].find((item) => item.textContent === text) as HTMLButtonElement | undefined; assert(found, `Dialog button ${text} did not render.`); return found }
 const fields = fieldsSeedForRegression(); const assignment = fields.crop_assignments[0]; assignment.harvested_bushels = 1_300
 const estimate: ProductionEstimate = { id: uid(700), farm_id: fields.farm.id, crop_year: assignment.crop_year, commodity_id: assignment.commodity_id, operating_entity_id: null, enterprise_label: null, planted_acres: assignment.planted_acres, aph_yield: 180, expected_bushels: assignment.planted_acres * 180, actual_bushels: null, drives_math: 'projected', notes: null, created_at: stamp, updated_at: stamp }
 const workspace: GrainWorkspace = { fields, production_estimates: [estimate], grain_contracts: [], grain_contract_deliveries: [], grain_loads: [], marketing_plan_targets: [], insurance_units: [], grain_bins: [], bin_inventory: [], bin_transactions: [], cash_bids: [], usda_market_reports: [], usda_report_dates: [], marketing_alert_rules: [], firm_offers: [], grain_alert_settings: null, grain_sale_limits: [], grain_carry_settings: null, grain_carry_grids: [] }
-let createdCalls = 0; const createdEstimates: ProductionEstimate[] = []; let reconciledCalls = 0; let nextId = uid(701); let releaseCreate!: () => void; let releaseReconcile!: () => void
+let createdCalls = 0; const createdEstimates: ProductionEstimate[] = []; let reconciledCalls = 0; const reconciledEstimates: ProductionEstimate[] = []; const reconciledActuals: number[] = []; let nextId = uid(701); let releaseCreate!: () => void; let releaseReconcile!: () => void
 const createGate = new Promise<void>((resolve) => { releaseCreate = resolve }); const reconcileGate = new Promise<void>((resolve) => { releaseReconcile = resolve })
-const repository = { getData: async () => workspace, saveProductionEstimate: async (value: ProductionEstimate) => { createdCalls += 1; createdEstimates.push(structuredClone(value)); setSaveReceipt(value.id, 'saving'); await createGate; setSaveReceipt(value.id, 'saved') }, reconcileHarvestActual: async (value: ProductionEstimate, actual: number) => { reconciledCalls += 1; setSaveReceipt(value.id, 'saving'); await reconcileGate; assert(actual === 1_300, 'Reconciliation must use the Harvest total.'); setSaveReceipt(value.id, 'saved') } }
+const repository = { getData: async () => workspace, saveProductionEstimate: async (value: ProductionEstimate) => { createdCalls += 1; createdEstimates.push(structuredClone(value)); setSaveReceipt(value.id, 'saving'); await createGate; setSaveReceipt(value.id, 'saved') }, reconcileHarvestActual: async (value: ProductionEstimate, actual: number) => { reconciledCalls += 1; reconciledEstimates.push(structuredClone(value)); reconciledActuals.push(actual); setSaveReceipt(value.id, 'saving'); await reconcileGate; assert(actual === 1_300, 'Reconciliation must use the Harvest total.'); setSaveReceipt(value.id, 'saved') } }
 const services = { grainRepository: repository, createGrainId: () => nextId, profitabilityRepository: { getBreakeven: async () => null, getWorkspace: async () => ({ budgets: [], allocations: [] }) } } as unknown as GrainServices
 
 // Each component shows its own receipt; the harnesses add no page-level receipt, so a duplicate would be the component's own.
@@ -88,9 +88,12 @@ try {
   const moreDetails = [...renderedReconcileContainer.querySelectorAll('button')].find((button) => button.textContent === 'More details'); assert(moreDetails, 'GL-3: the position card must offer a More details disclosure.')
   assert(![...renderedReconcileContainer.querySelectorAll('button')].some((button) => button.textContent === 'Use harvest total as Grain actual'), 'GL-3: the card must not lead with the harvest reconciliation action; it belongs behind More details.')
   await act(async () => { moreDetails.dispatchEvent(new MouseEvent('click', { bubbles: true })); await flush() })
+  await change(control(renderedReconcileContainer, 'Expected yield'), '999')
+  await change(control(renderedReconcileContainer, 'Actual bushels'), '40000')
   const reconcile = [...renderedReconcileContainer.querySelectorAll('button')].find((button) => button.textContent === 'Use harvest total as Grain actual'); assert(reconcile, 'Harvest reconciliation action did not render after opening More details.')
   await act(async () => { reconcile.dispatchEvent(new MouseEvent('click', { bubbles: true })); await flush() }); const reconcileDialog = openDialog(); assert(reconciledCalls === 0 && reconcileDialog?.textContent?.includes('Use the harvest total as Grain actual?') && reconcileDialog.textContent.includes('This changes Grain actual only; it does not change bins.'), 'The in-app dialog must show the exact farmer confirmation text before any reconciliation call.'); await click(dialogButton('Go back')); assert(reconciledCalls === 0 && openDialog() === null, 'Cancel must make zero reconciliation calls and close the dialog.')
   await act(async () => { reconcile.dispatchEvent(new MouseEvent('click', { bubbles: true })); await flush() }); await click(dialogButton('Use harvest total')); const savingCalls = Number(reconciledCalls); assert(savingCalls === 1 && renderedReconcileContainer.textContent?.includes('Saving…'), 'Harvest reconciliation must invoke one direct online write and render Saving after the exact confirmation text.')
+  assert(reconciledEstimates[0]?.aph_yield === estimate.aph_yield && reconciledEstimates[0]?.actual_bushels === estimate.actual_bushels && reconciledActuals[0] === 1_300, 'Harvest reconciliation must send the persisted estimate and Harvest total, ignoring unsaved APH and actual text.')
   assert(countOf(renderedReconcileContainer, 'Saving…') === 1 && reconcile.nextElementSibling?.textContent === 'Saving…', 'Review repair: the reconciliation receipt shows once, beside Use harvest total, not also beside Save production or the toggle.')
   releaseReconcile(); await act(async () => { await flush(); await flush() }); const savedCalls = Number(reconciledCalls); assert(savedCalls === 1 && renderedReconcileContainer.textContent?.includes('Saved'), 'Harvest reconciliation must remain one direct write and render Saved when its receipt completes.'); window.confirm = previousConfirm
   // Grain usability: with no insurance unit and no Revenue Protection on a budget there is no guarantee to show, so the card says
@@ -112,15 +115,6 @@ function control(container: HTMLElement, label: string) {
   const element = row?.querySelector('input,select') as HTMLInputElement | HTMLSelectElement | null
   assert(element, `Missing ${label} control.`)
   return element
-}
-async function change(element: HTMLInputElement | HTMLSelectElement, value: string) {
-  await act(async () => {
-    const prototype = element instanceof win.HTMLSelectElement ? win.HTMLSelectElement.prototype : win.HTMLInputElement.prototype
-    Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(element, value)
-    element.dispatchEvent(new Event('change', { bubbles: true }))
-    element.dispatchEvent(new (win.InputEvent ?? win.Event)('input', { bubbles: true }) as unknown as Event)
-    await flush()
-  })
 }
 function button(container: HTMLElement, text: string) {
   const found = [...container.querySelectorAll('button')].find((item) => item.textContent === text) as HTMLButtonElement | undefined
