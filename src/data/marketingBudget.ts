@@ -23,7 +23,7 @@ export function marketingBudget(data: ProfitabilityData, scope: PositionScope): 
   const active = budgets.filter((budget) => budget.marketing_active === true)
   const sole = active.length === 0 && budgets.length === 1 ? budgets[0] : null
   const lines = sole ? data.cost_lines.filter(line => line.budget_id === sole.id) : []
-  const allIn = lines.length === 1 && /^(?:all(?:-in)?(?: crop and land| production)?|total(?: crop| farm| production)?) costs?$/i.test(lines[0]!.name.trim())
+  const allIn = lines.length === 1 && /^(?:all(?:-in)?(?: crop(?: and land)?| production)?|total(?: crop| farm| production)?) costs?$/i.test(lines[0]!.name.trim())
   const selected = active.length === 1 ? active[0] : sole && lines.length > 0 && !hasBundledNonLandCosts(lines) && (missingMarketingCosts(lines).length === 0 || allIn) ? sole : null
   return selected && !isIncompleteBudget(selected) ? selected : null
 }

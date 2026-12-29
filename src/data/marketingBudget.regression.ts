@@ -11,6 +11,7 @@ const lines = [{ id: 'cost', budget_id: 'base', category: 'land' as const, name:
 const data: ProfitabilityData = { budgets: [budget('base')], cost_lines: lines, matrix_steps: [], allocations: [] }
 assert(marketingBudget(data, scope)?.id === 'base', 'A single unmarked legacy budget remains usable.')
 assert(marketingBreakeven(data, scope) === 4.5, 'Default breakeven must use the selected budget full cost.')
+assert(marketingBudget({ ...data, cost_lines: [{ ...lines[0]!, name: 'All crop costs' }] }, scope)?.id === 'base', 'A legacy single all-crop-costs line remains usable.')
 const partial: ProfitabilityData = { ...data, cost_lines: [{ ...lines[0]!, name: 'Seed', category: 'seed', amount_per_acre: 150 }] }
 assert(marketingBudget(partial, scope) === null, 'A seed-only budget must not be selected automatically for Grain planning before the farmer reviews it.')
 assert(marketingBreakeven(partial, scope) === null, 'Grain must not display a seed-only breakeven before an explicit selection.')
