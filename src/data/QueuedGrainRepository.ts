@@ -1,5 +1,6 @@
 import { FILLED_OFFER_DELETE_MESSAGE } from './firmOffers'
-import type { BinTransaction, CashBid, FirmOffer, GrainAlertSettings, GrainBin, GrainCarryGrid, GrainCarrySettings, GrainContract, GrainContractCorrection, GrainContractDelivery, GrainLoadDraft, GrainRepository, GrainSaleLimit, GrainWorkspace, MarketingAlertRule, MarketingPlanTarget, PositionScope, ProductionEstimate } from './grain'
+import type { BinTransaction, CashBid, FirmOffer, GrainAlertSettings, GrainBin, GrainCarryGrid, GrainCarrySettings, GrainContract, GrainContractCorrection, GrainContractDelivery, GrainLoadDraft, GrainRepository, GrainSaleLimit, GrainWorkspace, MarketingAlertRule, MarketingPlanSettings, MarketingPlanTarget, PositionScope, ProductionEstimate } from './grain'
+import type { MarketingPlanSettingValues } from './marketingPlanSettings'
 import { sameScope } from './grain'
 import type { GrainOperationWriter } from './SupabaseGrainRepository'
 import { isTransportFailure } from './QueuedFieldsRepository'
@@ -155,6 +156,18 @@ export class QueuedGrainRepository implements GrainRepository {
   // The three settings saves queue the row as the database will store it (rounded to column scale), so the row handed back when the
   // save is queued equals the row a later replay produces and a screen can recognise its own write coming back.
   async saveGrainSaleLimit(value: GrainSaleLimit) { const { context, memoryGuard } = await this.contextAndQueue(); const entry = this.queued('saveGrainSaleLimit', normalizeGrainSaleLimit(value), context) as Extract<GrainQueueEntryV1, { kind: 'saveGrainSaleLimit' }>; const saved = await this.save(entry, memoryGuard.fence); return (saved as GrainSaleLimit | undefined) ?? entry.row }
+  async saveMarketingPlanSettings(scope: PositionScope, settings: MarketingPlanSettingValues, expectedUpdatedAt: string | null): Promise<MarketingPlanSettings> {
+    if (this.dependencies.isOffline()) throw new Error('Connect to save marketing plan settings.')
+    const { context, queue, memoryGuard } = await this.contextAndQueue()
+    return this.locked(queue, async verify => {
+      verify()
+      if (queue.read().entries.length) throw new Error('Wait for your other farm saves to finish before saving marketing plan settings.')
+      await this.verifyDirect(context, memoryGuard.fence, memoryGuard)
+      const saved = await this.writer.saveMarketingPlanSettingsOperation(scope, settings, expectedUpdatedAt, memoryGuard.fence)
+      await this.verifyDirect(context, memoryGuard.fence, memoryGuard)
+      return saved
+    })
+  }
   async saveGrainCarrySettings(value: GrainCarrySettings) { const { context, memoryGuard } = await this.contextAndQueue(); const entry = this.queued('saveGrainCarrySettings', normalizeGrainCarrySettings(value), context) as Extract<GrainQueueEntryV1, { kind: 'saveGrainCarrySettings' }>; const saved = await this.save(entry, memoryGuard.fence); return (saved as GrainCarrySettings | undefined) ?? entry.row }
   async saveGrainCarryGrid(value: GrainCarryGrid) { const { context, memoryGuard } = await this.contextAndQueue(); const entry = this.queued('saveGrainCarryGrid', normalizeGrainCarryGrid(value), context) as Extract<GrainQueueEntryV1, { kind: 'saveGrainCarryGrid' }>; const saved = await this.save(entry, memoryGuard.fence); return (saved as GrainCarryGrid | undefined) ?? entry.row }
   private async workspaceForPlan() { const { memoryGuard } = await this.contextAndQueue(); if (this.workspace) return this.workspace; const workspace = await this.writer.getData(); this.memoryScope.verify(this.dependencies.storage, memoryGuard); this.workspace = workspace; return this.workspace }

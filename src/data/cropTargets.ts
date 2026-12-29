@@ -51,3 +51,29 @@ export function cropResult(cost: number, production: number | { bushels: number 
 export function productionCost(lines: BudgetCostLine[]) {
   return Number(lines.reduce((total, line) => total + scaled(line.amount_per_acre), 0n)) / Number(unit)
 }
+
+// Calculate against the same total bushels used in the monthly rows. Shares are
+// percentages of the crop, so allocate that same share of the fixed dollar costs.
+export function planShare(
+  bushels: number, acres: number, cost: number, delivery: number,
+  months: ReadonlyArray<{ percent: number; price: number | null }>,
+) {
+  if (![bushels, acres, cost, delivery].every(n => Number.isFinite(n) && n >= 0) || !bushels || !acres) return null
+  const production = scaled(bushels)
+  const area = scaled(acres)
+  let proceeds = 0n
+  let share = 0n
+  for (const month of months) {
+    if (month.price === null || !Number.isFinite(month.price) || month.price < 0 || !Number.isFinite(month.percent) || month.percent < 0) return null
+    const pct = scaled(month.percent)
+    share += pct
+    proceeds += production * pct * (scaled(month.price) - scaled(delivery))
+  }
+  if (share > 100n * unit || !area) return null
+  // Both dollar amounts have three scaled factors: bushels × price × percent, acres × cost × percent.
+  const allocatedCost = area * scaled(cost) * share
+  return {
+    netProceeds: dollars(proceeds, 100n * unit ** 3n),
+    contributionPerAcre: dollars(proceeds - allocatedCost, 100n * area * unit ** 2n),
+  }
+}

@@ -85,6 +85,27 @@ async function regression_failClosedAndVerifiedWrite() {
   await failingRepo.saveCostLine({ ...line, amount_per_acre: line.amount_per_acre + 1 }).then(() => { throw new Error('Unverified profitability write was accepted.') }, () => undefined)
 }
 
+async function regression_marketingRequiresReviewedCostsAndBlocksBundleOverlap() {
+  const storage = new MemoryStorage(); const repo = new MockProfitabilityRepository(fieldsRepository, { storage }); const workspace = await repo.getWorkspace()
+  const budget = workspace.budgets.find((item) => item.commodity_id === 'corn_yellow')!
+  const seed = workspace.cost_lines.find((line) => line.budget_id === budget.id && line.category === 'seed')!
+  const envelope = JSON.parse(storage.getItem(PROFITABILITY_STORAGE_KEY)!) as { data: { budgets: CropBudget[]; cost_lines: typeof workspace.cost_lines } }
+  envelope.data.budgets = envelope.data.budgets.map((item) => item.id === budget.id ? { ...item, notes: 'farmrx:setup:U of I 2027' } : item)
+  envelope.data.cost_lines = [{ ...seed, name: 'Seed only', amount_per_acre: 150 }]
+  storage.setItem(PROFITABILITY_STORAGE_KEY, JSON.stringify({ version: 1, farm_id: fieldData.farm.id, data: envelope.data }))
+  await repo.saveMarketingBudget(budget, 50, 0, null, budget.updated_at).then(() => { throw new Error('An incomplete setup was activated for marketing.') }, () => undefined)
+
+  const bundleStorage = new MemoryStorage(); const bundleRepo = new MockProfitabilityRepository(fieldsRepository, { storage: bundleStorage }); const bundled = await bundleRepo.getWorkspace(); const bundledBudget = bundled.budgets.find((item) => item.commodity_id === 'corn_yellow')!
+  const baseLine = bundled.cost_lines.find((line) => line.budget_id === bundledBudget.id)!
+  await bundleRepo.saveCostLine({ ...baseLine, id: 'new-bundle', name: 'Published non-land costs — replace before itemizing', category: 'custom' }).then(() => { throw new Error('A bundled estimate was added on top of itemized costs.') }, () => undefined)
+  for (const cost of bundled.cost_lines.filter(line => line.budget_id === bundledBudget.id && line.id !== baseLine.id && line.category !== 'land')) await bundleRepo.deleteCostLine(cost.id)
+  await bundleRepo.saveCostLine({ ...baseLine, name: 'Published non-land costs — replace before itemizing', category: 'custom' })
+  await bundleRepo.saveCostLine({ ...baseLine, name: 'Seed', category: 'seed' }).then(() => { throw new Error('Renaming the bundled estimate must not remove its protection.') }, () => undefined)
+  await bundleRepo.saveCostLine({ ...baseLine, id: 'new-seed-cost', category: 'seed', name: 'Seed', amount_per_acre: 100 }).then(() => { throw new Error('An itemized cost was added on top of a bundled non-land estimate.') }, () => undefined)
+  await bundleRepo.saveCostLine({ ...baseLine, id: 'new-land-cost', category: 'land', name: 'Cash rent', amount_per_acre: 300 })
+  const updated = await bundleRepo.getWorkspace(); assert(updated.cost_lines.some((line) => line.id === 'new-land-cost'), 'A land cost should remain addable beside a bundled non-land estimate.')
+}
+
 async function regression_legacyInsuranceBudgetUpgrade() {
   const storage = new MemoryStorage(); const repo = new MockProfitabilityRepository(fieldsRepository, { storage }); await repo.getWorkspace()
   const legacy = JSON.parse(storage.getItem(PROFITABILITY_STORAGE_KEY)!) as { data: { budgets: Array<Record<string, unknown>> } }
@@ -221,6 +242,7 @@ await regression_roundTripCopyAndBytes()
 await regression_sharedCalculations()
 await regression_farmIsolationAndAllocationUniqueness()
 await regression_failClosedAndVerifiedWrite()
+await regression_marketingRequiresReviewedCostsAndBlocksBundleOverlap()
 await regression_legacyInsuranceBudgetUpgrade()
 await regression_flexLeaseMethods()
 await regression_fieldYearLandResolverAndReportPath()

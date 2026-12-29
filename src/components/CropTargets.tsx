@@ -3,15 +3,15 @@ import { Link } from 'react-router'
 import { useFarmAccess } from '../auth/FarmAccessContext'
 import { canAccessFarmModule } from '../auth/farmContext'
 import { grainServices } from '../data'
-import { isIncompleteBudget } from '../data/budgetInputCosts'
+import { hasBundledNonLandCosts, isIncompleteBudget, isNonLandBundle } from '../data/budgetInputCosts'
 import { cropResult, elevatorPrice, productionCost, targetBid, type PricedCrop, type ProfitUnit } from '../data/cropTargets'
-import { farmCalendarDate } from '../data/farmDates'
-import { activeProductionForScope, sameScope } from '../data/grain'
-import { calculateGrainPosition } from '../data/grainPosition'
-import { marketingBudget } from '../data/marketingBudget'
+import { sameScope } from '../data/grain'
+import { calculateCurrentMarketingPosition, type CurrentMarketingPosition } from '../data/currentMarketingPosition'
+import { MarketingPositionSummary } from './MarketingPositionSummary'
+import { marketingBudget, missingMarketingCosts } from '../data/marketingBudget'
 import type { BudgetCostLine, CropBudget, ProfitabilityWorkspace } from '../data/profitability'
 import { breakevenCellKeys } from '../data/profitabilityCalculations'
-import { settlementSummary } from '../data/settlementSummary'
+import { confirmDialog } from './ConfirmDialog'
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 const amount = new Intl.NumberFormat('en-US', { maximumFractionDigits: 6 })
@@ -31,10 +31,10 @@ type Props = {
   children: ReactNode
 }
 
-type CurrentCrop = PricedCrop & { bushels: number; actual: boolean }
+type CurrentCrop = PricedCrop & { bushels: number; actual: boolean; summary: CurrentMarketingPosition }
 
-function usePricedCrop(budget: CropBudget, enabled: boolean) {
-  const { profile, activeFarm } = useFarmAccess()
+function usePricedCrop(budget: CropBudget, costLines: BudgetCostLine[], enabled: boolean) {
+  const { profile } = useFarmAccess()
   const [result, setResult] = useState<CurrentCrop | string>('Checking Grain…')
   useEffect(() => {
     if (!enabled || profile.farmId !== budget.farm_id || !canAccessFarmModule(profile, 'grain')) return
@@ -48,21 +48,17 @@ function usePricedCrop(budget: CropBudget, enabled: boolean) {
       if (!estimate?.planted_acres) return 'Enter planted acres for this crop in Grain first.'
       const contracts = grain.grain_contracts.filter(c => sameScope(c, budget))
       if (contracts.some(c => c.landlord_share_pct)) return 'Check ownership in Grain before comparing sales. This chart assumes your full share.'
-      const ledger = settlementSummary(grain, budget, farmCalendarDate(new Date(), activeFarm.time_zone))
-      const bushels = activeProductionForScope(grain, budget)
-      const position = calculateGrainPosition(bushels, contracts, 0, null, ledger.direct, ledger.settledContracts)
+      const summary = calculateCurrentMarketingPosition({ workspace: grain, scope: budget, budget, costLines })
+      if (!summary) return 'Check production in Grain and your budget costs before comparing prices.'
       return {
-        bushels, actual: estimate.drives_math === 'actual' && estimate.actual_bushels !== null,
-        acres: estimate.planted_acres,
-        priced: position.finalBushels,
-        committed: position.finalBushels + position.partiallyPricedBushels,
-        revenue: position.finalRevenue,
-        deductionsCents: ledger.checkoffCents + ledger.discountsCents + contracts.reduce((sum,c) => sum + (c.fee_cents ?? 0), 0),
+        summary, bushels: summary.productionBushels, actual: summary.actual, acres: summary.acres,
+        priced: summary.pricedBushels, committed: summary.committedBushels, revenue: summary.pricedRevenue,
+        deductionsCents: summary.deductionsCents,
       }
     }
     void load().then(value => { if (current) setResult(value) }).catch(() => { if (current) setResult('Grain unavailable. Reopen this chart to retry.') })
     return () => { current = false }
-  }, [enabled, profile, activeFarm.time_zone, budget])
+  }, [enabled, profile, costLines, budget])
   return result
 }
 
@@ -76,7 +72,7 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
   const [goalText, setGoal] = useState(String(budget.marketing_active ? budget.profit_goal_per_acre ?? 0 : 50))
   const [deliveryText, setDelivery] = useState(String(budget.delivery_cost_per_bushel ?? 0))
   const [cashText, setCash] = useState('')
-  const [view, setView] = useState<Chart>('price')
+  const [chosenView, setView] = useState<Chart | null>(null)
   const [display, setDisplay] = useState<ProfitUnit>('ac')
   const [picked, pick] = useState<{ price: number; yield: number; cost: number } | null>(null)
   const [saving, setSaving] = useState(false)
@@ -84,8 +80,11 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
   const active = workspace.budgets.find(b => b.marketing_active && sameScope(b, budget))
   const selected = marketingBudget(workspace, budget)?.id === budget.id
   const canSeeGrain = profile.farmId === budget.farm_id && canAccessFarmModule(profile,'grain')
-  const position = usePricedCrop(budget, view === 'sales' && selected && canSeeGrain)
+  const position = usePricedCrop(budget, workspace.cost_lines, selected && canSeeGrain && (budget.marketing_active === true || chosenView === 'sales'))
+  const includeSales = selected && canSeeGrain && typeof position !== 'string' && (position.committed > 0 || position.actual || position.bushels !== position.acres * budget.expected_yield_per_acre)
+  const view = chosenView ?? (includeSales ? 'sales' : 'price')
   const cost = productionCost(lines)
+  const missingCosts = missingMarketingCosts(lines)
   const expected = budget.expected_yield_per_acre
   const goal = inputAmount(goalText, 2, 999999)
   const delivery = inputAmount(deliveryText, 4, 1000)
@@ -100,7 +99,7 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
   const current = view === 'price' || view === 'sales'
   const [operatingSelection, setOperatingSelection] = useState<string[] | null>(null)
   const variable = lines.filter(l => operatingSelection ? operatingSelection.includes(l.id)
-    : !['land','equipment_depreciation','labor'].includes(l.category) && !/depreciation|published non-land/i.test(l.name))
+    : !['land','equipment_depreciation','labor'].includes(l.category) && !/depreciation/i.test(l.name) && !isNonLandBundle(l))
   const compared = workspace.budgets.filter(b => !isIncompleteBudget(b) && b.crop_year === budget.crop_year && b.farm_id === budget.farm_id
     && b.operating_entity_id === budget.operating_entity_id && b.enterprise_label === budget.enterprise_label)
   const edit = <Link to={'/profitability/budgets?budget=' + budget.id} className="text-action">Edit budget</Link>
@@ -129,6 +128,13 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
   const label = unit === 'total' ? 'total' : 'per ' + (unit === 'ac' ? 'acre' : 'bushel')
   const save = async () => {
     if (!valid || saving || !onSave) return
+    if (missingCosts.length && !await confirmDialog({
+      title: 'Review your costs before setting a price target',
+      body: `${hasBundledNonLandCosts(lines) ? 'This budget includes a published non-land cost bundle. Do not add typical cost lines on top of it. ' : ''}I don’t see ${missingCosts.map(category => category.replaceAll('_', ' ')).join(', ')} in this budget. If ${show(cost)}/ac is your complete cost, use it as your all-in total. Otherwise, return and add your costs first.`,
+      confirmLabel: `Use ${show(cost)}/ac total`,
+      cancelLabel: 'Review costs',
+      destructive: false,
+    })) return
     setSaving(true)
     setSaveFailed(false)
     try {
@@ -141,13 +147,17 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
         <h2 id="target-title">{budget.name} · Price targets</h2>
         <p>{show(cost)}/ac at {amount.format(expected)} bu/ac · {edit}</p></div>
     </div>
+    {saved && selected && canSeeGrain && (typeof position === 'string'
+      ? <p role="status">{position}</p> : <MarketingPositionSummary position={position.summary} />)}
     <div className="target-inputs">
       <label>Profit goal ($/ac)<input inputMode="decimal" value={goalText} disabled={saving} onChange={e => setGoal(e.target.value)} /></label>
       <label>Extra hauling &amp; fees ($/bu)<input inputMode="decimal" value={deliveryText} disabled={saving} onChange={e => { setDelivery(e.target.value); pick(null) }} /></label>
     </div>
     <p>Only add costs missing from the budget. Targets round up to the next cent when needed.</p>
-    {!lines.some(l => l.category === 'land') && <strong>Check land costs. No land expense is included.</strong>}
+    {saved && missingCosts.length > 0 ? <strong>Check that {show(cost)}/ac covers all costs. Some categories have no separate entry.</strong>
+      : !lines.some(l => l.category === 'land') && <strong>No separate land cost. Check that your total covers land.</strong>}
     {!valid ? <p role="alert">Enter a goal from $0 to $999,999 with up to two decimals and fees from $0 to $1,000 with up to four decimals.</p> : <>
+      {saved && canSeeGrain && <strong>Original budget at {amount.format(expected)} bu/ac, before sales</strong>}
       <dl className="target-prices" aria-live="polite">
         <div><dt>Net breakeven</dt><dd>{show(targetBid(cost, expected, 0, 0))}/bu</dd></div>
         <div><dt>Net price for goal</dt><dd>{show(targetBid(cost, expected, goal, 0))}/bu</dd></div>
@@ -173,6 +183,9 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
           <option value="total" disabled={!area}>{area ? 'Total on ' + amount.format(area) + ' acres' : 'Total · add acres first'}</option>
         </select></label>
       </div>
+      {includeSales && current && <button type="button" className="secondary-action" onClick={() => { setView(view === 'sales' ? 'price' : 'sales'); pick(null) }}>
+        {view === 'sales' ? 'Compare original budget' : 'Include current grain'}
+      </button>}
       {view === 'goals' ? <>
         <div className="table-scroll"><table><thead><tr><th>Profit {label}</th><th>Net $/bu</th><th>Elevator $/bu</th></tr></thead>
           <tbody>{Array.from(new Set([0,25,50,100,150,goal])).sort((a,b) => a-b).map(g => <tr key={g}>

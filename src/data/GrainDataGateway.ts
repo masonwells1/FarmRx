@@ -1,4 +1,4 @@
-import type { BinTransaction, CashBid, FirmOffer, GrainAlertSettings, GrainBin, GrainCapabilities, GrainCarryGrid, GrainCarrySettings, GrainContract, GrainContractCorrection, GrainContractDelivery, GrainLoadDraft, GrainSaleLimit, MarketingAlertRule, MarketingPlanTarget, PositionScope, ProductionEstimate, GrainSettlement, GrainSettlementPayment } from './grain'
+import type { BinTransaction, CashBid, FirmOffer, GrainAlertSettings, GrainBin, GrainCapabilities, GrainCarryGrid, GrainCarrySettings, GrainContract, GrainContractCorrection, GrainContractDelivery, GrainLoadDraft, GrainSaleLimit, MarketingAlertRule, MarketingPlanSettings, MarketingPlanTarget, PositionScope, ProductionEstimate, GrainSettlement, GrainSettlementPayment } from './grain'
 import type { FarmOperationContext } from './farmOperationContext'
 
 /** The network boundary deliberately exposes untrusted rows only. */
@@ -11,6 +11,7 @@ export interface GrainRowBundle {
   grain_settlements?: unknown[]
   grain_settlement_payments?: unknown[]
   marketing_plan_targets: unknown[]
+  marketing_plan_settings?: unknown[]
   insurance_units: unknown[]
   grain_bins: unknown[]
   bin_inventory: unknown[]
@@ -40,6 +41,7 @@ export interface GrainDataGateway {
   cancelContractAttachmentUpload?(farmId: string, contractId: string, context: FarmOperationContext): Promise<void>
   replaceMarketingPlan(input: ReplaceMarketingPlanInput): Promise<unknown[]>
   appendMarketingPlan(input: ReplaceMarketingPlanInput): Promise<unknown[]>
+  saveMarketingPlanSettings(input: { farmId: string; scope: PositionScope; settings: Omit<MarketingPlanSettings, keyof PositionScope | 'id' | 'created_at' | 'updated_at'>; expectedUpdatedAt: string | null; context: FarmOperationContext }): Promise<unknown>
   upsertCashBid(farmId: string, row: CashBid, context: FarmOperationContext): Promise<unknown>
   upsertMarketingAlertRule(farmId: string, row: MarketingAlertRule, context: FarmOperationContext): Promise<unknown>
   deleteMarketingAlertRule(farmId: string, id: string, context: FarmOperationContext): Promise<void>

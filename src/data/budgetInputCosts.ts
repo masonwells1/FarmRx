@@ -17,6 +17,24 @@ export function isIncompleteBudget(budget: { notes?: string | null }) {
   return /^farmrx:setup:(Purdue 2027|U of I 202[67])$/.test(budget.notes ?? '')
 }
 
+type CostIdentity = { id: string; name: string; category: string }
+
+export function isNonLandBundle(line: { name: string }) {
+  const bundle = ILLINOIS_2027.corn.lines[0].name
+  return line.name === bundle || line.name === '[U of I 2027] ' + bundle
+}
+
+export function hasBundledNonLandCosts(lines: Array<{ name: string }>) {
+  return lines.some(isNonLandBundle)
+}
+
+export function compatibleWithBundle(lines: CostIdentity[], next: CostIdentity) {
+  const bundle = lines.find(isNonLandBundle)
+  if (!bundle) return !isNonLandBundle(next) || lines.every(line => line.id === next.id || line.category === 'land')
+  if (next.id === bundle.id) return next.name === bundle.name && next.category === bundle.category
+  return next.category === 'land' && !isNonLandBundle(next)
+}
+
 export function pendingPresetLines(budget: { notes?: string | null }, kind: FarmdocCropKind) {
   const source = budget.notes?.slice('farmrx:setup:'.length)
   const preset = source === 'Purdue 2027' ? PURDUE_2027 : source === 'U of I 2027' ? ILLINOIS_2027 : FARMDOC_2026

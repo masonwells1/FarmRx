@@ -66,6 +66,8 @@ import {
   dollarsFromCents,
   fertilizerCostPerAcreCents,
   isIncompleteBudget,
+  hasBundledNonLandCosts,
+  isNonLandBundle,
   missingPresetCostLines,
   pendingPresetLines,
   seedCostPerAcreCents,
@@ -514,6 +516,7 @@ export function ProfitabilityPage() {
   const costs = workspace.cost_lines.filter(
     (line) => line.budget_id === budget.id,
   ).map((line) => line.university_default_amount == null && browserBadges[line.id] !== undefined ? { ...line, university_default_amount: browserBadges[line.id] } : line);
+  const bundled = hasBundledNonLandCosts(costs);
   const hasPurdueStartingLines = costs.some((line) => line.name.includes("[Purdue 2027]"));
   const hasIllinoisStartingLines = costs.some((line) => line.name.includes("[U of I 2027]"));
   const costsPerAcre = totalCostPerAcre(costs);
@@ -884,6 +887,7 @@ export function ProfitabilityPage() {
                 />
               </table>
             </div>
+            {bundled && <p className="university-note">The published non-land total already covers inputs and equipment. Keep it for a quick budget, or remove the published line above to enter your own costs. Keep rent separate.</p>}
             <div className="cost-add-row" onInput={() => setInvalidNewCost(false)}>
               <input
                 aria-label="New cost name"
@@ -921,6 +925,7 @@ export function ProfitabilityPage() {
               <button
                 className="secondary-action"
                 type="button"
+                disabled={bundled && newCost.category !== "land"}
                 onClick={() => {
                   const amount = budgetDecimal(newCost.amount, 14, 4);
                   if (!newCost.name.trim() || !Number.isFinite(amount)) {
@@ -951,7 +956,7 @@ export function ProfitabilityPage() {
                 </p>
               )}
             </div>
-            <BudgetInputCostBuilder
+            {!bundled && <><BudgetInputCostBuilder
               key={budget.id}
               budgetId={budget.id}
               onAdd={(line) => save(budget.id, () => profitabilityRepository.saveCostLine(line))}
@@ -963,7 +968,7 @@ export function ProfitabilityPage() {
               budgetAcres={selectedAcres}
               onSaved={refresh}
               onError={setError}
-            />
+            /></>}
             <div className="total-bar">
               <span>Total cost / acre</span>
               <strong>{money.format(costsPerAcre)}</strong>
@@ -975,7 +980,7 @@ export function ProfitabilityPage() {
                 {hasPurdueStartingLines ? <>{PURDUE_2027_SOURCE_NOTE} <a href={PURDUE_2027_SOURCE_URL} target="_blank" rel="noreferrer">Read Purdue source</a></> : hasIllinoisStartingLines ? <>{ILLINOIS_2027_SOURCE_NOTE} <a href={ILLINOIS_2027_SOURCE_URL} target="_blank" rel="noreferrer">Read U of I source</a></> : FARMDOC_SOURCE_NOTE}
               </p>
             )}
-            <CoachNudge
+            {!bundled && <CoachNudge
               budget={budget}
               costs={costs}
               cropKind={cropKind}
@@ -986,7 +991,7 @@ export function ProfitabilityPage() {
                     await profitabilityRepository.saveCostLine(line);
                 })
               }
-            />
+            />}
           </section>
           <FieldAllocation
             key={budget.id}
@@ -1502,6 +1507,7 @@ function CostLineGroups({
                   yieldPerAcre={yieldPerAcre}
                   acres={acres}
                   defaultAmount={line.university_default_amount ?? undefined}
+                  bundled={hasBundledNonLandCosts(costs)}
                   onSave={onSave}
                   onRemove={() => onRemove(line.id)}
                 />
@@ -2247,6 +2253,7 @@ export function BudgetInputCostBuilder({
 
 function CostLine({
   line,
+  bundled,
   yieldPerAcre,
   acres,
   defaultAmount,
@@ -2257,6 +2264,7 @@ function CostLine({
   yieldPerAcre: number;
   acres: number;
   defaultAmount?: number;
+  bundled: boolean;
   onSave: (line: BudgetCostLine) => void;
   onRemove: () => void;
 }) {
@@ -2306,6 +2314,7 @@ function CostLine({
       <td className="phone-full">
         <input
           aria-label={`${line.name} name`}
+          readOnly={isNonLandBundle(line)}
           defaultValue={line.name}
           onBlur={(event) => {
             const name = event.target.value.trim();
@@ -2321,6 +2330,7 @@ function CostLine({
       <td data-label="Category">
         <select
           aria-label={`${line.name} category`}
+          disabled={bundled}
           defaultValue={line.category}
           onBlur={(event) => {
             const category = event.target.value as CostCategory;
