@@ -181,6 +181,10 @@ async function run() {
   gateway.mutate = {}
   gateway.mutate.allocation = (row) => ({ ...row, budget_id: uid(502) })
   await rejects(() => repo.saveAllocation(workspace.allocations[0]), 'An allocation response with a wrong budget must reject.')
+  for (const key of ['expected_yield_override', 'expected_price_override'] as const) {
+    gateway.mutate.allocation = (row) => ({ ...row, [key]: 10 })
+    await rejects(() => repo.saveAllocation(workspace.allocations[0]), 'A reset must reject a response that keeps a ' + key)
+  }
   gateway.mutate = {}
   gateway.mutate.matrix = (rows) => rows.slice(0, rows.length - 1)
   await rejects(() => repo.replaceMatrixSteps(savedBudget.id, workspace.matrix_steps.filter((step) => step.budget_id === savedBudget.id)), 'An incomplete matrix response must reject.')
