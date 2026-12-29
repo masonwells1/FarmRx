@@ -76,21 +76,23 @@ async function installDeterminismAndFence(page: Page, requests: ReturnType<typeo
 async function signIn(page: Page) {
   const password = process.env.FARMRX_SEASON_OWNER_PASSWORD
   if (!password) throw new Error('FARMRX_SEASON_OWNER_PASSWORD is required for the local synthetic Prairie manager.')
-  await page.goto('/login'); await page.getByLabel('Email address').fill(managerEmail); await page.getByLabel('Password').fill(password)
+  await page.goto('/fields'); await page.getByLabel('Email address').fill(managerEmail); await page.getByLabel('Password').fill(password)
   await page.getByRole('button', { name: 'Sign in' }).click(); await expect(page).toHaveURL(/\/fields(?:$|\/)/)
 }
 
 test('@prairie-spray manager saves the exact completed application through the local desktop UI', async ({ page }) => {
   const requests = createSeasonRequestClassifier({ targetMutationRpcs: ['save_inventory_application_bundle'], blockUnexpectedNonReadRequests: true })
-  const network = await installDeterminismAndFence(page, requests); let retry: { url: string; headers: Record<string, string>; body: string } | null = null
-  page.on('request', request => {
-    if (new URL(request.url()).pathname.endsWith('/rpc/save_inventory_application_bundle')) retry = { url: request.url(), headers: request.headers(), body: request.postData() ?? '' }
+  const network = await installDeterminismAndFence(page, requests)
+  const retryRequest = new Promise<{ url: string; headers: Record<string, string>; body: string }>((resolve) => {
+    page.on('request', request => {
+      if (new URL(request.url()).pathname.endsWith('/rpc/save_inventory_application_bundle')) resolve({ url: request.url(), headers: request.headers(), body: request.postData() ?? '' })
+    })
   })
   await signIn(page)
   await page.getByRole('link', { name: 'Inventory' }).click(); await page.getByRole('button', { name: 'Spray record' }).click()
   const form = page.locator('form.spray-form')
   await form.getByLabel('Field').selectOption({ label: 'Prairie South 120' })
-  await form.getByLabel('Crop', { exact: true }).selectOption({ label: 'Soybeans · 120 ac' })
+  await form.getByRole('combobox', { name: 'Crop', exact: true }).selectOption({ label: 'Soybeans · 2027 · 120 ac' })
   await form.getByLabel('Applied acres').fill('120.00'); await form.getByLabel('Date').fill('2027-06-15'); await form.getByLabel('Time sprayed').fill('14:10')
   await form.getByLabel('Target pest').fill('Synthetic broadleaf')
   const product = form.locator('.spray-product-row').first()
@@ -107,11 +109,14 @@ test('@prairie-spray manager saves the exact completed application through the l
     const identity = await page.evaluate(() => ({ observations: window.__farmRxPrairieIdentityObservations, consumptions: window.__farmRxPrairieIdentityConsumptions }))
     throw new Error(`Prairie save failed before durable confirmation: ${JSON.stringify({ identity, targetRpcs: requests.observedTargetMutationRpcs, unexpectedRpcs: requests.unexpectedRpcs, blocked: requests.blockedNonReadRequests })}`)
   }
-  await expect(page.locator('.inventory-success')).toHaveText('Spray record saved.')
-  if (!retry || !retry.body) throw new Error('Prairie proof did not capture the exact completed-application request for idempotent replay.')
+  const success = page.locator('.inventory-success')
+  await expect(success).toContainText('Spray record saved.')
+  await expect(success.getByRole('link', { name: 'Link to a program pass' })).toHaveAttribute('href', `/programs?application=${applicationId}`)
+  const retry = await retryRequest
+  if (!retry.body) throw new Error('Prairie proof did not capture the exact completed-application request for idempotent replay.')
   const retryResult = await page.evaluate(async ({ url, headers, body }) => {
     const safeHeaders = Object.fromEntries(Object.entries(headers).filter(([name]) => ['apikey', 'authorization', 'content-type', 'x-client-info', 'x-farm-rx-expected-user-id', 'x-farm-rx-access-epochs'].includes(name.toLowerCase())))
-    const response = await fetch(url, { method: 'POST', headers: safeHeaders, body })
+    const response = await fetch(url, { method: 'POST', headers: Object.entries(safeHeaders), body })
     return { status: response.status, body: await response.json() as { application?: { id?: string }, products?: Array<{ id?: string }> } }
   }, retry)
   expect(retryResult.status, 'idempotent application replay was rejected').toBe(200)

@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router'
 import { parseTodayRecordIntent } from './data/todayIntents'
 import { confirmDialog } from './components/ConfirmDialog'
 import type { Field, FieldsRepository } from './data/fields'
-import { SCOUTING_OFFLINE_DELETE_MESSAGE, scoutingMaximumObservedOn, validateScoutingNoteDraft, type ScoutingNote, type ScoutingNoteDraft, type ScoutingRepository } from './data/scouting'
+import { SCOUTING_OFFLINE_DELETE_MESSAGE, canEditScouting, scoutingMaximumObservedOn, validateScoutingNoteDraft, type ScoutingNote, type ScoutingNoteDraft, type ScoutingRepository, type FarmViewerRole } from './data/scouting'
 import { signedUrl, validateScoutingPhotoFile } from './data/scoutingStorage'
 import { normalizeScoutingCoordinate } from './data/scouting'
 import { farmerError } from './lib/farmerErrors'
@@ -31,7 +31,7 @@ export function ScoutingPage({ scoutingRepository, fieldsRepository }: { scoutin
   const navigate = useNavigate()
   const farmAccess = useOptionalFarmAccess()
   const openNote = parseTodayRecordIntent(location.state)?.record === 'scouting'
-  const [fields, setFields] = useState<Field[]>([]); const [farmId, setFarmId] = useState<string | null>(null); const [notes, setNotes] = useState<ScoutingNote[]>([]); const [role, setRole] = useState('read_only'); const [loading, setLoading] = useState(true); const [error, setError] = useState<string | null>(null); const [attentionQueueKey, setAttentionQueueKey] = useState<string | null>(null)
+  const [fields, setFields] = useState<Field[]>([]); const [farmId, setFarmId] = useState<string | null>(null); const [notes, setNotes] = useState<ScoutingNote[]>([]); const [role, setRole] = useState<FarmViewerRole>('read_only'); const [loading, setLoading] = useState(true); const [error, setError] = useState<string | null>(null); const [attentionQueueKey, setAttentionQueueKey] = useState<string | null>(null)
   const reload = async (showLoading = false) => { if (showLoading) setLoading(true); try { const [fieldData, scouting] = await Promise.all([fieldsRepository.getData(), scoutingRepository.getData()]); setFields(fieldData.fields.filter((field) => field.is_active)); setFarmId(fieldData.farm.id); setNotes(scouting.notes); setRole(scouting.viewer.role); setError(null) } catch (caught) { setError(farmerError(caught, 'open scouting notes')) } finally { if (showLoading) setLoading(false) } }
   useEffect(() => { void reload(true) }, [])
   useEffect(() => { let active = true; if (scoutingRepository.getNeedsAttentionQueueKey) void scoutingRepository.getNeedsAttentionQueueKey().then((key) => { if (active) setAttentionQueueKey(key) }); return () => { active = false } }, [scoutingRepository])
@@ -41,7 +41,7 @@ export function ScoutingPage({ scoutingRepository, fieldsRepository }: { scoutin
   const requestedField = requestedFieldId ? fields.find((field) => field.id === requestedFieldId) ?? null : null
   const context = farmAccess?.profile.operationContext
   const scope: FieldChoiceScope | null = context && context.farmId === farmId ? { projectRef: context.projectRef, userId: context.userId, farmId: context.farmId, serverEpoch: context.serverEpoch } : null
-  const canEdit = role === 'owner' || role === 'manager' || role === 'worker'
+  const canEdit = canEditScouting(role)
   const targetFieldId = openNote ? requestedField?.id ?? (!requestedFieldId && fields.length === 1 ? fields[0].id : null) : null
   function chooseField(fieldId: string) { const search = new URLSearchParams(); search.set('field', fieldId); navigate({ pathname: location.pathname, search: `?${search.toString()}` }, { state: location.state }) }
   return <section className="page scouting-page"><header className="page-heading"><div><h1>Scouting</h1><p>What you saw in each field, with photos.</p></div></header>{error && <p className="form-error">{error}</p>}<NeedsAttentionList module="scouting" queueKey={attentionQueueKey} onRetry={(row) => scoutingRepository.retryNeedsAttention?.(row.queueKey, row.id)} onDismiss={(row) => scoutingRepository.dismissNeedsAttention?.(row.queueKey, row.id)} onChanged={reload} />{!fields.length ? <section className="empty-state"><h2>Add your first field to start scouting.</h2>{canEdit && <Link className="primary-action" to="/fields/new">Add a field</Link>}</section> : <><FieldPicker fields={fields} scope={scope} selectedFieldId={requestedField?.id} label={openNote && !requestedFieldId && fields.length > 1 ? 'Choose a field for scouting' : 'Find a field'} onSelect={chooseField} />{requestedFieldId && !requestedField && <p className="form-error" role="status">That field is no longer available in this farm. Choose another field to see its records.</p>}{openNote && !requestedFieldId && fields.length > 1 && <p className="field-picker-prompt" role="status">Choose a field above to start a scouting note.</p>}<div className="scouting-list">{fields.map((field) => <ScoutingFieldCard key={field.id} field={field} farmId={field.farm_id} notes={notes.filter((note) => note.field_id === field.id)} canEdit={canEdit} noteRequest={targetFieldId === field.id && canEdit ? location.key : null} cardRef={requestedField?.id === field.id ? focusReminder : undefined} repository={scoutingRepository} refresh={reload} recipientId={user?.id ?? null} />)}</div></>}</section>

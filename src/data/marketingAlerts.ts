@@ -1,7 +1,7 @@
 import { isMarsBid } from './basisMath'
 import { cashBidEligibleForCropYear } from './marketingYear'
 import { farmCalendarDate, farmLocalCalendarDate } from './farmDates'
-import { activeProductionForScope, marketedPercent, sameScope, type CashBid, type GrainWorkspace, type MarketingAlertRule } from './grain'
+import { activeProductionForScope, marketedPercent, type CashBid, type GrainWorkspace, type MarketingAlertRule } from './grain'
 import { formatFarmDate } from '../lib/farmDate'
 
 export type MarketingAlertEvent = { ruleId: string; key: string; kind: 'marketing_price_target' | 'marketing_pct_marketed_goal' | 'marketing_deadline'; message: string }
@@ -25,7 +25,6 @@ export const marketedPercentLabel = (value: number) => percentLabel.format(Math.
 
 const simpleEmail = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/
 /** A marketing-plan target is a cash price target; basis is already included. */
-export function cashTargetRevenue(openBushels: number, cashTarget: number, separatePremiumPerBushel = 0): number { return openBushels * (cashTarget + separatePremiumPerBushel) }
 export function validateAlertEmails(emails: string[]): string[] { if (emails.length > 3) return ['Use no more than three email addresses.']; if (emails.some((email) => email !== email.trim() || !simpleEmail.test(email))) return ['Enter complete email addresses, with no extra spaces.']; return [] }
 /** Mirrors marketing_alert_rules_fields_by_type exactly before any client write. */
 export function validateMarketingAlertRule(value: MarketingAlertRule): string[] { const errors: string[] = []; if (!Number.isInteger(value.crop_year) || value.crop_year < 1900 || value.crop_year > 2200) errors.push('Choose a valid crop year.'); if (!value.commodity_id.trim()) errors.push('Choose a commodity.'); if (value.message !== null && (value.message.trim().length < 1 || value.message.trim().length > 1000)) errors.push('Note must be 1 to 1,000 characters when present.'); if (value.rule_type === 'price_target') { if (!['at_or_above', 'at_or_below'].includes(value.direction ?? '')) errors.push('Choose when the price should trigger.'); if (value.threshold === null || !Number.isFinite(value.threshold) || value.threshold <= 0 || value.threshold > 1000) errors.push('Price target must be above $0 and no more than $1,000.'); if (value.remind_on !== null) errors.push('A price target cannot have a reminder date.') } else if (value.rule_type === 'pct_marketed_goal') { if (value.direction !== null) errors.push('A marketed goal does not use a price direction.'); if (value.threshold === null || !Number.isFinite(value.threshold) || value.threshold <= 0 || value.threshold > 100) errors.push('Marketed goal must be above 0% and no more than 100%.'); if (value.remind_on !== null) errors.push('A marketed goal cannot have a reminder date.') } else if (value.rule_type === 'deadline') { if (value.direction !== null || value.threshold !== null || value.remind_on === null) errors.push('A deadline needs only a reminder date.') } else errors.push('Choose an alert type.'); return errors }
@@ -34,8 +33,6 @@ export function latestManualCashBid(workspace: GrainWorkspace, commodityId: stri
   return workspace.cash_bids.filter((bid) => bid.commodity_id === commodityId && bid.cash_price !== null && !isMarsBid(bid)).sort((left, right) => right.bid_date.localeCompare(left.bid_date) || right.updated_at.localeCompare(left.updated_at))[0] ?? null
 }
 export const MARKETING_BID_MAX_AGE_DAYS = 2
-export function freshManualCashBid(workspace: GrainWorkspace, commodityId: string, today: string, maxAgeDays = MARKETING_BID_MAX_AGE_DAYS): CashBid | null { const bid = latestManualCashBid(workspace, commodityId); return bid && dayDifference(today, bid.bid_date) >= 0 && dayDifference(today, bid.bid_date) <= maxAgeDays ? bid : null }
-export function latestManualCashPrice(workspace: GrainWorkspace, commodityId: string): number | null { return latestManualCashBid(workspace, commodityId)?.cash_price ?? null }
 
 /** GL-2: the alerting reader, as against the valuation readers above.
  *
@@ -101,5 +98,3 @@ export function ruleSentence(rule: MarketingAlertRule, commodity: string): strin
   if (rule.rule_type === 'pct_marketed_goal') return `Alert me while ${rule.crop_year} ${commodity} is below ${rule.threshold ?? 0}% marketed.`
   return `Remind me a week before ${rule.remind_on ? formatFarmDate(rule.remind_on) : 'the selected date'} about ${rule.crop_year} ${commodity}.`
 }
-
-export function scopedAlertRules(workspace: GrainWorkspace, rule: MarketingAlertRule) { return workspace.marketing_alert_rules.filter((item) => sameScope(item, rule)) }

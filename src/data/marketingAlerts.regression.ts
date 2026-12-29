@@ -1,4 +1,4 @@
-import { cashTargetRevenue, evaluateMarketingAlertRules, latestAlertEligibleCashBid, latestManualCashBid, marketedPercentLabel, ruleSentence, validateAlertEmails, validateMarketingAlertRule } from './marketingAlerts'
+import { evaluateMarketingAlertRules, latestAlertEligibleCashBid, latestManualCashBid, marketedPercentLabel, ruleSentence, validateAlertEmails, validateMarketingAlertRule } from './marketingAlerts'
 import { cashBidEligibleForCropYear, marketingYearBounds, marketingYearStartFor } from './marketingYear'
 import { scopeKey, scopeOf, type FirmOffer, type GrainWorkspace, type InsuranceUnit, type MarketingAlertRule } from './grain'
 import { farmCalendarDate, farmLocalCalendarDate } from './farmDates'
@@ -41,7 +41,6 @@ result = evaluateMarketingAlertRules({ ...workspace, production_estimates: works
 assert(result.firedRuleIds.length === 0 && result.conditions.every((condition) => !condition.met), 'A percent-marketed rule fired on a 0 bu estimate the server cannot judge.')
 assert(validateMarketingAlertRule({ ...price, direction: null }).length > 0 && validateMarketingAlertRule({ ...marketed, direction: 'at_or_above' }).length > 0 && validateMarketingAlertRule({ ...deadline, threshold: 1 }).length > 0, 'Per-type database constraint mirror accepted an invalid shape.')
 assert(validateAlertEmails(['farmer@example.com', 'advisor@example.com']).length === 0 && validateAlertEmails([' bad@example.com']).length > 0 && validateAlertEmails(['a@b.co', 'c@d.co', 'e@f.co', 'g@h.co']).length > 0, 'Email validation did not mirror the applied settings constraints.')
-assert(cashTargetRevenue(10_000, 4.80) === 48_000, 'A $4.80 cash target with a separate -$0.20 basis must value 10,000 open bushels at $48,000, not $46,000.')
 // P0-07: the live Grain position helper treats the cash target as all-in.
 assert(calculateGrainPosition(10_000, [], -0.20, 4.80).plannedRevenue === 48_000, 'P0-07: Grain position must not subtract basis from a $4.80 cash target.')
 assert(calculateGrainPosition(10_000, [], -0.20, 5.50).plannedRevenue === 55_000, 'Cash target regression: $5.50 × 10,000 open bu must be $55,000, not $57,500.')

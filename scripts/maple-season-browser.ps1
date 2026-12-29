@@ -207,7 +207,6 @@ function Invoke-MapleSeasonBrowserProof {
     if ([int]$exitCode -ne 0) { throw "$Scenario browser scenario failed with exit code $exitCode." }
     return $true
   } finally {
-    if ($null -ne $job) { $job.Dispose() }
     if ([IO.Directory]::Exists($transcriptRoot)) {
       $resolvedTranscript = [IO.Path]::GetFullPath($transcriptRoot)
       $resolvedTemp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())

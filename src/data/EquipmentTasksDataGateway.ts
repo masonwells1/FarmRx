@@ -5,7 +5,6 @@ export interface EquipmentTasksDataGateway {
   getOperationalIntegrityCapability?(): Promise<boolean>
   getDueServiceGenerationStatus(farmId: string, context: FarmOperationContext): Promise<unknown>
   generateDueServiceTasksV2(farmId: string, operationId: string, context: FarmOperationContext): Promise<unknown>
-  generateDueServiceTasks(farmId: string, context: FarmOperationContext): Promise<unknown>
   loadWorkspace(farmId: string, viewerId: string): Promise<EquipmentTasksRowBundle>
   saveEquipment(farmId: string, value: EquipmentWrite, context: FarmOperationContext): Promise<unknown>
   addMeterReading(farmId: string, value: MeterReadingWrite, context: FarmOperationContext): Promise<unknown>

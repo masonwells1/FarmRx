@@ -102,7 +102,7 @@ function mapAllocation(value: unknown): BudgetFieldAllocation {
   if (result.allocated_acres <= 0 || (result.expected_yield_override !== null && result.expected_yield_override <= 0) || (result.expected_price_override !== null && result.expected_price_override <= 0)) fail('Farm Rx found an invalid field allocation.')
   return result
 }
-function mintCostLine(value: BudgetCostLine, siblings: BudgetCostLineWrite[]): BudgetCostLineWrite {
+export function mintCostLine(value: BudgetCostLine, siblings: BudgetCostLineWrite[]): BudgetCostLineWrite {
   const existing = siblings.find((line) => line.id === value.id)
   if (existing) return { ...value, sort_order: existing.sort_order }
   const budgetSiblings = siblings.filter((line) => line.budget_id === value.budget_id)
@@ -412,7 +412,8 @@ export class SupabaseProfitabilityRepository implements ProfitabilityRepository,
     if (normalized.allocated_acres > assignment.planted_acres) fail('Allocated acres cannot be more than planted acres.')
     if (raw.allocations.some((item) => item.id !== normalized.id && item.budget_id === normalized.budget_id && item.crop_assignment_id === normalized.crop_assignment_id)) fail('That field is already allocated to this budget.')
     const saved = mapAllocation(await this.dependencies.gateway.upsertAllocation(farmId, normalized, context))
-    if (saved.id !== normalized.id || saved.budget_id !== normalized.budget_id || saved.crop_assignment_id !== normalized.crop_assignment_id || saved.allocated_acres !== normalized.allocated_acres) fail('Farm Rx could not confirm this field allocation saved.')
+    if (saved.id !== normalized.id || saved.budget_id !== normalized.budget_id || saved.crop_assignment_id !== normalized.crop_assignment_id || saved.allocated_acres !== normalized.allocated_acres ||
+      saved.expected_yield_override !== normalized.expected_yield_override || saved.expected_price_override !== normalized.expected_price_override) fail('Farm Rx could not confirm this field allocation saved.')
     return saved
   }
 

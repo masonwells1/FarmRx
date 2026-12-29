@@ -111,7 +111,7 @@ async function saveState(context: BrowserContext) {
 }
 
 async function signIn(page: Page, email: string) {
-  await page.goto('/login')
+  await page.goto('/fields')
   await page.getByLabel('Email address').fill(email)
   await page.getByLabel('Password').fill(required('FARMRX_SEASON_OWNER_PASSWORD'))
   await page.getByRole('button', { name: 'Sign in' }).click()
