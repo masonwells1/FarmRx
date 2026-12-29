@@ -39,15 +39,17 @@ begin
   where ap.farm_id=p_farm_id and ap.assignment_id=p_assignment_id and ap.status='applied';
   v_cancel_reason := 'Program unassigned: ' || btrim(p_reason);
   if char_length(v_cancel_reason) > 1000 then v_cancel_reason := btrim(p_reason); end if;
-  update public.assigned_program_passes ap set status='cancelled',cancelled_at=now(),
-    cancel_reason=v_cancel_reason,updated_by=v_caller
-  where ap.farm_id=p_farm_id and ap.assignment_id=p_assignment_id and ap.status='planned';
-  get diagnostics v_cancelled=row_count;
-  update public.farm_tasks t set status='done' from public.assigned_program_passes ap
-  where ap.farm_id=p_farm_id and ap.assignment_id=p_assignment_id
-    and ap.status='cancelled' and ap.cancel_reason=v_cancel_reason
-    and t.farm_id=p_farm_id and t.program_assigned_pass_id=ap.id
-    and t.source='program' and t.status in ('todo','doing');
+  with cancelled as (
+    update public.assigned_program_passes ap set status='cancelled',cancelled_at=now(),
+      cancel_reason=v_cancel_reason,updated_by=v_caller
+    where ap.farm_id=p_farm_id and ap.assignment_id=p_assignment_id and ap.status='planned'
+    returning ap.id
+  ), closed_tasks as (
+    update public.farm_tasks t set status='done' from cancelled
+    where t.farm_id=p_farm_id and t.program_assigned_pass_id=cancelled.id
+      and t.source='program' and t.status in ('todo','doing')
+  )
+  select count(*) into v_cancelled from cancelled;
   update public.program_assignments pa set status='archived',archived_by=v_caller,
     archived_at=now(),archive_reason=btrim(p_reason)
   where pa.id=p_assignment_id and pa.farm_id=p_farm_id and pa.status='active';
@@ -113,15 +115,17 @@ begin
   where ap.farm_id=p_farm_id and ap.assignment_id=p_assignment_id and ap.status='applied';
   v_cancel_reason := 'Program reassigned: ' || btrim(p_reason);
   if char_length(v_cancel_reason) > 1000 then v_cancel_reason := btrim(p_reason); end if;
-  update public.assigned_program_passes ap set status='cancelled',cancelled_at=now(),
-    cancel_reason=v_cancel_reason,updated_by=v_caller
-  where ap.farm_id=p_farm_id and ap.assignment_id=p_assignment_id and ap.status='planned';
-  get diagnostics v_cancelled=row_count;
-  update public.farm_tasks t set status='done' from public.assigned_program_passes ap
-  where ap.farm_id=p_farm_id and ap.assignment_id=p_assignment_id
-    and ap.status='cancelled' and ap.cancel_reason=v_cancel_reason
-    and t.farm_id=p_farm_id and t.program_assigned_pass_id=ap.id
-    and t.source='program' and t.status in ('todo','doing');
+  with cancelled as (
+    update public.assigned_program_passes ap set status='cancelled',cancelled_at=now(),
+      cancel_reason=v_cancel_reason,updated_by=v_caller
+    where ap.farm_id=p_farm_id and ap.assignment_id=p_assignment_id and ap.status='planned'
+    returning ap.id
+  ), closed_tasks as (
+    update public.farm_tasks t set status='done' from cancelled
+    where t.farm_id=p_farm_id and t.program_assigned_pass_id=cancelled.id
+      and t.source='program' and t.status in ('todo','doing')
+  )
+  select count(*) into v_cancelled from cancelled;
   update public.program_assignments pa set status='archived',archived_by=v_caller,
     archived_at=now(),archive_reason=btrim(p_reason)
   where pa.id=p_assignment_id and pa.farm_id=p_farm_id and pa.status='active';
