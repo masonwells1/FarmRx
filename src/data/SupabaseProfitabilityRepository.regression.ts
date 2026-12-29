@@ -143,6 +143,22 @@ async function run() {
     assert(await gateway.getSaveDurabilityCapability() && await gateway.getSaveDurabilityCapability() && calls === 3, 'Retry after reconnection and cache only the confirmed response.')
   } finally { probeClient.rpc = originalRpc }
   const gateway = new FakeGateway(); const repo = repository(gateway); const workspace = await repo.getWorkspace()
+  const incompleteGateway = new FakeGateway(); (incompleteGateway.state.bundle.budgets[0] as Record<string, unknown>).notes = 'farmrx:setup:U of I 2027'
+  const incompleteRepo = repository(incompleteGateway); const incompleteBudget = (await incompleteRepo.getWorkspace()).budgets[0]
+  await rejects(() => incompleteRepo.saveMarketingBudget(incompleteBudget, 50, 0, null, incompleteBudget.updated_at), 'An incomplete preset setup must not activate marketing at the repository boundary.')
+  assert((incompleteGateway.state.bundle.budgets[0] as Record<string, unknown>).marketing_active !== true, 'Rejected incomplete marketing activation must leave the saved selection unchanged.')
+  const itemized = repository(new FakeGateway())
+  const itemizedBudget = (await itemized.getWorkspace()).budgets[0]
+  await rejects(() => itemized.saveCostLine({ id: uid(703), budget_id: itemizedBudget.id, category: 'custom', name: '[U of I 2027] Published non-land costs — replace before itemizing', amount_per_acre: 885, created_at: stamp, updated_at: stamp }), 'A published total must not be added over existing itemized costs.')
+  const bundledGateway = new FakeGateway(); (bundledGateway.state.bundle.cost_lines[0] as Record<string, unknown>).label = 'Published non-land costs — replace before itemizing'
+  const bundledRepo = repository(bundledGateway); const bundledBudget = (await bundledRepo.getWorkspace()).budgets[0]
+  const published = (await bundledRepo.getWorkspace()).cost_lines.find(line => line.name.startsWith('Published non-land costs'))!
+  await rejects(() => bundledRepo.saveCostLine({ ...published, name: 'Seed' }), 'The original bundle must retain its name until removed.')
+  await rejects(() => bundledRepo.saveCostLine({ ...published, category: published.category === 'seed' ? 'fertilizer' : 'seed' }), 'The original bundle must retain its category until removed.')
+  await rejects(() => bundledRepo.saveMarketingBudget(bundledBudget, 50, 0, null, bundledBudget.updated_at), 'A bundled estimate combined with another non-land line must not activate marketing.')
+  await rejects(() => bundledRepo.saveCostLine({ id: uid(701), budget_id: bundledBudget.id, category: 'labor', name: 'Labor', amount_per_acre: 30, created_at: stamp, updated_at: stamp }), 'A bundled estimate must block newly added itemized lines at the repository boundary.')
+  await bundledRepo.saveCostLine({ id: uid(702), budget_id: bundledBudget.id, category: 'land', name: 'Cash rent', amount_per_acre: 300, created_at: stamp, updated_at: stamp })
+  assert(bundledGateway.costLineInputs.some((line) => line.id === uid(702)), 'Land rent must remain addable beside a bundled non-land estimate.')
   // 1: strict mapping — numeric strings, microsecond+offset timestamps, label->name, step_order->sort_order round-trip.
   assert(workspace.budgets.length === 1 && workspace.budgets[0].expected_yield_per_acre === 200 && workspace.budgets[0].created_at === microStamp && workspace.budgets[0].rp_coverage_pct === 80 && workspace.budgets[0].rp_projected_price === 4.62, 'Budget mapping must round-trip RP columns, coerce numeric strings, and accept microsecond+offset timestamps.')
   assert(workspace.cost_lines.find((line) => line.id === uid(2))?.name === 'Seed' && workspace.cost_lines.find((line) => line.id === uid(2))?.amount_per_acre === 120, 'Cost line label->name mapping failed.')

@@ -208,6 +208,7 @@ begin
       ('save_field_bundle_versioned','p_farm_id uuid, p_operation_id uuid, p_expected_versions jsonb, p_draft jsonb'),
       ('request_has_farm_access_epoch','target_farm_id uuid'),
       ('amend_grain_contract','p_farm_id uuid, p_contract_id uuid, p_expected timestamp with time zone, p_request jsonb'),
+      ('save_marketing_plan_settings','p_farm_id uuid, p_crop_year integer, p_commodity_id text, p_operating_entity_id uuid, p_enterprise_label text, p_harvest_month integer, p_pre_harvest_limit_pct numeric, p_storage_capacity_bushels numeric, p_cash_needed_by date, p_cash_need_amount numeric, p_timing_by_month jsonb, p_expected_updated_at timestamp with time zone'),
       ('save_grain_settlement','p_farm_id uuid, p_settlement jsonb'),
       ('save_grain_settlement_payment','p_farm_id uuid, p_payment jsonb'),
       ('save_grain_load','p_farm_id uuid, p_load jsonb'),
@@ -244,8 +245,8 @@ begin
     and p.prosecdef
     and has_function_privilege('authenticated', p.oid, 'execute');
 
-  if v_allowed_definers <> 65 or v_actual_definers <> 65 then
-    raise exception 'authenticated SECURITY DEFINER ACL allowlist drift: expected 65, matched %, actual %',
+  if v_allowed_definers <> 66 or v_actual_definers <> 66 then
+    raise exception 'authenticated SECURITY DEFINER ACL allowlist drift: expected 66, matched %, actual %',
       v_allowed_definers, v_actual_definers;
   end if;
 

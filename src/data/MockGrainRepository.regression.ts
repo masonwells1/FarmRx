@@ -43,6 +43,12 @@ assert(!mockFirmOfferIsExpired({ expires_on: '2026-07-13' } as FirmOffer, new Da
     const cornTargets = before.marketing_plan_targets.filter((row) => row.commodity_id === 'corn_yellow')
     assert(cornTargets.length >= 2, 'The mock seed must carry at least two corn plan months for the remove-one-month check.')
     const scope = { farm_id: cornTargets[0].farm_id, crop_year: cornTargets[0].crop_year, commodity_id: cornTargets[0].commodity_id, operating_entity_id: cornTargets[0].operating_entity_id, enterprise_label: cornTargets[0].enterprise_label }
+    assert(before.capabilities?.marketing_plan_settings, 'Mock workspaces must allow saving the plan checks.')
+    const settings = await repo.saveMarketingPlanSettings(scope, { harvest_month: 10, pre_harvest_limit_pct: 40, cash_needed_by: null,
+      cash_need_amount: null, storage_capacity_bushels: 100000, timing_by_month: {} }, null)
+    const reloadedChecks = await repo.getData()
+    assert(reloadedChecks.capabilities?.marketing_plan_settings && reloadedChecks.marketing_plan_settings?.[0].id === settings.id &&
+      reloadedChecks.marketing_plan_settings[0].pre_harvest_limit_pct === 40, 'Mock plan checks must survive a workspace reload.')
     const sameScopeRows = before.marketing_plan_targets.filter((row) => row.farm_id === scope.farm_id && row.crop_year === scope.crop_year && row.commodity_id === scope.commodity_id && row.operating_entity_id === scope.operating_entity_id && row.enterprise_label === scope.enterprise_label)
     const removed = sameScopeRows[0]
     await repo.replaceMarketingPlanTargets(scope, sameScopeRows.filter((row) => row.id !== removed.id))

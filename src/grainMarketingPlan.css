@@ -3,17 +3,12 @@
 .grain-plan-goals { display: grid; gap: 3px; margin: 16px 20px; padding: 16px; border-radius: 8px; background: var(--green-tint); }
 .marketing-plan-builder { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; }
 .marketing-plan-builder .section-heading, .marketing-plan-builder-price, .marketing-plan-builder-context, .marketing-plan-builder .panel-note, .marketing-plan-builder .form-error, .marketing-plan-builder .save-receipt, .marketing-plan-builder-actions { margin: 0 20px; }
-.marketing-plan-builder-price { display: grid; gap: 4px; padding: 14px; border-radius: 8px; background: var(--green-tint); font-size: 18px; }
-.marketing-plan-builder-price strong { color: var(--deep-green); font-size: 1.35em; }
-.marketing-plan-builder-price small { color: var(--matte-gray); font-size: 14px; }
 .marketing-plan-builder-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0 20px; }
 .marketing-plan-builder-mode { display: flex; align-items: center; gap: 8px; margin: 0 20px; font-weight: 700; }
 .marketing-plan-builder-mode select { min-height: 42px; padding: 6px 10px; border: 2px solid var(--hairline); border-radius: 8px; background: #fff; }
 .marketing-plan-builder-fields label { display: grid; align-content: start; gap: 6px; font-weight: 700; }
 .marketing-plan-builder-fields input, .marketing-plan-builder-fields select { width: 100%; min-height: 48px; padding: 8px; border: 2px solid var(--hairline); border-radius: 9px; background: #fff; font-size: 1rem; }
 .marketing-plan-builder .table-scroll { margin: 0 20px; }
-.marketing-plan-inline { display: inline-grid; justify-items: end; gap: 4px; font-weight: 700; }
-.marketing-plan-inline input { width: 120px; min-height: 42px; padding: 6px; border: 2px solid var(--hairline); border-radius: 8px; text-align: right; }
 .marketing-plan-details { margin: 0 20px; padding: 12px; border: 1px solid var(--hairline); border-radius: 8px; }
 .marketing-plan-details summary { color: var(--deep-green); font-weight: 700; cursor: pointer; }
 .marketing-plan-details > .marketing-plan-builder-fields { margin: 12px 0; }
@@ -46,4 +41,29 @@
   .grain-lender-report table { font-size: 10pt; }
   .grain-lender-report th, .grain-lender-report td { padding: 5px; }
   .grain-lender-report tr, .grain-lender-report dl > div { break-inside: avoid; }
+}
+
+.plan-price-months { display: grid; gap: 0; margin: 0 20px; padding: 0; list-style: none; }
+.plan-price-months li, .plan-delivery-row {
+  display: grid; align-items: start; gap: 12px; padding: 12px 0; border-top: 1px solid var(--hairline);
+  grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr));
+}
+.plan-price-months li:last-child { border-bottom: 1px solid var(--hairline); }
+.plan-price-months small { display: block; color: var(--matte-gray); font-size: 16px; font-weight: 500; }
+.plan-price-months label, .plan-delivery-row label { display: grid; gap: 4px; min-width: 0; font-weight: 700; }
+.plan-price-months input, .plan-delivery-row input {
+  width: 100%; min-width: 0; min-height: 48px; padding: 6px; border: 2px solid var(--hairline);
+  border-radius: 8px; font: inherit; font-size: 1rem; color: var(--charcoal); background: white;
+}
+.plan-delivery-row input:disabled { background: var(--green-tint); }
+.marketing-plan-builder-actions { gap: 8px; align-items: center; flex-wrap: wrap; }
+.marketing-plan-builder-mode select, .marketing-plan-details summary { min-height: 48px; }
+.marketing-plan-details summary { padding-top: 12px; }
+@media (max-width: 700px) {
+  .plan-price-months li, .plan-delivery-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .plan-price-months li > div, .plan-delivery-row > strong { grid-column: 1 / -1; }
+  .plan-price-months li > div small { display: inline; margin-left: 8px; }
+  .plan-delivery-row { grid-template-columns: minmax(0, 1fr); }
+  .marketing-plan-builder .marketing-plan-builder-fields { min-width: 0; }
+  .marketing-plan-builder-fields input { min-width: 0; }
 }
