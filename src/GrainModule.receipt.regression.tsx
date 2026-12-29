@@ -720,9 +720,12 @@ await act(async () => { contractRoot.unmount() }); contractContainer.remove()
     assert(mixedNote.includes('Deliveries from load tickets can be undone by voiding the ticket under Loads.') && mixedNote.includes('A delivery typed in by hand cannot be undone in Farm Rx yet.'), `Mixed deliveries must name both undo paths: ${mixedNote}`)
 
     // A10: an HTA offer's month is a futures month, so the delivery dates it fills in are shown and flagged for checking.
-    const htaOffer: FirmOffer = { id: uid(1405), ...scope, buyer: 'River terminal', offer_type: 'hta', bushels: 5_000, price: 4.5, basis: null, contract_month: `${estimate.crop_year}-12`, expires_on: null, delivery_location: null, notes: null, status: 'open', filled_contract_id: null, created_at: stamp, updated_at: stamp }
-    await act(async () => { root.render(createElement(MemoryRouter, null, createElement(ContractEntry, { workspace: actionsWorkspace, scope, services: actionServices, saleLimit: null, initialOffer: htaOffer, onFilled: async () => undefined, onSaved: async () => undefined, onReceipt: () => undefined }))); await flush() })
+    const fills: GrainContract[] = []
+    const htaOffer: FirmOffer = { id: uid(1405), ...scope, buyer: 'River terminal', offer_type: 'hta', bushels: 5_000, price: 4.5, basis: null, contract_month: `${estimate.crop_year}-12`, expires_on: null, delivery_location: 'South scale', notes: 'Call first', status: 'open', filled_contract_id: null, created_at: stamp, updated_at: stamp }
+    await act(async () => { root.render(createElement(MemoryRouter, null, createElement(ContractEntry, { workspace: actionsWorkspace, scope, services: actionServices, saleLimit: null, initialOffer: htaOffer, onFilled: async (sale: GrainContract) => { fills.push(sale) }, onSaved: async () => undefined, onReceipt: () => undefined }))); await flush() })
     assert((container.querySelector('.contract-entry details') as HTMLDetailsElement).open && container.querySelector('.contract-entry-hint')?.textContent?.includes("came from the offer's futures month") && (control(container, 'Start') as HTMLInputElement).value === `${estimate.crop_year}-12-01`, 'A10: dates taken from an HTA offer month must be shown with a check-them hint.')
+    await click(button(container, 'Save sale and mark filled'))
+    assert(fills.length === 1 && fills[0]!.notes === 'Delivery location: South scale\nCall first', 'The filled sale must retain the delivery location and the original offer note.')
   } finally { await act(async () => { root.unmount() }); container.remove() }
 }
 

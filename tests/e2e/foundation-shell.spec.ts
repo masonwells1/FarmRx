@@ -2834,7 +2834,9 @@ test('A saved service cannot be logged twice when its task fails to close', asyn
   const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, rows)
   const saved: string[] = []
   let taskAttempts = 0
+  let logAttempts = 0
   await page.route('**/rest/v1/rpc/save_service_log_entry', async route => {
+    if (++logAttempts === 1) return route.fulfill({ status: 409, json: { code: '23514', message: 'Service unavailable' } })
     const { p_log: log } = route.request().postDataJSON()
     saved.push(log.id)
     await route.fulfill({ json: {
@@ -2856,6 +2858,11 @@ test('A saved service cannot be logged twice when its task fails to close', asyn
   await page.getByLabel('Work performed').fill('Oil change')
   await page.locator('.service-log').getByLabel('Cost', { exact: true }).fill('140')
   await page.getByLabel('Reset a reminder').selectOption(intervalA)
+  await page.getByRole('button', { name: 'Log service', exact: true }).click()
+  await expect(page.getByRole('alert').filter({ hasText: 'could not log this service' })).toBeVisible()
+  await expect(page.getByLabel('Work performed')).toHaveValue('Oil change')
+  expect(saved).toHaveLength(0)
+  expect(taskAttempts).toBe(0)
   await page.getByRole('button', { name: 'Log service', exact: true }).click()
   await expect(page.getByRole('alert').filter({ hasText: 'The service was logged' })).toBeVisible()
   expect(taskAttempts).toBe(1)
