@@ -165,6 +165,16 @@ select set_config('request.headers',jsonb_build_object(
 set role authenticated;
 insert into public.grain_alert_settings(farm_id,alert_emails,recipient_owner_id,recipient_access_epoch)
 values (:FRM,array['grower@example.test'],:WRK,999);
+do $$
+begin
+  begin
+    update public.grain_alert_settings set alert_emails=array['<office@example.test>']
+      where farm_id='00000000-0000-4000-8000-00000000ea10';
+    raise exception 'invalid copy recipient was accepted';
+  exception when check_violation then null;
+  end;
+end;
+$$;
 reset role;
 do $$
 begin

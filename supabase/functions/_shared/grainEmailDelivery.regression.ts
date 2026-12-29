@@ -33,6 +33,7 @@ Deno.test("scheduler HTTP handler delivers privately, idempotently, and reports 
   let pending: unknown = null
   let needsReview = false
   let loseReceipt = false
+  let revokeOnSave = false
   const sent: Array<Record<string, unknown>> = []
   const env: Record<string, string> = {
     SUPABASE_URL: "https://farmrx-test.supabase.invalid",
@@ -83,6 +84,7 @@ Deno.test("scheduler HTTP handler delivers privately, idempotently, and reports 
       if (payload.sent_at && loseReceipt) return new Response("receipt lost", { status: 503 })
       if ("pending_copy" in payload) pending = payload.pending_copy
       if (payload.review_needed) needsReview = true
+      if (payload.pending_copy && revokeOnSave) current = null
       return row({ id: deliveryId })
     }
     if (pathname.endsWith("/functions/v1/send-push")) return row({ sent: 0, failed: 0 })
@@ -111,6 +113,11 @@ Deno.test("scheduler HTTP handler delivers privately, idempotently, and reports 
     const opened = await actualEmailHandler(new Request("https://local.test/deliver", { method: "POST", headers, body: JSON.stringify({ alertKey: candidate.event_key, kind: "target_deadline", farmId, targetId }) }))
     assert(opened.status === 200 && providerCalls === 1, "Opening Grain after the scheduled email must suppress its duplicate.")
 
+    claimAvailable = true
+    revokeOnSave = true
+    assert((await schedule()).status === 200 && Number(providerCalls) === 1, "Revocation after saving the copy must still prevent dispatch.")
+    revokeOnSave = false
+    pending = null
     claimAvailable = true
     current = { ...candidate, access_epoch: 8 }
     const stale = await schedule()

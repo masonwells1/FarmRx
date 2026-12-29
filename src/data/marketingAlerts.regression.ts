@@ -40,6 +40,7 @@ assert(result.firedRuleIds.length === 0, 'A percent-marketed rule fired without 
 result = evaluateMarketingAlertRules({ ...workspace, production_estimates: workspace.production_estimates.map((estimate) => ({ ...estimate, expected_bushels: 0 })), marketing_alert_rules: [marketed] }, now)
 assert(result.firedRuleIds.length === 0 && result.conditions.every((condition) => !condition.met), 'A percent-marketed rule fired on a 0 bu estimate the server cannot judge.')
 assert(validateMarketingAlertRule({ ...price, direction: null }).length > 0 && validateMarketingAlertRule({ ...marketed, direction: 'at_or_above' }).length > 0 && validateMarketingAlertRule({ ...deadline, threshold: 1 }).length > 0, 'Per-type database constraint mirror accepted an invalid shape.')
+assert(['<friend@example.com>', 'office;staff@example.com'].every(address => validateAlertEmails([address]).length > 0), 'Reject recipient punctuation the provider will refuse.')
 assert(validateAlertEmails(['farmer@example.com', 'advisor@example.com']).length === 0 && validateAlertEmails([' bad@example.com']).length > 0 && validateAlertEmails(['a@b.co', 'c@d.co', 'e@f.co', 'g@h.co']).length > 0, 'Email validation did not mirror the applied settings constraints.')
 // P0-07: the live Grain position helper treats the cash target as all-in.
 assert(calculateGrainPosition(10_000, [], -0.20, 4.80).plannedRevenue === 48_000, 'P0-07: Grain position must not subtract basis from a $4.80 cash target.')

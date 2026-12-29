@@ -41,6 +41,11 @@ create function public.stamp_grain_alert_recipient_owner()
 returns trigger language plpgsql security definer set search_path = ''
 as $function$
 begin
+  -- 0027 already checks the list length and email shape. Also reject mail
+  -- delimiters that the delivery handler cannot use in a recipient.
+  if exists(select 1 from pg_catalog.unnest(new.alert_emails) as t(email) where email ~ '[;<>]') then
+    raise exception using errcode='23514',message='Enter only complete email addresses.';
+  end if;
   new.recipient_owner_id := null;
   new.recipient_access_epoch := null;
   if auth.uid() is not null then

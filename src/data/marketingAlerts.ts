@@ -23,7 +23,7 @@ const percentLabel = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }
  * and "Currently 49.9%" never sits beside a 49.95% goal the farm has already met. */
 export const marketedPercentLabel = (value: number) => percentLabel.format(Math.floor(value * 100 + 1e-9) / 100)
 
-const simpleEmail = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/
+const simpleEmail = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/
 /** A marketing-plan target is a cash price target; basis is already included. */
 export function validateAlertEmails(emails: string[]): string[] { if (emails.length > 3) return ['Use no more than three email addresses.']; if (emails.some((email) => email !== email.trim() || !simpleEmail.test(email))) return ['Enter complete email addresses, with no extra spaces.']; return [] }
 /** Mirrors marketing_alert_rules_fields_by_type exactly before any client write. */

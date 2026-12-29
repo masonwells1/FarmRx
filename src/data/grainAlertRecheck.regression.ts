@@ -43,7 +43,11 @@ const reportRecheck = edgeSource.indexOf('isGrainReminderCurrent(report.report_d
 const delivery = readFileSync(fileURLToPath(new URL('../../supabase/functions/_shared/grainEmailDelivery.ts', import.meta.url)), 'utf8')
 const providerRequest = edgeSource.indexOf("await deliverGrainEmail(")
 const guard = delivery.indexOf("await runWithRetainedExpectedOwnerAccess(")
-const fresh = delivery.indexOf("await currentGrainEmail(")
-assert(guard >= 0 && fresh > guard && delivery.indexOf("fetch('https://api.resend.com/emails'") > fresh, 'A fresh farm and condition check must precede the shared email provider request.')
+const claimCheck = delivery.indexOf("const currentForClaim = async () =>")
+const fresh = delivery.indexOf("await currentGrainEmail(", claimCheck)
+const prepared = delivery.indexOf("await currentForClaim()", fresh)
+const rechecked = delivery.indexOf("await currentForClaim()", guard)
+assert(claimCheck >= 0 && fresh > claimCheck && prepared > fresh && guard > prepared && rechecked > guard &&
+  delivery.indexOf("fetch('https://api.resend.com/emails'") > rechecked, 'Check the farm and condition before saving the copy and again at the provider boundary.')
 assert(priceRecheck >= 0 && deadlineRecheck > priceRecheck && reportRecheck > deadlineRecheck && providerRequest > reportRecheck, 'The deliver-grain-alert edge function must run the tested plan/report rechecks before its email provider request.')
 console.log('Grain alert recheck regression passed with synthetic data and a local fake provider.')
