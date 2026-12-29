@@ -20,6 +20,7 @@ create table public.grain_email_deliveries (
   lease uuid not null default pg_catalog.gen_random_uuid(),
   unique (farm_id, event_key)
 );
+create index grain_email_deliveries_owner_idx on public.grain_email_deliveries(owner_id);
 create index grain_email_deliveries_claimed_at_idx on public.grain_email_deliveries(claimed_at);
 alter table public.grain_email_deliveries enable row level security;
 create trigger farm_access_epoch_guard before insert or update or delete on public.grain_email_deliveries
@@ -31,6 +32,8 @@ grant select, update (sent_at) on public.grain_email_deliveries to service_role;
 alter table public.grain_alert_settings
   add column recipient_owner_id uuid references auth.users(id) on delete set null,
   add column recipient_access_epoch bigint check (recipient_access_epoch is null or recipient_access_epoch > 0);
+
+create index grain_alert_settings_recipient_owner_idx on public.grain_alert_settings(recipient_owner_id);
 
 create function public.stamp_grain_alert_recipient_owner()
 returns trigger language plpgsql security definer set search_path = ''
