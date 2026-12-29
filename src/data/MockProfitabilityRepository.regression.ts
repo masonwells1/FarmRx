@@ -33,12 +33,19 @@ async function regression_roundTripCopyAndBytes() {
   const first = await repo.getWorkspace(); const corn = first.budgets.find((budget) => budget.commodity_id === 'corn_yellow')!; const seed = first.cost_lines.find((line) => line.budget_id === corn.id && line.category === 'seed')!
   await repo.saveCostLine({ ...seed, amount_per_acre: 121 })
   const saved = await repo.getWorkspace(); assert(saved.cost_lines.find((line) => line.id === seed.id)?.amount_per_acre === 121, 'Profitability cost line did not round-trip.')
+  await repo.saveMarketingBudget(corn, 75, 0.125, null, corn.updated_at)
   await repo.saveBudget({ ...corn, rp_coverage_pct: 80, rp_aph_yield: 180, rp_projected_price: 4.62, rp_premium_per_acre: 28 })
   const insuranceSaved = (await repo.getWorkspace()).budgets.find((budget) => budget.id === corn.id)!; assert(insuranceSaved.rp_coverage_pct === 80 && insuranceSaved.rp_aph_yield === 180 && insuranceSaved.rp_projected_price === 4.62 && insuranceSaved.rp_premium_per_acre === 28, 'Profitability insurance columns did not round-trip.')
-  const copy: CropBudget = { ...corn, id: 'copied-budget', name: 'Corn copy', copied_from_budget_id: corn.id, created_at: '', updated_at: '' }
+  assert(insuranceSaved.marketing_active && insuranceSaved.profit_goal_per_acre === 75 && insuranceSaved.delivery_cost_per_bushel === 0.125, 'An ordinary budget save must preserve its marketing settings.')
+  await repo.saveBudget({ ...insuranceSaved, crop_year: insuranceSaved.crop_year + 1 }).then(() => { throw new Error('Active marketing budget moved to another year.') }, () => undefined)
+  await repo.createBudget({ ...insuranceSaved, id: 'blank-budget', name: 'New blank budget' })
+  const blank = (await repo.getWorkspace()).budgets.find(item => item.id === 'blank-budget')
+  assert(blank?.marketing_active === false && blank.profit_goal_per_acre === 0 && blank.delivery_cost_per_bushel === 0, 'A blank budget must not inherit the selected budget’s marketing settings.')
+  const copy: CropBudget = { ...insuranceSaved, id: 'copied-budget', name: 'Corn copy', copied_from_budget_id: corn.id, created_at: '', updated_at: '' }
   await repo.saveCostLine({ ...seed, amount_per_acre: 121, university_default_amount: 121 })
   await repo.copyBudget(corn.id, copy)
   const copied = await repo.getWorkspace(); const copiedSeed = copied.cost_lines.find((line) => line.budget_id === copy.id && line.category === 'seed')!; assert(copiedSeed && copiedSeed.id !== seed.id && copiedSeed.amount_per_acre === 121, 'Copy from budget did not deep-copy cost lines.')
+  const copiedBudget = copied.budgets.find((budget) => budget.id === copy.id); assert(copiedBudget?.marketing_active === false && copiedBudget.profit_goal_per_acre === 0 && copiedBudget.delivery_cost_per_bushel === 0, 'A copy of an active marketing budget must start inactive with zero goal and delivery allowance.')
   assert(copiedSeed.university_default_amount == null && copied.cost_lines.find((line) => line.id === seed.id)?.university_default_amount === 121, 'A copied cost line must not carry the U of I default badge; the source keeps it.')
   await repo.saveCostLine({ ...seed, amount_per_acre: 130 })
   assert((await repo.getWorkspace()).cost_lines.find((line) => line.id === copiedSeed.id)?.amount_per_acre === 121, 'Copied budget shares a cost-line reference with its source.')

@@ -12,7 +12,7 @@ export interface ProfitabilityRowBundle {
   allocations: unknown[]
   equipment: unknown[]
   /** Whether `budget_cost_lines.university_default_amount` exists on the live database; null when the probe could not tell. */
-  capabilities?: { university_default_amount: boolean | null }
+  capabilities?: { university_default_amount: boolean | null; marketing_budget_settings?: boolean | null }
 }
 
 export interface ReplaceMatrixStepsInput { farmId: string; budgetId: string; steps: ProfitabilityMatrixStep[]; expectedSteps?: ProfitabilityMatrixStep[] | null; context: FarmOperationContext }
@@ -24,6 +24,7 @@ export interface ProfitabilityDataGateway {
   loadWorkspace(farmId: string): Promise<ProfitabilityRowBundle>
   upsertBudget(farmId: string, row: CropBudget, context: FarmOperationContext): Promise<unknown>
   patchBudgetInsurance(farmId: string, budgetId: string, patch: InsuranceBudgetPatch, expectedUpdatedAt: string | null | undefined, context: FarmOperationContext): Promise<unknown>
+  saveMarketingBudget(farmId: string, budgetId: string, profitGoalPerAcre: number, deliveryCostPerBushel: number, expectedActiveBudgetId: string | null, expectedUpdatedAt: string, context: FarmOperationContext): Promise<unknown>
   upsertCostLine(farmId: string, row: BudgetCostLineWrite, context: FarmOperationContext): Promise<unknown>
   deleteCostLine(farmId: string, id: string, context: FarmOperationContext): Promise<unknown>
   equipmentCostSnapshot(farmId: string, request: EquipmentCostSnapshotRequest, action: 'preview' | 'insert' | 'replace', context: FarmOperationContext): Promise<unknown>

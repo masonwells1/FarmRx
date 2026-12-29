@@ -74,7 +74,7 @@ begin
     then raise exception 'authenticated can claim email leases'; end if;
   if has_column_privilege('service_role','public.grain_email_deliveries','first_attempt_at','UPDATE')
     or not has_column_privilege('service_role','public.grain_email_deliveries','sent_at','UPDATE')
-    then raise exception 'receipt updates must be limited to sent_at'; end if;
+    then raise exception 'service must be able to confirm a receipt but not change the retry window'; end if;
   if not has_function_privilege('service_role','public.claim_grain_email(uuid,text,uuid,bigint)','EXECUTE')
     then raise exception 'service role cannot claim email leases'; end if;
   if (select relrowsecurity from pg_catalog.pg_class where oid='public.grain_email_deliveries'::regclass) is not true
@@ -113,12 +113,13 @@ begin
   if v_first.delivery_id is null or v_first.lease_id is null then raise exception 'first lease was not claimed'; end if;
   if exists(select 1 from public.claim_grain_email(v_candidate.farm_id,v_key,v_candidate.owner_id,v_candidate.access_epoch))
     then raise exception 'a duplicate claim was returned before the lease expired'; end if;
-  update public.grain_email_deliveries set claimed_at=now()-interval '3 minutes'
+  update public.grain_email_deliveries set pending_copy='{"subject":"example","text":"original","routing":"test"}', claimed_at=now()-interval '3 minutes'
     where id=v_first.delivery_id and lease=v_first.lease_id;
   select * into v_again from public.claim_grain_email(v_candidate.farm_id,v_key,v_candidate.owner_id,v_candidate.access_epoch);
   if v_again.delivery_id is distinct from v_first.delivery_id or v_again.lease_id is null
     or v_again.lease_id=v_first.lease_id then raise exception 'stale lease was not replaced with same delivery id'; end if;
-  update public.grain_email_deliveries set sent_at=now()
+  if v_again.pending_copy->>'text' is distinct from 'original' then raise exception 'retry lost the original copy'; end if;
+  update public.grain_email_deliveries set sent_at=now(),pending_copy=null
     where id=v_again.delivery_id and lease=v_again.lease_id;
   if exists(select 1 from public.claim_grain_email(v_candidate.farm_id,v_key,v_candidate.owner_id,v_candidate.access_epoch))
     then raise exception 'a completed email was claimable twice'; end if;
@@ -134,6 +135,12 @@ begin
     or not exists(select 1 from public.grain_email_candidates(null,'usda_report',null,v_now)
       where report_name='Fixture USDA Report')
     then raise exception 'completed emails crowded out a pending batch'; end if;
+  select * into v_expired from public.claim_grain_email(v_candidate.farm_id,'changed-recipients',
+    v_candidate.owner_id,v_candidate.access_epoch);
+  update public.grain_email_deliveries set review_needed=true, claimed_at=now()-interval '3 minutes'
+    where id=v_expired.delivery_id;
+  if exists(select 1 from public.claim_grain_email(v_candidate.farm_id,'changed-recipients',
+    v_candidate.owner_id,v_candidate.access_epoch)) then raise exception 'a held email was claimed'; end if;
   select * into v_expired from public.claim_grain_email(v_candidate.farm_id,'expired-fixture',
     v_candidate.owner_id,v_candidate.access_epoch);
   update public.grain_email_deliveries set first_attempt_at=now()-interval '23 hours 1 second',

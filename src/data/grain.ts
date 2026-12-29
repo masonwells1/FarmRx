@@ -864,6 +864,7 @@ export interface GrainRepository {
   recordContractDelivery(delivery: GrainContractDelivery): Promise<void>
   saveMarketingPlanTarget(target: MarketingPlanTarget): Promise<void>
   replaceMarketingPlanTargets(scope: PositionScope, targets: MarketingPlanTarget[]): Promise<void>
+  appendMarketingPlanTargets(scope: PositionScope, targets: MarketingPlanTarget[]): Promise<void>
   saveCashBid(bid: CashBid): Promise<void>
   saveMarketingAlertRule(rule: MarketingAlertRule): Promise<void>
   deleteMarketingAlertRule(id: string): Promise<void>

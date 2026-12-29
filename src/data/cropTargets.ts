@@ -1,0 +1,53 @@
+import { roundDecimalHalfUp } from './decimal'
+import type { BudgetCostLine } from './profitability'
+
+// Six places cover matrix steps, budget rates and yields. Round only the displayed outcome.
+const unit = 1_000_000n
+const scaled = (value: number) => BigInt(Math.round(roundDecimalHalfUp(value, 6) * Number(unit)))
+function dollars(numerator: bigint, denominator: bigint, roundUp = false) {
+  const magnitude = numerator < 0n ? -numerator : numerator
+  const cents = (magnitude * 100n + (roundUp ? denominator - 1n : denominator / 2n)) / denominator
+  return Number(numerator < 0n ? -cents : cents) / 100
+}
+
+export function elevatorPrice(net: number, delivery: number) {
+  return Number(scaled(net) + scaled(delivery)) / Number(unit)
+}
+
+export function targetBid(costPerAcre: number, yieldPerAcre: number, profitGoalPerAcre: number, deliveryCostPerBushel: number) {
+  if (![costPerAcre, yieldPerAcre, profitGoalPerAcre, deliveryCostPerBushel].every(n => Number.isFinite(n) && n >= 0) || yieldPerAcre < 0.000001) {
+    throw new Error('Check the production cost, yield, profit goal and delivery costs.')
+  }
+  const quantity = scaled(yieldPerAcre)
+  return dollars((scaled(costPerAcre) + scaled(profitGoalPerAcre)) * unit + quantity * scaled(deliveryCostPerBushel), quantity * unit, true)
+}
+
+export type ProfitUnit = 'ac' | 'bu' | 'total'
+export type PricedCrop = { acres: number; priced: number; committed: number; revenue: number; deductionsCents: number }
+
+// A price scenario changes only grain without a final price. A short crop has no assumed buyout cost.
+export function cropResult(cost: number, production: number | { bushels: number }, price: number, delivery: number,
+  goal: number, acres: number, display: ProfitUnit, sales?: PricedCrop) {
+  const area = scaled(sales?.acres ?? (acres || 1))
+  // A harvest has a measured total. Dividing by acres first can move an exact target up a cent.
+  const bushels = typeof production === 'number' ? scaled(production) * area : scaled(production.bushels) * unit
+  if (area <= 0n || bushels <= 0n || bushels < scaled(sales?.committed ?? 0) * unit || (display === 'total' && !sales && !acres)) return null
+  const open = bushels - scaled(sales?.priced ?? 0) * unit
+  // Bushels = yield × acres (unit²). Match priced revenue, open revenue, delivery and cost at unit³.
+  const pricedRevenue = (scaled(sales?.revenue ?? 0) - BigInt(sales?.deductionsCents ?? 0) * (unit / 100n)) * unit ** 2n
+  const receipts = pricedRevenue + open * scaled(price) - bushels * scaled(delivery)
+  const margin = receipts - scaled(cost) * area * unit
+  const perAcre = area * unit * unit
+  const goalCost = scaled(goal) * area * unit
+  const available = receipts - goalCost
+  return {
+    value: dollars(margin, display === 'ac' ? perAcre : display === 'bu' ? bushels * unit : unit ** 3n),
+    maxCost: available < 0n ? null : Number(available * 100n / perAcre) / 100,
+    status: margin < 0n ? 'Loss' : margin < goalCost ? 'Below goal' : 'Goal met',
+    goalBid: open > 0n ? Math.max(0, dollars(open * scaled(price) - margin + goalCost, open * unit, true)) : null,
+  }
+}
+
+export function productionCost(lines: BudgetCostLine[]) {
+  return Number(lines.reduce((total, line) => total + scaled(line.amount_per_acre), 0n)) / Number(unit)
+}

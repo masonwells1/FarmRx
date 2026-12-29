@@ -1,3 +1,4 @@
+import { cropResult, productionCost } from "./data/cropTargets";
 import { AmendContract, ContractHistory, OpeningCrop } from "./GrainMarketing";
 import { Fragment, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Link, NavLink, useLocation } from "react-router";
@@ -19,8 +20,9 @@ import { useOptionalFarmAccess } from "./auth/FarmAccessContext";
 import { canEditFarmModule } from "./auth/farmContext";
 import { normalizeGrainSaleLimit, stableGrainSaleLimitId } from "./data/grainSettings";
 import { GrainSettlements } from "./GrainSettlements";
+import { MarketingPlanBuilder } from "./components/MarketingPlanBuilder";
 import { directSaleBushels, settlementSummary } from "./data/settlementSummary";
-import { averagePriceNeeded, lenderReportCsv, marketingCalendar, marketingPlanRows, replaceCalendarYearTargets, targetForMarketingMonth } from "./data/grainMarketingPlan";
+import { lenderReportCsv, marketingCalendar, marketingPlanRows, replaceCalendarYearTargets, targetForMarketingMonth } from "./data/grainMarketingPlan";
 // `base` is the row the editing session started from (the version the commit sends, so a row changed elsewhere conflicts);
 // `sent` is the last value this browser saved for the scope, kept so a replayed row of this browser's own is recognised.
 type SaleLimitDraft = { key: string; value: number | null; base: { id: string; updated_at: string } | null; sent?: number | null };
@@ -35,6 +37,8 @@ const isSaleLimitDraft = (key: string, payload: unknown): payload is SaleLimitDr
 import { getSaveReceipt, setSaveReceipt, useSaveReceipt } from "./lib/saveReceipt";
 import { createSubmitLock, createSubmitLockMap } from "./lib/submitLock";
 import type { BinInventory, BinTransaction, FirmOffer, FirmOfferStatus, FirmOfferType, GrainAlertSettings, GrainBin, GrainCarryGrid, GrainCarrySettings, GrainContract, GrainContractDelivery, GrainContractType, GrainLoad, GrainLoadDraft, GrainServices, GrainWorkspace, LoadTruck, MarketingAlertRule, MarketingAlertRuleType, MarketingPlanTarget, PositionScope, ProductionEstimate } from "./data/grain";
+import type { CropBudget } from "./data/profitability";
+import { marketingBudget } from "./data/marketingBudget";
 import { contractUndeliveredBushels, deriveBinLots, deriveCommittedFree, deriveCommittedFreeLot, deriveUnknownCropYearBushels } from "./data/committedFree";
 import type { BinLotOnHand } from "./data/committedFree";
 import { formatFarmDate } from "./lib/farmDate";
@@ -463,7 +467,13 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
   // The app remounts Grain on every tab change. Carry only the selection, then recheck it against this farm's fresh estimates.
   const location = useLocation();
   const view = location.state?.kind === "grain-view" ? location.state : null;
+  const [leftBudget, setLeftBudget] = useState<string | null>(null);
+  const budgetPlanId = leftBudget !== location.key && location.pathname === "/grain/plan" && location.state?.kind === "budget-plan" && typeof location.state.budgetId === "string" ? location.state.budgetId : null;
   const [selectedEstimateId, setSelectedEstimateId] = useState<string>(() => typeof view?.estimateId === "string" ? view.estimateId : "");
+  const [loadedBudget, setLoadedBudget] = useState<CropBudget | null>(null);
+  const budgetPlanBudget = loadedBudget?.id === budgetPlanId ? loadedBudget : null;
+  const [budgetPlanError, setBudgetPlanError] = useState("");
+  const [budgetPlanLoading, setBudgetPlanLoading] = useState(Boolean(budgetPlanId));
   const [filterYear, setFilterYear] = useState<number | null>(() => Number.isInteger(view?.year) ? view.year : null);
   const [editingTarget, setEditingTarget] = useState<{
     month: number;
@@ -507,6 +517,25 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
   ].includes(rawTab)
     ? rawTab
     : "";
+  useEffect(() => {
+    if (!budgetPlanId) return;
+    let active = true;
+    setBudgetPlanLoading(true);
+    setLoadedBudget(null);
+    setBudgetPlanError("");
+    void services.profitabilityRepository.getWorkspace().then((data) => {
+      if (!active) return;
+      const budget = data.budgets.find((item) => item.id === budgetPlanId && item.farm_id === data.fields.farm.id);
+      if (!budget?.marketing_active || marketingBudget(data, budget)?.id !== budget.id) setBudgetPlanError("Choose the current marketing budget in Profitability.");
+      else setLoadedBudget(budget);
+      setBudgetPlanLoading(false);
+    }).catch(() => {
+      if (!active) return;
+      setBudgetPlanError("Farm Rx could not open that crop budget. Check your connection and try again.");
+      setBudgetPlanLoading(false);
+    });
+    return () => { active = false; };
+  }, [budgetPlanId, services]);
   const contractKey = useRef<string | null>(null);
   useEffect(() => {
     if (!workspace || tabPath !== "contracts" || !view?.contractId || contractKey.current === location.key) return;
@@ -841,7 +870,11 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
       </section>
     );
   const selectedEstimate =
-    workspace.production_estimates.find(
+    budgetPlanId
+      ? budgetPlanBudget
+        ? workspace.production_estimates.find((estimate) => sameScope(estimate, budgetPlanBudget))
+        : undefined
+      : workspace.production_estimates.find(
       (estimate) => estimate.id === selectedEstimateId,
     ) ?? (lineEstimateId ? workspace.production_estimates.find((estimate) => estimate.id === lineEstimateId) : undefined) ?? deliveryDefaultEstimate(workspace.production_estimates);
   // Filter presentation only. Reconciliation, duplicate checks and saves need the complete farm.
@@ -925,11 +958,14 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
             <UsdaCalendar reports={workspace.usda_report_dates} timeZone={workspace.fields.farm.time_zone} />
           </>
         )}
+        {tabPath === "plan" && budgetPlanId && budgetPlanLoading && <section className="grain-section"><h2>Opening the crop budget</h2><p>Loading its marketing plan…</p></section>}
+        {tabPath === "plan" && budgetPlanId && !budgetPlanLoading && budgetPlanError && <section className="grain-section" role="alert"><h2>Marketing plan unavailable</h2><p>{budgetPlanError}</p></section>}
+        {tabPath === "plan" && budgetPlanId && !budgetPlanLoading && budgetPlanBudget && <FirstEstimate key={budgetPlanBudget.id} workspace={workspace} services={services} onSaved={refresh} canWrite={canWriteSettings} planBudget={budgetPlanBudget} />}
         {tabPath === "loads" && (
           <LoadsTab viewYear={viewYear} workspace={workspace} services={services} onSaved={refresh} canManageFarm={canManageFarm} />
         )}
         {tabPath === "storage" && storageTab}
-        {tabPath !== "" && tabPath !== "loads" && tabPath !== "storage" && (
+        {!budgetPlanId && tabPath !== "" && tabPath !== "loads" && tabPath !== "storage" && (
           <NeedsEstimate tabLabel={GRAIN_TABS.find((tab) => tab.slug === tabPath)?.label ?? "This"} hasCrops={workspace.fields.crop_assignments.length > 0} canWrite={canWriteSettings} />
         )}
         <aside className="compliance-note">
@@ -1066,7 +1102,8 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
             const year = Number(event.target.value);
             const matches = workspace.production_estimates.filter(row => row.crop_year === year);
             const next = matches.find(row => row.commodity_id === selectedEstimate.commodity_id && row.operating_entity_id === selectedEstimate.operating_entity_id && row.enterprise_label === selectedEstimate.enterprise_label) ?? matches[0];
-            if (next) setSelectedEstimateId(next.id);
+            if (budgetPlanId) setLeftBudget(location.key);
+            setSelectedEstimateId(next?.id ?? selectedEstimate.id);
             setFilterYear(year || null);
             setEditingTarget(null);
             setPlanError("");
@@ -1174,6 +1211,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
                 <select
                   value={selectedEstimate.id}
                   onChange={(event) => {
+                    if (budgetPlanId) setLeftBudget(location.key);
                     setSelectedEstimateId(event.target.value);
                     setPlanNotice("");
                   }}
@@ -1186,7 +1224,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
                 </select>
               </label>
             </div>
-            <div className="template-bar" aria-label="Marketing plan templates">
+            {!budgetPlanId && <div className="template-bar" aria-label="Marketing plan templates">
               {(Object.keys(templates) as Template[]).map((key) => (
                 <button
                   key={key}
@@ -1199,7 +1237,16 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
                   <span>{templates[key].description}</span>
                 </button>
               ))}
-            </div>
+            </div>}
+            {canWriteSettings && <MarketingPlanBuilder
+              key={scopeKey(selectedScope) + ":" + (budgetPlanId ?? "active")}
+              workspace={workspace}
+              services={services}
+              scope={selectedScope}
+              budgetId={budgetPlanId}
+              saleLimit={saleLimits[scopeKey(selectedScope)] ?? null}
+              onSaved={refresh}
+            />}
             {!canWriteSettings && <p className="panel-note plan-read-only">{READ_ONLY_GRAIN}</p>}
             {planNotice && (
               <p role="status" className={`save-receipt ${planNotice === "Plan saved." ? "save-receipt-saved" : "save-receipt-queued-offline"} plan-notice`}>{planNotice}</p>
@@ -2298,6 +2345,8 @@ function FirmOfferForm({
   onSave: (offer: FirmOffer) => Promise<void>;
 }) {
   const start = offer ?? initial;
+  const planned = start ? [] : workspace.marketing_plan_targets.filter(target => sameScope(target, scope) && target.target_price !== null)
+  const estimate = workspace.production_estimates.find(row => sameScope(row, scope))
   const [buyer, setBuyer] = useState(start?.buyer ?? "");
   const [type, setType] = useState<FirmOfferType>(start?.offer_type ?? "cash");
   const [amount, setAmount] = useState(start?.bushels.toString() ?? "");
@@ -2399,6 +2448,24 @@ function FirmOfferForm({
       <div>
         <h3>{offer ? "Edit firm offer" : "New firm offer"}</h3>
         <p className="offer-form-scope">{scopeLabel(workspace, scope)}</p>
+        {planned.length > 0 && estimate && !amount && !price && type === "cash" && (
+          <label>
+            Start from a cash target
+            <select defaultValue="" onChange={event => {
+              const target = planned.find(row => row.id === event.target.value)
+              if (!target || target.target_price === null) return
+              setPrice(String(target.target_price))
+              const quantity = activeProduction(estimate) * target.target_pct_of_production / 100
+              if (quantity > 0) setAmount(String(Number(quantity.toFixed(2))))
+            }}>
+              <option value="">Choose a month</option>
+              {planned.map(row => <option key={row.id} value={row.id}>
+                {monthLabel(row.target_month)} · {row.target_pct_of_production}% at {pricePerBu.format(row.target_price!)}
+              </option>)}
+            </select>
+          </label>
+        )}
+        {planned.length > 0 && type === "cash" && <small>Targets use the full monthly amount. Check unsold bushels and pending offers before saving.</small>}
       </div>
       <label>
         Buyer
@@ -2552,7 +2619,10 @@ function AlertRuleForm({
     setBreakeven(null);
     if (type === "price_target")
       services.profitabilityRepository
-        .getBreakeven(scope, workspace.fields)
+        .getBreakeven(scope, workspace.fields, (() => {
+          const estimate = workspace.production_estimates.find(row => sameScope(row, scope));
+          return estimate ? { bushels: activeProduction(estimate), acres: estimate.planted_acres } : undefined;
+        })())
         .then((value) => { if (live) setBreakeven(value); })
         .catch(() => { if (live) setBreakeven(null); });
     return () => { live = false; };
@@ -2565,6 +2635,7 @@ function AlertRuleForm({
     scope.operating_entity_id,
     scope.enterprise_label,
     workspace.fields,
+    workspace.production_estimates,
   ]);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -2884,6 +2955,7 @@ export function FirstEstimate({
   onSaved,
   compact = false,
   canWrite = true,
+  planBudget,
 }: {
   workspace: GrainWorkspace;
   services: GrainServices;
@@ -2891,19 +2963,20 @@ export function FirstEstimate({
   compact?: boolean;
   /** A member who may only view Grain is not offered Create estimate, which the server would refuse. */
   canWrite?: boolean;
+  planBudget?: CropBudget;
 }) {
   const errorIdBase = useId();
   const assignments = workspace.fields.crop_assignments;
   // One expected yield per crop and year: corn and beans yield very differently, so a single shared box
   // would hand the second crop the first one's number.
-  const [aph, setAph] = useState<Record<string, string>>({});
+  const [aph, setAph] = useState<Record<string, string>>(() => planBudget ? { [planBudget.crop_year + "|" + planBudget.commodity_id]: String(planBudget.expected_yield_per_acre) } : {});
   // Errors, and the Saving / Saved receipt, show on the card of the crop being created and nowhere else. Once the
   // estimate exists this card goes away and the crop's position card shows the same receipt (it follows the same id).
   const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
   const [creating, setCreating] = useState<{ id: string; key: string } | null>(null);
   const receipt = useSaveReceipt(creating?.id ?? null);
   const submitLock = useRef(createSubmitLock());
-  if (!assignments.length)
+  if (!assignments.length && !planBudget)
     return compact ? null : (
       <section className="empty-state grain-empty-state">
         <h2>No crops to track yet</h2>
@@ -2918,13 +2991,20 @@ export function FirstEstimate({
       (estimate) => `${estimate.crop_year}|${estimate.commodity_id}`,
     ),
   );
-  const grouped = new Map<string, (typeof assignments)[number]>();
+  type FirstEstimateScope = Pick<(typeof assignments)[number], "crop_year" | "commodity_id">;
+  const grouped = new Map<string, FirstEstimateScope>();
   // Planted acres per crop and year, summed the same way the server derives an estimate's acres.
   const acresByKey = new Map<string, number>();
   for (const assignment of assignments) {
     const key = `${assignment.crop_year}|${assignment.commodity_id}`;
+    if (planBudget?.operating_entity_id && !workspace.fields.fields.some(field => field.id === assignment.field_id && field.operating_entity_id === planBudget.operating_entity_id)) continue;
     acresByKey.set(key, (acresByKey.get(key) ?? 0) + (assignment.planted_acres ?? 0));
     if (!covered.has(key) && !grouped.has(key)) grouped.set(key, assignment);
+  }
+  const hasBudgetScopeEstimate = planBudget && workspace.production_estimates.some((estimate) => sameScope(estimate, planBudget));
+  if (planBudget && !hasBudgetScopeEstimate) {
+    grouped.clear();
+    grouped.set(planBudget.crop_year + "|" + planBudget.commodity_id, { crop_year: planBudget.crop_year, commodity_id: planBudget.commodity_id });
   }
   if (compact && grouped.size === 0) return null;
   if (!canWrite) return compact ? null : (
@@ -2932,7 +3012,7 @@ export function FirstEstimate({
       <div className="section-heading"><div><h2>No grain estimate yet</h2><p>{READ_ONLY_GRAIN}</p></div></div>
     </section>
   );
-  const create = async (assignment: (typeof assignments)[number]) => {
+  const create = async (assignment: FirstEstimateScope) => {
     const key = `${assignment.crop_year}|${assignment.commodity_id}`;
     const yieldValue = typedAmount(aph[key] ?? "");
     // Something typed that is not a number ("180,5") is named as that, not as a missing yield.
@@ -2955,8 +3035,8 @@ export function FirstEstimate({
         farm_id: workspace.fields.farm.id,
         crop_year: assignment.crop_year,
         commodity_id: assignment.commodity_id,
-        operating_entity_id: null,
-        enterprise_label: null,
+        operating_entity_id: planBudget?.crop_year === assignment.crop_year && planBudget.commodity_id === assignment.commodity_id ? planBudget.operating_entity_id : null,
+        enterprise_label: planBudget?.crop_year === assignment.crop_year && planBudget.commodity_id === assignment.commodity_id ? planBudget.enterprise_label : null,
         planted_acres: null,
         aph_yield: yieldValue,
         expected_bushels: 0,
@@ -3116,11 +3196,12 @@ export function PositionCard({
   // The profitability read failed (no signal, or a member who cannot read Profitability): coverage is unknown, not missing.
   const [coverageReadFailed, setCoverageReadFailed] = useState(false);
   const scope = scopeOf(estimate);
+  const production = activeProduction(estimate);
   useEffect(() => {
     let active = true;
     setBreakeven(null);
     void services.profitabilityRepository
-      .getBreakeven(scope, workspace.fields)
+      .getBreakeven(scope, workspace.fields, { bushels: production, acres: estimate.planted_acres })
       .then(value => { if (active) setBreakeven(value); })
       .catch(() => { if (active) setBreakeven(null); });
     return () => { active = false; };
@@ -3132,11 +3213,12 @@ export function PositionCard({
     scope.operating_entity_id,
     scope.enterprise_label,
     workspace.fields,
+    production,
+    estimate.planted_acres,
   ]);
   const commodity = workspace.fields.commodities.find(
     (item) => item.id === scope.commodity_id,
   )!;
-  const production = activeProduction(estimate);
   const contracts = scopeRows(workspace.grain_contracts, scope);
   const basis = latestBasis(workspace, scope);
   const plannedPrice = manualPlannedPrice(workspace, scope);
@@ -3755,14 +3837,21 @@ export function ActualVsPlan({
   const contractUndelivered = contracts.reduce((sum, contract) => sum + contractUndeliveredBushels(contract, workspace.grain_contract_deliveries), 0);
   const binsAreWholeFarm = scope.operating_entity_id !== null || scope.enterprise_label !== null;
   const deliveredUnpriced = ledger.deliveredUnpricedBushels;
-  const [breakeven, setBreakeven] = useState<number | null>(null);
+  const [economics, setEconomics] = useState<{ cost: number; goal: number; delivery: number; name: string } | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
   const [shortfall, setShortfall] = useState("10");
   useEffect(() => {
     let active = true;
-    if (services) void services.profitabilityRepository.getBreakeven(scope, workspace.fields).then((value) => { if (active) setBreakeven(value) }).catch(() => { if (active) setBreakeven(null) });
+    setEconomics(null);
+    if (services) void services.profitabilityRepository.getWorkspace().then(data => {
+      const budget = marketingBudget(data, scope);
+      if (!active || !budget) return;
+      const cost = productionCost(data.cost_lines.filter(line => line.budget_id === budget.id));
+      if (cost > 0) setEconomics({ cost, goal: budget.profit_goal_per_acre ?? 0, delivery: budget.delivery_cost_per_bushel ?? 0, name: budget.name });
+    }).catch(() => { if (active) setEconomics(null); });
     return () => { active = false };
   }, [services, scope.farm_id, scope.crop_year, scope.commodity_id, scope.operating_entity_id, scope.enterprise_label, workspace.fields]);
+  const profitGoalPerAcre = economics?.goal ?? 0;
   const downloadCsv = () => {
     const blob = new Blob([lenderReportCsv(scopeLabel(workspace, scope), scope.crop_year, production, plan, { committedBushels: contractUndelivered, inBinBushels: inventoryPosition.onHand, deliveredUnpricedBushels: deliveredUnpriced,
       asOf, basis: estimate.drives_math, fees, shares, wholeFarmBins: binsAreWholeFarm, directBushels: position.directBushels,
@@ -3774,10 +3863,15 @@ export function ActualVsPlan({
   };
   const reduction = shortfall.trim() === "" ? NaN : Number(shortfall);
   const stressed = Number.isFinite(reduction) && reduction >= 0 && reduction <= 100 ? production * (1 - reduction / 100) : null;
-  const neededPrice = (profitPerAcre: number, scenarioProduction = production) =>
-    averagePriceNeeded(scenarioProduction, estimate.planted_acres,
-      breakeven === null || scenarioProduction <= 0 ? null : breakeven * production / scenarioProduction,
-      position.finalRevenue, position.finalBushels, profitPerAcre);
+  const neededPrice = (profitPerAcre = profitGoalPerAcre, scenarioProduction = production) => {
+    const acres = estimate.planted_acres;
+    if (!economics || !acres || shares > 0) return null;
+    return cropResult(economics.cost, { bushels: scenarioProduction }, 0, economics.delivery, profitPerAcre, acres, 'ac', {
+      acres, committed: sold, priced: position.finalBushels, revenue: position.finalRevenue,
+      deductionsCents: fees + ledger.discountsCents + ledger.checkoffCents,
+    })?.goalBid ?? null;
+  };
+  const neededGoals = [...new Set([0, 25, 50, profitGoalPerAcre])].sort((a,b) => a-b);
   const priceText = (value: number | null) => value === null ? "Not available" : value <= 0 ? "$0 or less per bu" : `${pricePerBu.format(value)} per bu`;
   return (
     <section className="grain-section actual-plan-card">
@@ -3857,13 +3951,18 @@ export function ActualVsPlan({
       {plan.outsideWindowBushels > 0 && <p className="panel-note">{displayBushels(plan.outsideWindowBushels)} contracted bushels are dated outside this plan window and stay in the total only.</p>}
       <section className="grain-plan-goals" aria-label="Average price still needed">
         <h3>Average price still needed across unpriced bushels</h3>
-        <p>Uses priced contract value, current breakeven, and current production. Only the portions with a final price count toward priced revenue. Fees and deductions are excluded.</p>
-        {[0, 25, 50].map((profit) => <p key={profit}>{profit === 0 ? "To break even" : `For $${profit} profit per acre`}: <strong>{priceText(neededPrice(profit))}</strong></p>)}
+        {!economics ? <p>Choose a costed budget for this crop and year in Profitability.</p>
+          : !estimate.planted_acres ? <p>Add acres to the production estimate to calculate remaining prices.</p>
+          : shares > 0 ? <p>Check landlord shares before comparing sales with the full crop budget.</p>
+          : sold > production ? <p>Commitments exceed production. Check delivery obligations.</p>
+          : position.finalBushels >= production ? <p>No bushels remain to price.</p>
+          : <p>{economics.name} · {money.format(economics.cost)}/ac on {displayBushels(estimate.planted_acres)} acres. Includes recorded contract fees, settlement deductions and {pricePerBu.format(economics.delivery)}/bu in extra costs. Only final prices count as priced revenue.</p>}
+        {neededGoals.map((profit) => <p key={profit}>{profit === 0 ? "To break even" : `For ${money.format(profit)} profit per acre`}: <strong>{priceText(neededPrice(profit))}</strong></p>)}
         <label>What if production drops by (%)?
           <input type="number" min="0" max="100" step="any" value={shortfall} onChange={event => setShortfall(event.target.value)} />
         </label>
         <p aria-live="polite">{stressed === null ? "Enter a loss from 0 to 100 percent." : <>
-          {displayBushels(stressed)} bu available at the same total cost. {sold > stressed + 0.00001
+          {displayBushels(stressed)} bu available with the same production budget. {sold > stressed + 0.00001
             ? <strong>{displayBushels(sold - stressed)} bu short of commitments.</strong>
             : <>Break even at <strong>{priceText(neededPrice(0, stressed))}</strong> on unpriced bushels.</>}
         </>}</p>
@@ -5782,7 +5881,10 @@ export function TargetEditor({
     // unchanged can still save with its saved price instead of "try again" forever. A late answer still lands.
     const giveUp = setTimeout(() => { if (active) { setBreakeven(null); setBreakevenLoaded(true); } }, 10_000);
     void services.profitabilityRepository
-      .getBreakeven(scope, workspace.fields)
+      .getBreakeven(scope, workspace.fields, (() => {
+        const estimate = workspace.production_estimates.find(row => sameScope(row, scope));
+        return estimate ? { bushels: activeProduction(estimate), acres: estimate.planted_acres } : undefined;
+      })())
       .then((value) => { if (active) { clearTimeout(giveUp); setBreakeven(value); setBreakevenLoaded(true); } })
       .catch(() => { if (active) { clearTimeout(giveUp); setBreakeven(null); setBreakevenLoaded(true); } });
     return () => { active = false; clearTimeout(giveUp); };
@@ -5794,6 +5896,7 @@ export function TargetEditor({
     scope.operating_entity_id,
     scope.enterprise_label,
     workspace.fields,
+    workspace.production_estimates,
   ]);
   // A modal the way the confirm dialogs are: focus starts in the % box, Escape closes, Tab stays inside, and focus goes back to
   // the month that opened it. A confirm opened on top of it (Remove this month) handles its own keys first.
@@ -5945,6 +6048,8 @@ export function TargetEditor({
         {(formError || error) && (
           <p className="form-error" role="alert">{formError || error}</p>
         )}
+        {target?.notes && <p className="panel-note">{target.notes}</p>}
+        {target?.target_price != null && <p className="panel-note">Grain checks saved cash targets against recent local bids for this crop year. You can also start a new firm offer from this target.</p>}
         <div className="target-modal-actions">
           <button className="primary-action" type="submit">
             Save target

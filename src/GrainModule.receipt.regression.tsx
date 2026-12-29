@@ -8,7 +8,7 @@ import { ConfirmDialogHost } from './components/ConfirmDialog'
 import { fieldsSeedForRegression } from './data/MockFieldsRepository'
 import { basisCentsPrompt, recordedBinLots, type BinTransaction, type FirmOffer, type GrainBin, type GrainContract, type GrainContractDelivery, type GrainLoad, type GrainServices, type GrainWorkspace, type MarketingPlanTarget, type ProductionEstimate } from './data/grain'
 import { setSaveReceipt, useSaveReceipt } from './lib/saveReceipt'
-import { averagePriceNeeded, lenderReportCsv, marketingCalendar, marketingPlanRows, replaceCalendarYearTargets, targetForMarketingMonth } from './data/grainMarketingPlan'
+import { averagePriceNeeded, lenderReportCsv, marketingCalendar, marketingPercentFromBushels, marketingPlanRows, marketingTargetDate, plannedBeforeHarvest, replaceCalendarYearTargets, targetForMarketingMonth } from './data/grainMarketingPlan'
 
 function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message) }
 const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -28,6 +28,8 @@ const stamp = '2026-10-01T00:00:00.000Z'
   const oct = rows.rows.find((row) => row.targetMonth === '2026-10-01')!
   assert(oct.targetPct === 10 && oct.actualBushels === 100 && oct.cumulativeActualBushels === 100 && rows.rows.find((row) => row.targetMonth === '2027-10-01')?.planShortfallBushels === 200 && rows.unknownDateBushels === 50, `The plan compares only dated sales in the matching year, reports shortfalls and calls out unknown dates: ${JSON.stringify({ oct, unknown: rows.unknownDateBushels })}`)
   assert(Math.abs((averagePriceNeeded(1_000, 100, 4, 500, 100, 25) ?? 0) - 20 / 3) < 0.000001 && averagePriceNeeded(1_000, 100, 4, 500, 1_000) === null, 'Needed prices account for priced contract value, per-acre goals and no remaining bushels.')
+  assert(plannedBeforeHarvest([{ targetMonth: '2027-03-01', percent: 10 }, { targetMonth: '2027-07-01', percent: 10 }, { targetMonth: '2027-11-01', percent: 15 }, { targetMonth: '2028-01-01', percent: 20 }], '2027-10-01') === 20 && plannedBeforeHarvest([{ targetMonth: '2027-11-01', percent: 10 }, { targetMonth: '2028-01-01', percent: 20 }], '2027-10-01') === 0, 'Pre-harvest checks compare full target dates; January and March storage months follow the harvest year.')
+  assert(marketingTargetDate(2027, 1, 1) === '2028-01-01' && marketingPercentFromBushels(150, 1_000) === 15 && marketingPercentFromBushels(10, 0) === null, 'Storage targets use the following calendar year and bushel plans convert to percentages only with valid production.')
   const csv = lenderReportCsv('Corn', 2026, 1_000, rows)
   assert(csv.includes('Contracts with no sale date') && csv.includes('2026-10') && csv.includes('not settlement or payment'), 'The lender export discloses missing-date and payment assumptions.')
   const settlementCsv = lenderReportCsv('Corn', 2026, 1_000, rows, { committedBushels: 800, inBinBushels: 900, deliveredUnpricedBushels: 100, grossCents: 50000, deductionsCents: 500, netCents: 49500, paidCents: 40000, receivableCents: 9500, overdueCents: 1000 })

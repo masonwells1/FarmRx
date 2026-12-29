@@ -1,3 +1,5 @@
+import { isIncompleteBudget, missingPresetCostLines, pendingPresetLines } from './budgetInputCosts'
+import { farmdocCropKind } from './farmdocDefaults'
 import { boundedDecimal, nullableBoundedDecimal } from './decimal'
 import type { FieldsData, FieldsRepository } from './fields'
 import type { PositionScope } from './grain'
@@ -5,6 +7,7 @@ import type { BudgetCostLineWrite, ProfitabilityDataGateway, ProfitabilityRowBun
 import { defaultMatrixValues } from './profitabilityCalculations'
 import { validateRevenueProtectionInputs } from './insuranceMath'
 import { insuranceColumns } from './SupabaseProfitabilityDataGateway'
+import { inactiveMarketingSettings, marketingBreakeven } from './marketingBudget'
 import { SOURCED_COST_LINE_EDIT_MESSAGE } from './profitability'
 import type { BudgetCostLine, BudgetFieldAllocation, CostLineSourceKind, CropBudget, EquipmentCostSnapshotCandidate, EquipmentCostSnapshotPreview, EquipmentCostSnapshotProvenance, EquipmentCostSnapshotRequest, InsuranceBudgetPatch, MatrixAxis, ProfitabilityEquipment, ProfitabilityMatrixStep, ProfitabilityRepository, ProfitabilityWorkspace } from './profitability'
 import type { FarmOperationContext } from './farmOperationContext'
@@ -29,7 +32,7 @@ function mapBudget(value: unknown): CropBudget {
   const row = object(value)
   const copied_from_budget_id = required(row, 'copied_from_budget_id')
   const coverage = required(row, 'rp_coverage_pct'); const aph = required(row, 'rp_aph_yield'); const projectedPrice = required(row, 'rp_projected_price'); const premium = required(row, 'rp_premium_per_acre')
-  const result: CropBudget = { id: id(required(row, 'id')), ...scope(row), name: text(required(row, 'name'), 160), expected_yield_per_acre: number(required(row, 'expected_yield_per_acre')), expected_price_per_bushel: number(required(row, 'expected_price_per_bushel')), rp_coverage_pct: coverage === null ? null : number(coverage), rp_aph_yield: aph === null ? null : number(aph), rp_projected_price: projectedPrice === null ? null : number(projectedPrice), rp_premium_per_acre: premium === null ? null : number(premium), copied_from_budget_id: copied_from_budget_id === null ? null : id(copied_from_budget_id), created_at: stamp(required(row, 'created_at')), updated_at: stamp(required(row, 'updated_at')) }
+  const result: CropBudget = { id: id(required(row, 'id')), ...scope(row), name: text(required(row, 'name'), 160), expected_yield_per_acre: number(required(row, 'expected_yield_per_acre')), expected_price_per_bushel: number(required(row, 'expected_price_per_bushel')), rp_coverage_pct: coverage === null ? null : number(coverage), rp_aph_yield: aph === null ? null : number(aph), rp_projected_price: projectedPrice === null ? null : number(projectedPrice), rp_premium_per_acre: premium === null ? null : number(premium), copied_from_budget_id: copied_from_budget_id === null ? null : id(copied_from_budget_id), notes: typeof row.notes === 'string' ? row.notes : null, marketing_active: row.marketing_active === true, profit_goal_per_acre: row.profit_goal_per_acre == null ? 0 : number(row.profit_goal_per_acre), delivery_cost_per_bushel: row.delivery_cost_per_bushel == null ? 0 : number(row.delivery_cost_per_bushel), created_at: stamp(required(row, 'created_at')), updated_at: stamp(required(row, 'updated_at')) }
   if (!result.name.trim() || result.expected_yield_per_acre <= 0 || result.expected_price_per_bushel <= 0 || validateRevenueProtectionInputs(result).length) fail('Farm Rx found an invalid budget.')
   return result
 }
@@ -156,6 +159,7 @@ export function normalizeAllocationDecimals(value: BudgetFieldAllocation): Budge
 export interface ProfitabilityOperationWriter {
   createBudgetOperation(value: CropBudget, priceSteps: ProfitabilityMatrixStep[], yieldSteps: ProfitabilityMatrixStep[], context: FarmOperationContext): Promise<{ budget: CropBudget; steps: ProfitabilityMatrixStep[] }>
   saveBudgetOperation(value: CropBudget, context: FarmOperationContext): Promise<CropBudget>
+  saveMarketingBudgetOperation(budget: CropBudget, profitGoalPerAcre: number, deliveryCostPerBushel: number, expectedActiveBudgetId: string | null, expectedUpdatedAt: string, context: FarmOperationContext): Promise<CropBudget>
   saveBudgetInsuranceOperation(budgetId: string, patch: InsuranceBudgetPatch, expectedUpdatedAt: string | null | undefined, context: FarmOperationContext): Promise<CropBudget>
   saveCostLineOperation(value: BudgetCostLineWrite, context: FarmOperationContext): Promise<BudgetCostLine>
   deleteCostLineOperation(id: string, context: FarmOperationContext): Promise<string>
@@ -187,7 +191,7 @@ export class SupabaseProfitabilityRepository implements ProfitabilityRepository,
     let bundle: ProfitabilityRowBundle
     try { bundle = await this.dependencies.gateway.loadWorkspace(farmId) }
     catch (error) { if (error instanceof Error && error.message === 'PROFITABILITY_PRIVATE_ACCESS_DENIED') fail(PRIVACY_DENIED); throw error }
-    return { budgets: bundle.budgets.map(mapBudget), cost_lines: bundle.cost_lines.map(mapCostLine), matrix_steps: bundle.matrix_steps.map(mapMatrixStep), allocations: bundle.allocations.map(mapAllocation), equipment: bundle.equipment.map(mapEquipment), capabilities: bundle.capabilities ?? { university_default_amount: null } }
+    return { budgets: bundle.budgets.map(mapBudget), cost_lines: bundle.cost_lines.map(mapCostLine), matrix_steps: bundle.matrix_steps.map(mapMatrixStep), allocations: bundle.allocations.map(mapAllocation), equipment: bundle.equipment.map(mapEquipment), capabilities: bundle.capabilities ?? { university_default_amount: null, marketing_budget_settings: null } }
   }
   private validateBudget(value: CropBudget, farmId: string, fields: FieldsData) {
     if (value.farm_id !== farmId) fail('Farm Rx could not verify the farm for this budget.')
@@ -261,7 +265,7 @@ export class SupabaseProfitabilityRepository implements ProfitabilityRepository,
   }
   async createBudgetOperation(value: CropBudget, priceSteps: ProfitabilityMatrixStep[], yieldSteps: ProfitabilityMatrixStep[], context: FarmOperationContext) {
     const farmId = await this.operationFarmId(context); const fields = await this.operationFields(context)
-    const normalized: CropBudget = normalizeBudgetDecimals({ ...value, farm_id: farmId, copied_from_budget_id: null })
+    const normalized: CropBudget = normalizeBudgetDecimals({ ...value, ...inactiveMarketingSettings, farm_id: farmId, copied_from_budget_id: null })
     this.validateBudget(normalized, farmId, fields)
     const steps = [...priceSteps, ...yieldSteps].map((step) => normalizeMatrixStepDecimals({ ...step, budget_id: normalized.id }))
     this.validateMatrix(steps)
@@ -294,10 +298,39 @@ export class SupabaseProfitabilityRepository implements ProfitabilityRepository,
     this.validateBudget(normalized, farmId, fields)
     const raw = await this.loadRaw(farmId)
     const existing = raw.budgets.find((item) => item.id === normalized.id)
+    if (existing && isIncompleteBudget(existing) && !isIncompleteBudget(normalized)) {
+      const commodity = fields.commodities.find(item => item.id === existing.commodity_id)
+      const kind = farmdocCropKind(commodity?.crop_family ?? commodity?.name ?? '')
+      const costs = raw.cost_lines.filter(line => line.budget_id === existing.id)
+      if (!kind || missingPresetCostLines(pendingPresetLines(existing, kind), costs).length) fail('Finish saving the missing costs before using this budget.')
+    }
+    if (existing?.marketing_active && (existing.crop_year !== normalized.crop_year || existing.commodity_id !== normalized.commodity_id || existing.operating_entity_id !== normalized.operating_entity_id || existing.enterprise_label !== normalized.enterprise_label)) fail('Copy this marketing budget before changing its crop, year, business or enterprise.')
     if (existing && (existing.crop_year !== normalized.crop_year || existing.commodity_id !== normalized.commodity_id || existing.operating_entity_id !== normalized.operating_entity_id) && raw.allocations.some((item) => item.budget_id === normalized.id)) fail('Remove field allocations before changing this budget’s crop, year, or entity.')
     const saved = mapBudget(await this.dependencies.gateway.upsertBudget(farmId, normalized, context))
     this.validateBudget(saved, farmId, fields)
     if (saved.id !== normalized.id || saved.farm_id !== farmId || saved.crop_year !== normalized.crop_year || saved.commodity_id !== normalized.commodity_id || saved.operating_entity_id !== normalized.operating_entity_id || saved.enterprise_label !== normalized.enterprise_label) fail('Farm Rx could not confirm this budget saved.')
+    return saved
+  }
+
+  async saveMarketingBudget(value: CropBudget, profitGoalPerAcre: number, deliveryCostPerBushel: number, expectedActiveBudgetId: string | null, expectedUpdatedAt: string) {
+    await this.saveMarketingBudgetOperation(value, profitGoalPerAcre, deliveryCostPerBushel, expectedActiveBudgetId, expectedUpdatedAt, await this.dependencies.getOperationContext())
+    return 'saved' as const
+  }
+
+  async saveMarketingBudgetOperation(value: CropBudget, profitGoalPerAcre: number, deliveryCostPerBushel: number, expectedActiveBudgetId: string | null, expectedUpdatedAt: string, context: FarmOperationContext): Promise<CropBudget> {
+    const farmId = await this.operationFarmId(context)
+    const workspace = await this.loadRaw(farmId); await this.dependencies.verifyOperationContext(context)
+    const budget = workspace.budgets.find((item) => item.id === value.id) ?? fail('That budget changed before the marketing plan could be saved. Refresh and try again.')
+    if (budget.crop_year !== value.crop_year || budget.commodity_id !== value.commodity_id || budget.operating_entity_id !== value.operating_entity_id || budget.enterprise_label !== value.enterprise_label) fail('That budget changed before the marketing plan could be saved. Refresh and try again.')
+    if (profitGoalPerAcre < 0 || deliveryCostPerBushel < 0) fail('Profit goals and delivery costs cannot be negative.')
+    const goal = boundedDecimal(profitGoalPerAcre, { precision: 14, scale: 2, label: 'the profit goal per acre' })
+    const delivery = boundedDecimal(deliveryCostPerBushel, { precision: 12, scale: 4, label: 'the delivery cost per bushel' })
+    const currentActive = workspace.budgets.find((item) => item.marketing_active && item.farm_id === farmId && item.crop_year === value.crop_year && item.commodity_id === value.commodity_id && item.operating_entity_id === value.operating_entity_id && item.enterprise_label === value.enterprise_label)?.id ?? null
+    const replayed = currentActive === value.id && budget.marketing_active === true && budget.profit_goal_per_acre === goal && budget.delivery_cost_per_bushel === delivery
+    if ((!replayed && currentActive !== expectedActiveBudgetId) || (!replayed && budget.updated_at !== expectedUpdatedAt)) fail('MARKETING_BUDGET_CHANGED')
+    const saved = mapBudget(await this.dependencies.gateway.saveMarketingBudget(farmId, value.id, goal, delivery, expectedActiveBudgetId, expectedUpdatedAt, context))
+    await this.dependencies.verifyOperationContext(context)
+    if (saved.id !== value.id || saved.farm_id !== farmId || !saved.marketing_active || saved.profit_goal_per_acre !== goal || saved.delivery_cost_per_bushel !== delivery) fail('Farm Rx could not confirm this marketing budget saved.')
     return saved
   }
 
@@ -418,7 +451,7 @@ export class SupabaseProfitabilityRepository implements ProfitabilityRepository,
   }
   async copyBudgetOperation(sourceBudgetId: string, value: CropBudget, costLines: BudgetCostLineWrite[], matrixSteps: ProfitabilityMatrixStep[], context: FarmOperationContext): Promise<CropBudget> {
     const farmId = await this.operationFarmId(context); const fields = await this.operationFields(context)
-    const normalized: CropBudget = normalizeBudgetDecimals({ ...value, farm_id: farmId, copied_from_budget_id: sourceBudgetId })
+    const normalized: CropBudget = normalizeBudgetDecimals({ ...value, ...inactiveMarketingSettings, farm_id: farmId, copied_from_budget_id: sourceBudgetId })
     this.validateBudget(normalized, farmId, fields)
     if (!uuid.test(sourceBudgetId) || normalized.id === sourceBudgetId) fail('Farm Rx could not copy this budget.')
     const normalizedLines = costLines.map((line) => normalizeCostLineDecimals(manualCostLineWrite(line)))
@@ -431,11 +464,8 @@ export class SupabaseProfitabilityRepository implements ProfitabilityRepository,
     return saved
   }
 
-  async getBreakeven(scope: PositionScope, _fields: FieldsData): Promise<number | null> {
+  async getBreakeven(scope: PositionScope, _fields: FieldsData, production?: { bushels: number; acres: number | null }): Promise<number | null> {
     const workspace = await this.getWorkspace()
-    const match = workspace.budgets.find((item) => item.farm_id === scope.farm_id && item.crop_year === scope.crop_year && item.commodity_id === scope.commodity_id && item.operating_entity_id === scope.operating_entity_id && item.enterprise_label === scope.enterprise_label)
-    if (!match) return null
-    const cost = workspace.cost_lines.filter((line) => line.budget_id === match.id).reduce((total, line) => total + line.amount_per_acre, 0)
-    return cost / match.expected_yield_per_acre
+    return marketingBreakeven(workspace, scope, production)
   }
 }

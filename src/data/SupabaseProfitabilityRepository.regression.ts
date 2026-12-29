@@ -58,6 +58,22 @@ class FakeGateway implements ProfitabilityDataGateway {
     if (!current) throw new Error('missing budget')
     const response = { ...current, ...patch }; this.afterInsuranceMutation?.(); return response
   }
+  async saveMarketingBudget(_farmId: string, budgetId: string, profitGoalPerAcre: number, deliveryCostPerBushel: number, expectedActiveBudgetId: string | null, expectedUpdatedAt: string) {
+    this.guard()
+    const budgets = this.state.bundle.budgets as Array<Record<string, unknown>>
+    const target = budgets.find((item) => item.id === budgetId && item.farm_id === this.state.scope.farm_id)
+    if (!target) throw new Error('missing budget')
+    const sameScope = (item: Record<string, unknown>) => item.farm_id === target.farm_id && item.crop_year === target.crop_year && item.commodity_id === target.commodity_id && item.operating_entity_id === target.operating_entity_id && item.enterprise_label === target.enterprise_label
+    const active = budgets.find((item) => sameScope(item) && item.marketing_active === true)
+    const currentActive = typeof active?.id === 'string' ? active.id : null
+    if (currentActive === budgetId && target.marketing_active === true && target.profit_goal_per_acre === profitGoalPerAcre && target.delivery_cost_per_bushel === deliveryCostPerBushel) return structuredClone(target)
+    if (currentActive !== expectedActiveBudgetId || target.updated_at !== expectedUpdatedAt) throw new Error('MARKETING_BUDGET_CHANGED')
+    for (const item of budgets) if (sameScope(item)) item.marketing_active = false
+    target.marketing_active = true
+    target.profit_goal_per_acre = profitGoalPerAcre
+    target.delivery_cost_per_bushel = deliveryCostPerBushel
+    return structuredClone(target)
+  }
   async upsertCostLine(_farmId: string, row: BudgetCostLineWrite) {
     this.guard(); this.costLineInputs.push(structuredClone(row))
     const siblings = this.state.bundle.cost_lines as Array<Record<string, unknown>>
@@ -92,7 +108,7 @@ class FakeGateway implements ProfitabilityDataGateway {
   }
   async createBudgetWithMatrix(input: { farmId: string; budget: CropBudget; matrixSteps: ProfitabilityMatrixStep[]; context: import('./farmOperationContext').FarmOperationContext }) {
     this.guard(); this.budgetInputs.push(structuredClone(input.budget)); this.matrixInputs.push({ farmId: input.farmId, budgetId: input.budget.id, steps: structuredClone(input.matrixSteps), expectedSteps: null, context: input.context })
-    return { ...input.budget, farm_id: this.state.scope.farm_id, notes: null }
+    return { ...input.budget, farm_id: this.state.scope.farm_id }
   }
   async copyBudget(input: CopyBudgetInput) {
     this.guard(); this.copyInputs.push(structuredClone(input))
@@ -170,6 +186,16 @@ async function run() {
   assert(insuranceError instanceof InvalidInsurancePatchError && gateway.insuranceCalls === insuranceCallsBefore, 'An insurance patch with an extra key must throw InvalidInsurancePatchError before reaching the fake gateway.')
   await repo.saveBudget(savedBudget)
   assert(gateway.budgetInputs.at(-1)?.rp_coverage_pct === 80 && gateway.budgetInputs.at(-1)?.rp_aph_yield === 180 && gateway.budgetInputs.at(-1)?.rp_projected_price === 4.62 && gateway.budgetInputs.at(-1)?.rp_premium_per_acre === 0, 'Saving a budget must preserve every RP column.')
+  assert(await repo.saveMarketingBudget(savedBudget, 100, 0.15, null, savedBudget.updated_at) === 'saved', 'Marketing budget settings must report a confirmed save.')
+  const marketingRow = gateway.state.bundle.budgets[0] as Record<string, unknown>
+  assert(marketingRow.marketing_active === true && marketingRow.profit_goal_per_acre === 100 && marketingRow.delivery_cost_per_bushel === 0.15, 'Marketing settings did not save the active selection, goal, and delivery allowance.')
+  assert(await repo.saveMarketingBudget(savedBudget, 100, 0.15, savedBudget.id, savedBudget.updated_at) === 'saved', 'Retrying a completed same-budget save must be idempotent.')
+  const beforeScopeMove = gateway.budgetInputs.length
+  await rejects(() => repo.saveBudget({ ...savedBudget, crop_year: savedBudget.crop_year + 1 }), 'An active marketing budget must not move to another crop year during an ordinary budget save.')
+  assert(gateway.budgetInputs.length === beforeScopeMove, 'A refused active-budget scope move must never reach the generic update gateway.')
+  const activeRow = marketingRow; activeRow.updated_at = microStamp
+  await rejects(() => repo.saveMarketingBudget(savedBudget, 125, 0.2, savedBudget.id, savedBudget.updated_at), 'A stale same-budget settings edit must require a refresh before saving.')
+  activeRow.updated_at = savedBudget.updated_at
   gateway.mutate.budget = (row) => ({ ...row, id: uid(500) })
   await rejects(() => repo.saveBudget(savedBudget), 'A budget response with a wrong id must reject.')
   gateway.mutate = {}
@@ -306,6 +332,93 @@ async function run() {
   await replay.inspectAndReplay()
   assert(replayGateway.budgetInputs[0]?.id === uid(750) && replayGateway.deletedAllocationIds[0] === uid(30), 'FIFO replay did not preserve operation order and ids.')
   assert(getSyncStatus().kind !== 'blocked', 'A clean FIFO replay must not classify as blocked.')
+  const copyStorage = memoryStorage()
+  const copyGateway = new FakeGateway()
+  const active = { marketing_active: true, profit_goal_per_acre: 120, delivery_cost_per_bushel: 0.25 }
+  Object.assign(copyGateway.state.bundle.budgets[0], active)
+  const copies = new QueuedProfitabilityRepository(repository(copyGateway), { ...offlineDependencies, storage: copyStorage })
+  const source = (await copies.getWorkspace()).budgets[0]
+  const blankStorage = memoryStorage()
+  const blanks = new QueuedProfitabilityRepository(repository(copyGateway), { ...offlineDependencies, storage: blankStorage })
+  const draftBlank = { ...source, id: uid(755), name: 'New blank budget' }
+  await blanks.createBudget(draftBlank)
+  const pendingBlank = (await blanks.getWorkspace()).budgets.find(item => item.id === draftBlank.id)
+  assert(pendingBlank?.marketing_active === false && pendingBlank.profit_goal_per_acre === 0 && pendingBlank.delivery_cost_per_bushel === 0, 'A blank budget must start inactive even when created offline from the active budget.')
+  const blankQueue = new ProfitabilityWriteQueue(blankStorage, exactQueueKey)
+  const blankEntry = blankQueue.read().entries[0]
+  assert(blankEntry.kind === 'createBudget', 'Expected the blank creation to be queued.')
+  Object.assign(blankEntry.row, active)
+  blankStorage.setItem(exactQueueKey, JSON.stringify({ version: 1, entries: [blankEntry] }))
+  assert((await blanks.getWorkspace()).budgets.find(item => item.id === draftBlank.id)?.marketing_active === false, 'Reloading an old queue must not activate a blank budget.')
+  await blanks.saveBudget({ ...draftBlank, name: 'Renamed' })
+  await blanks.saveBudget({ ...source, marketing_active: false, profit_goal_per_acre: 0, delivery_cost_per_bushel: 0 })
+  const edited = (await blanks.getWorkspace()).budgets
+  assert(edited.filter(item => item.marketing_active).length === 1 && edited.find(item => item.marketing_active)?.id === source.id && edited.some(item => item.name === 'Renamed' && item.profit_goal_per_acre === 0), 'Ordinary offline edits must preserve the active selection and settings.')
+  const nextYear = { ...source, id: uid(754), crop_year: source.crop_year + 1 }
+  await copies.copyBudget(source.id, nextYear)
+  const copied = (await copies.getWorkspace()).budgets.find(row => row.id === nextYear.id)
+  assert(copied?.copied_from_budget_id === source.id && copied.marketing_active === false && copied.profit_goal_per_acre === 0 && copied.delivery_cost_per_bushel === 0, 'Offline copies must start with inactive marketing settings.')
+  const copyQueue = new ProfitabilityWriteQueue(copyStorage, exactQueueKey)
+  const copyEntry = copyQueue.read().entries[0]
+  assert(copyEntry.kind === 'copyBudget' && !copyEntry.budget.marketing_active && source.marketing_active, 'A queued copy must leave the source active and the new budget inactive.')
+  Object.assign(copyEntry.budget, active)
+  copyStorage.setItem(exactQueueKey, JSON.stringify({ version: 1, entries: [copyEntry] }))
+  const restoredCopy = (await copies.getWorkspace()).budgets.find(row => row.id === nextYear.id)
+  assert(restoredCopy?.marketing_active === false && restoredCopy.profit_goal_per_acre === 0 && restoredCopy.delivery_cost_per_bushel === 0, 'Reloading a queued copy must not restore inherited settings.')
+  await copies.saveBudget({ ...restoredCopy, name: 'Adjusted copy' })
+  copyGateway.mutate.copy = row => ({ ...row, updated_at: microStamp })
+  await new QueuedProfitabilityRepository(repository(copyGateway), { ...offlineDependencies, storage: copyStorage, isOffline: () => false }).inspectAndReplay()
+  assert(copyGateway.copyInputs[0]?.budget.marketing_active === false && copyGateway.budgetInputs[0]?.updated_at === microStamp, 'Edits to a copied budget must replay against its server version without activating it.')
+  // A preset can lose the connection between creating the budget and finishing its costs.
+  for (const rejectRent of [false, true]) {
+    const presetGateway = new FakeGateway()
+    const presetStorage = memoryStorage()
+    const presetWriter = repository(presetGateway)
+    let connected = false
+    const dependencies = { ...offlineDependencies, storage: presetStorage, isOffline: () => !connected }
+    const presetRepo = new QueuedProfitabilityRepository(presetWriter, dependencies)
+    const draft = { ...savedBudget, id: uid(751), notes: 'farmrx:setup:U of I 2027', updated_at: stamp }
+    const created = { ...draft, updated_at: microStamp }
+    const budgets = presetGateway.state.bundle.budgets as Array<Record<string, unknown>>
+    let loseResponse = true
+    presetGateway.createBudgetWithMatrix = async ({ budget }) => {
+      if (!budgets.some(row => row.id === budget.id)) budgets.push(created)
+      if (loseResponse) throw new TypeError('Failed to fetch')
+      return created
+    }
+    let interrupt = true
+    presetGateway.mutate.costLine = row => {
+      if (interrupt) throw new TypeError('Failed to fetch')
+      if (rejectRent && row.category === 'land') throw new Error('Cost line refused')
+      const costs = presetGateway.state.bundle.cost_lines as Array<Record<string, unknown>>
+      costs.push(row)
+      return row
+    }
+    await presetRepo.getWorkspace()
+    await presetRepo.createBudget(draft)
+    await presetRepo.saveCostLine({ ...newLine, id: uid(752), budget_id: draft.id, category: 'custom', name: '[U of I 2027] Published non-land costs — replace before itemizing' })
+    await presetRepo.saveCostLine({ ...newLine, id: uid(753), budget_id: draft.id, category: 'land', name: '[U of I 2027] Cash rent' })
+    await presetRepo.saveBudget({ ...draft, notes: null })
+    connected = true
+    await presetRepo.inspectAndReplay()
+    const queue = new ProfitabilityWriteQueue(presetStorage, exactQueueKey)
+    assert(queue.read().entries[0]?.kind === 'createBudget' && budgets.some(row => row.id === draft.id), 'A lost create response must retain the queued create.')
+    loseResponse = false
+    await presetRepo.inspectAndReplay()
+    assert(budgets.filter(row => row.id === draft.id).length === 1, 'A retried create must use the original budget id.')
+    const waiting = queue.read().entries
+    assert(waiting.length === 3 && waiting[0].kind === 'saveCostLine', 'A disconnect must leave the cost lines and completion queued.')
+    interrupt = false
+    await new QueuedProfitabilityRepository(presetWriter, dependencies).inspectAndReplay()
+    const parked = readNeedsAttention(presetStorage, exactQueueKey)
+    if (rejectRent) {
+      assert(!presetGateway.budgetInputs.length && parked.length === 2, 'A missing preset line must not clear the setup marker.')
+    } else {
+      const [completion] = presetGateway.budgetInputs
+      assert(completion?.id === draft.id && completion.updated_at === microStamp && completion.notes === null, 'Preset completion must use the persisted create version even after restarting.')
+      assert(!queue.read().entries.length && !parked.length, 'A completed preset must leave no queued or parked saves.')
+    }
+  }
   // 19: the queued matrix keeps its enqueue-time snapshot; a different server matrix parks instead of overwriting it.
   const casGateway = new FakeGateway(); const casStorage = memoryStorage(); let casOnline = false
   const casKey = profitabilityWriteQueueKey(supabaseConfig.projectRef, uid(10), gateway.state.scope.farm_id)

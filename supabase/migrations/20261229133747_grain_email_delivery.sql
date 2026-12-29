@@ -17,6 +17,8 @@ create table public.grain_email_deliveries (
   first_attempt_at timestamptz not null default now(),
   claimed_at timestamptz not null default now(),
   sent_at timestamptz,
+  pending_copy jsonb,
+  review_needed boolean not null default false,
   lease uuid not null default pg_catalog.gen_random_uuid(),
   unique (farm_id, event_key)
 );
@@ -26,7 +28,7 @@ alter table public.grain_email_deliveries enable row level security;
 create trigger farm_access_epoch_guard before insert or update or delete on public.grain_email_deliveries
 for each row execute function public.guard_row_farm_access_epoch();
 revoke all on public.grain_email_deliveries from public, anon, authenticated, service_role;
-grant select, update (sent_at) on public.grain_email_deliveries to service_role;
+grant select, update (sent_at, pending_copy, review_needed) on public.grain_email_deliveries to service_role;
 
 -- Keep legacy recipient lists disabled until the current owner saves them.
 alter table public.grain_alert_settings
@@ -217,7 +219,7 @@ as $function$
       -- The final check for a single farm must see its own lease.
       when p_farm_id is not null then true
       when d.id is null then true
-      when d.sent_at is not null then false
+      when d.sent_at is not null or d.review_needed then false
       -- A failed request may already have been accepted. Never retarget or
       -- replay that private email under a different owner's access grant.
       else d.owner_id=c.owner_id and d.access_epoch=c.access_epoch
@@ -229,7 +231,7 @@ revoke all on function public.grain_email_candidates(uuid,text,uuid,timestamptz)
 grant execute on function public.grain_email_candidates(uuid,text,uuid,timestamptz) to service_role;
 
 create function public.claim_grain_email(p_farm_id uuid,p_event_key text,p_owner_id uuid,p_access_epoch bigint)
-returns table(delivery_id uuid,lease_id uuid)
+returns table(delivery_id uuid,lease_id uuid,pending_copy jsonb)
 language plpgsql security definer set search_path = ''
 as $function$
 declare v_id uuid; v_lease uuid;
@@ -246,7 +248,7 @@ begin
   if v_id is null then
     update public.grain_email_deliveries d set owner_id=p_owner_id,access_epoch=p_access_epoch,
       claimed_at=pg_catalog.clock_timestamp(),lease=pg_catalog.gen_random_uuid()
-    where d.farm_id=p_farm_id and d.event_key=p_event_key and d.sent_at is null
+    where d.farm_id=p_farm_id and d.event_key=p_event_key and d.sent_at is null and not d.review_needed
       and d.claimed_at<=pg_catalog.clock_timestamp()-interval '2 minutes'
       and d.first_attempt_at>pg_catalog.clock_timestamp()-interval '23 hours'
       and d.owner_id=p_owner_id and d.access_epoch=p_access_epoch
@@ -255,7 +257,9 @@ begin
           and m.role='owner' and m.status='active' and e.access_epoch=p_access_epoch)
     returning d.id,d.lease into v_id,v_lease;
   end if;
-  if v_id is not null then return query select v_id,v_lease; end if;
+  if v_id is not null then
+    return query select v_id,v_lease,d.pending_copy from public.grain_email_deliveries d where d.id=v_id;
+  end if;
 end;
 $function$;
 revoke all on function public.claim_grain_email(uuid,text,uuid,bigint) from public,anon,authenticated;

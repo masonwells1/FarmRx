@@ -1,3 +1,4 @@
+import { inactiveMarketingSettings, marketingSettings } from './marketingBudget'
 import type { FieldsData } from './fields'
 import type { PositionScope } from './grain'
 import type { BudgetCostLineWrite } from './ProfitabilityDataGateway'
@@ -83,7 +84,7 @@ export class QueuedProfitabilityRepository implements ProfitabilityRepository {
       case 'replaceMatrixSteps': if ('legacyUnknownSnapshot' in entry) throw new Error('LEGACY_MATRIX_UNKNOWN_SNAPSHOT'); return this.writer.replaceMatrixStepsOperation(entry.budgetId, entry.steps, entry.expectedSteps, operationContext)
       case 'saveAllocation': return this.writer.saveAllocationOperation(entry.row, operationContext)
       case 'deleteAllocation': return this.writer.deleteAllocationOperation(entry.id, operationContext)
-      case 'copyBudget': return this.writer.copyBudgetOperation(entry.sourceBudgetId, entry.budget, entry.costLines, entry.matrixSteps, operationContext)
+      case 'copyBudget': return { budget: await this.writer.copyBudgetOperation(entry.sourceBudgetId, entry.budget, entry.costLines, entry.matrixSteps, operationContext) }
     }
   }
   private async verifyDirect(context: Context, operationContext: FarmOperationContext, memoryGuard: WorkspaceMemoryGuard) { verifyFarmOperationContext(this.dependencies.storage, operationContext, memoryGuard.fence); this.memoryScope.verify(this.dependencies.storage, memoryGuard); const current = await this.dependencies.getContext(); if (current.userId !== context.userId || current.farmId !== context.farmId || operationContext.userId !== context.userId || operationContext.farmId !== context.farmId) throw new Error(blocked); verifyFarmOperationContext(this.dependencies.storage, operationContext, memoryGuard.fence); this.memoryScope.verify(this.dependencies.storage, memoryGuard) }
@@ -96,7 +97,7 @@ export class QueuedProfitabilityRepository implements ProfitabilityRepository {
 
   async createBudget(value: CropBudget) {
     const { context, memoryGuard } = await this.contextAndQueue()
-    const normalized: CropBudget = { ...value, farm_id: context.farmId, copied_from_budget_id: null }
+    const normalized: CropBudget = { ...value, ...inactiveMarketingSettings, farm_id: context.farmId, copied_from_budget_id: null }
     this.validateInsurance(normalized)
     const { priceValues, yieldValues } = defaultMatrixValues(normalized)
     const priceSteps: ProfitabilityMatrixStep[] = priceValues.map((amount, index) => ({ id: this.dependencies.createId(), budget_id: normalized.id, axis: 'price', value: amount, sort_order: index }))
@@ -159,11 +160,31 @@ export class QueuedProfitabilityRepository implements ProfitabilityRepository {
       // A copied line is the farmer's own figure in the new budget: it does not inherit the source line's U of I provenance.
       .map((line, index) => manualCostLineWrite({ ...structuredClone(line), id: this.dependencies.createId(), budget_id: copy.id, sort_order: index, university_default_amount: null }))
     const matrixSteps: ProfitabilityMatrixStep[] = workspace.matrix_steps.filter((step) => step.budget_id === sourceBudgetId).map((step) => ({ ...structuredClone(step), id: this.dependencies.createId(), budget_id: copy.id }))
-    const normalizedCopy: CropBudget = { ...copy, farm_id: context.farmId, copied_from_budget_id: sourceBudgetId }
+    const normalizedCopy: CropBudget = { ...copy, ...inactiveMarketingSettings, farm_id: context.farmId, copied_from_budget_id: sourceBudgetId }
     this.validateInsurance(normalizedCopy)
     return this.save({ ...this.queuedBase('copyBudget', context), kind: 'copyBudget', sourceBudgetId, budget: normalizedCopy, costLines, matrixSteps }, memoryGuard.fence)
   }
-  async getBreakeven(scope: PositionScope, fields: FieldsData): Promise<number | null> { return this.writer.getBreakeven(scope, fields) }
+  async saveMarketingBudget(budget: CropBudget, profitGoalPerAcre: number, deliveryCostPerBushel: number, expectedActiveBudgetId: string | null, expectedUpdatedAt: string) {
+    if (this.dependencies.isOffline()) throw new Error('MARKETING_BUDGET_CONNECT_REQUIRED')
+    const { context, operationContext, queue, memoryGuard } = await this.contextAndQueue()
+    await this.verifyDirect(context, operationContext, memoryGuard)
+    const pending = await this.locked(queue, () => Promise.resolve(queue.read().entries.length))
+    if (pending) throw new Error('MARKETING_BUDGET_SYNC_REQUIRED')
+    setSaveReceipt(budget.id, 'saving')
+    try {
+      const saved = await this.writer.saveMarketingBudgetOperation(budget, profitGoalPerAcre, deliveryCostPerBushel, expectedActiveBudgetId, expectedUpdatedAt, operationContext)
+      await this.verifyDirect(context, operationContext, memoryGuard)
+      this.workspace = null
+      this.rawCostLineCache = []
+      this.syncOrParked(queue)
+      setSaveReceipt(saved.id, 'saved')
+      return 'saved' as const
+    } catch (error) {
+      setSaveReceipt(budget.id, 'needs attention')
+      throw error
+    }
+  }
+  async getBreakeven(scope: PositionScope, fields: FieldsData, production?: { bushels: number; acres: number | null }): Promise<number | null> { return this.writer.getBreakeven(scope, fields, production) }
 
   private validateInsurance(budget: CropBudget) { const errors = validateRevenueProtectionInputs(budget); if (errors.length) throw new Error(errors[0]) }
 
@@ -171,7 +192,10 @@ export class QueuedProfitabilityRepository implements ProfitabilityRepository {
     let next = structuredClone(workspace)
     for (const entry of entries) {
       if (entry.kind === 'createBudget') { next.budgets = replace(next.budgets, entry.row); next.matrix_steps = [...next.matrix_steps.filter((step) => step.budget_id !== entry.row.id), ...entry.priceSteps, ...entry.yieldSteps] }
-      else if (entry.kind === 'saveBudget') next.budgets = replace(next.budgets, entry.row)
+      else if (entry.kind === 'saveBudget') {
+        const current = next.budgets.find(budget => budget.id === entry.row.id)
+        next.budgets = replace(next.budgets, { ...entry.row, ...marketingSettings(current) })
+      }
       else if (entry.kind === 'saveCostLine') { const { sort_order: _sortOrder, ...publicLine } = entry.row; next.cost_lines = replace(next.cost_lines, publicLine) }
       else if (entry.kind === 'deleteCostLine') next.cost_lines = next.cost_lines.filter((line) => line.id !== entry.id)
       else if (entry.kind === 'replaceMatrixSteps') next.matrix_steps = [...next.matrix_steps.filter((step) => step.budget_id !== entry.budgetId), ...entry.steps]
@@ -199,7 +223,15 @@ export class QueuedProfitabilityRepository implements ProfitabilityRepository {
           if (head.userId !== context.userId || head.farmId !== context.farmId) throw new Error(blocked)
           await this.verifyOperation(head, memoryGuard.fence, memoryGuard)
           setModuleSyncStatus('profitability', { kind: 'syncing', pending: envelope.entries.length })
-          try { const saved = await this.write(this.rebase(head, versions), memoryGuard.fence, memoryGuard); const key = this.mutableKey(head); if (key && saved && typeof saved === 'object' && typeof (saved as { updated_at?: unknown }).updated_at === 'string') versions.set(key, (saved as { updated_at: string }).updated_at); verify(); await this.verifyOperation(head, memoryGuard.fence, memoryGuard); envelope = queue.removeConfirmedHead(head.operationId) }
+          try {
+            const saved = await this.write(this.rebase(head, versions), memoryGuard.fence, memoryGuard)
+            const key = this.mutableKey(head)
+            if (key && saved && typeof saved === 'object' && 'updated_at' in saved) versions.set(key, saved.updated_at)
+            verify()
+            await this.verifyOperation(head, memoryGuard.fence, memoryGuard)
+            const created = saved && typeof saved === 'object' && 'budget' in saved ? saved.budget : undefined
+            envelope = queue.removeConfirmedHead(head.operationId, created)
+          }
           catch (error) {
             await this.verifyOperation(head, memoryGuard.fence, memoryGuard)
             if (isTransportFailure(error, this.dependencies.isOffline())) { setModuleSyncStatus('profitability', { kind: 'pending', pending: envelope.entries.length }); return }

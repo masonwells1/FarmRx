@@ -77,7 +77,9 @@ only the human handoff to the first customers.
   completion times and the aggregate grain email counts. A failed batch or more pending work
   returns an error for the workflow to retry. A busy claim can be retried after two minutes
   while the event is still current, within 23 hours of the first attempt. Reuse the same delivery
-  ID. Investigate unconfirmed receipts against the provider before considering a manual resend.
+  ID and original message. Successful sends clear the saved wording. If the sender or recipients
+  change mid-attempt, the service sets `review_needed` and stops delivery. Reconcile held or
+  unconfirmed receipts against the provider before considering a manual resend.
 - For live proof, obtain approval for a single operator-only reminder, confirm no other due
   recipients, leave Grain closed, and observe a scheduled run, one inbox message and its sent
   receipt. Open Grain once to check for duplicates, then remove the approved reminder.

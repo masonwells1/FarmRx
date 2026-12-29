@@ -30,6 +30,9 @@ Deno.test("scheduler HTTP handler delivers privately, idempotently, and reports 
   let current: GrainEmailCandidate | null = { ...candidate }
   let failProvider = false
   let providerCalls = 0
+  let pending: unknown = null
+  let needsReview = false
+  let loseReceipt = false
   const sent: Array<Record<string, unknown>> = []
   const env: Record<string, string> = {
     SUPABASE_URL: "https://farmrx-test.supabase.invalid",
@@ -70,13 +73,18 @@ Deno.test("scheduler HTTP handler delivers privately, idempotently, and reports 
     if (pathname === "/rest/v1/rpc/claim_grain_email") {
       if (!claimAvailable || payload.p_farm_id !== farmId || payload.p_event_key !== candidate.event_key || payload.p_owner_id !== ownerId || payload.p_access_epoch !== 7) return row(null)
       claimAvailable = false
-      return row({ delivery_id: deliveryId, lease_id: leaseId })
+      return row({ delivery_id: deliveryId, lease_id: leaseId, pending_copy: pending })
     }
     if (pathname === "/rest/v1/fields") return row([])
     if (pathname === "/rest/v1/farm_memberships") return row({ role: "owner", status: "active" })
     if (pathname === "/rest/v1/farms") return row({ time_zone: "America/Chicago" })
     if (pathname === "/rest/v1/marketing_plan_targets") return row({ id: targetId, deadline: reminder, commodity_id: "corn_yellow" })
-    if (pathname === "/rest/v1/grain_email_deliveries") return row({ id: deliveryId })
+    if (pathname === "/rest/v1/grain_email_deliveries") {
+      if (payload.sent_at && loseReceipt) return new Response("receipt lost", { status: 503 })
+      if ("pending_copy" in payload) pending = payload.pending_copy
+      if (payload.review_needed) needsReview = true
+      return row({ id: deliveryId })
+    }
     if (pathname.endsWith("/functions/v1/send-push")) return row({ sent: 0, failed: 0 })
     throw new Error(`Unexpected Supabase request ${init?.method ?? "GET"} ${pathname}`)
   }
@@ -116,6 +124,24 @@ Deno.test("scheduler HTTP handler delivers privately, idempotently, and reports 
     const failed = await schedule()
     assert(JSON.stringify(sent[1]?.bcc) === '["office@example.com"]', "Only current, distinct approved contacts get a private copy.")
     assert(failed.status === 503 && Number(providerCalls) === 2, "A provider outage must fail the scheduled HTTP run visibly.")
+    assert(pending && !JSON.stringify(pending).includes("@example.com"), "Pending wording must not store addresses.")
+    failProvider = false
+    loseReceipt = true
+    claimAvailable = true
+    current = { ...current, today: datePlus(today, 1) }
+    assert((await schedule()).status === 503, "A lost receipt must be visible to the scheduler.")
+    claimAvailable = true
+    loseReceipt = false
+    current = { ...current, today: datePlus(today, 2) }
+    assert((await schedule()).status === 200 && !pending, "The original receipt can be finished after midnight.")
+    assert(JSON.stringify(sent[1]) === JSON.stringify(sent[2]) && JSON.stringify(sent[2]) === JSON.stringify(sent[3]), "Retries keep the exact provider payload.")
+    claimAvailable = true
+    failProvider = true
+    await schedule()
+    claimAvailable = true
+    current = { ...current, approved_emails: [] }
+    failProvider = false
+    assert((await schedule()).status === 503 && needsReview && Number(providerCalls) === 5, "Changed recipients must stop replay and require reconciliation.")
   } finally {
     Deno.serve = savedServe
     Deno.env.get = savedGet

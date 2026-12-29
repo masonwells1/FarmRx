@@ -13,6 +13,7 @@ export interface GrainEmailCandidate extends GrainEmailDetails {
   approved_emails: string[]
 }
 
+type PendingCopy = { subject: string; text: string; routing: string }
 type Config = { from: string; apiKey: string }
 type Scope = Pick<GrainEmailCandidate, 'farm_id' | 'kind' | 'source_id'>
 type MailResult = 'sent' | 'duplicate' | 'stale'
@@ -40,7 +41,7 @@ export async function deliverGrainEmail(
   }
   const { data: claim, error } = await admin.rpc('claim_grain_email', {
     p_farm_id: row.farm_id, p_event_key: row.event_key, p_owner_id: row.owner_id, p_access_epoch: row.access_epoch,
-  }).abortSignal(signal).maybeSingle<{delivery_id: string; lease_id: string}>()
+  }).abortSignal(signal).maybeSingle<{delivery_id: string; lease_id: string; pending_copy: PendingCopy | null}>()
   if (error) throw error
   if (!claim) return 'duplicate'
 
@@ -51,22 +52,47 @@ export async function deliverGrainEmail(
       (owner.banned_until && Date.parse(owner.banned_until) > Date.now())) return 'stale'
   const to = owner.email
 
-  // The last database read is mandatory for scheduled and on-open sends alike.
-  // It resolves the owner, epoch, lease, condition and approved copies in one snapshot.
-  let body = ''
+  const currentForClaim = async () => {
+    const current = await currentGrainEmail(admin, row, signal)
+    return current && current.event_key === row.event_key && current.owner_id === owner.id &&
+      current.access_epoch === row.access_epoch && current.active_lease === claim.lease_id ? current : null
+  }
+  const prepare = await currentForClaim()
+  if (!prepare) return 'stale'
+  const envelopeFor = (current: GrainEmailCandidate) => {
+    const bcc = new Set<string>()
+    for (const address of current.approved_emails) {
+      if (!validEmail(address)) throw new Error('Invalid alert recipient')
+      if (address.toLowerCase() !== to.toLowerCase()) bcc.add(address.toLowerCase())
+    }
+    return { from: config.from, to: [to], ...(bcc.size ? { bcc: [...bcc].sort() } : {}) }
+  }
+  const envelope = envelopeFor(prepare)
+  const bytes = new TextEncoder().encode(JSON.stringify(envelope))
+  const routing = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))))
+  const receipt = (patch: Record<string, unknown>) => admin.from('grain_email_deliveries').update(patch)
+    .eq('id', claim.delivery_id).eq('lease', claim.lease_id).is('sent_at', null).eq('review_needed', false)
+  const hold = async (): Promise<never> => {
+    const held = await receipt({ review_needed: true, pending_copy: null }).select('id').abortSignal(signal).single()
+    if (held.error || !held.data) throw new Error('Could not hold changed grain alert')
+    throw new Error('Grain email recipients changed. Reconcile the receipt before resending.')
+  }
+  // Freeze only the wording and a fingerprint, never a second list of addresses.
+  // A lost response must be replayed byte for byte, even after midnight.
+  const copy = claim.pending_copy ?? { ...grainEmailCopy(prepare), routing }
+  if (copy.routing !== routing) return hold()
+  if (!claim.pending_copy) {
+    const saved = await receipt({ pending_copy: copy }).is('pending_copy', null).select('id').abortSignal(signal).single()
+    if (saved.error || !saved.data) throw new Error('Unable to save grain email before delivery')
+  }
+  const body = JSON.stringify({ ...envelope, subject: copy.subject, text: copy.text })
   const provider = await runWithRetainedExpectedOwnerAccess(
     async () => {
       if (signal.aborted || (retainsCallerAccess && !await retainsCallerAccess())) return false
-      const current = await currentGrainEmail(admin, row, signal)
-      if (!current || current.event_key !== row.event_key || current.owner_id !== owner.id ||
-          current.access_epoch !== row.access_epoch || current.active_lease !== claim.lease_id) return false
-      const bcc = new Set<string>()
-      for (const address of current.approved_emails) {
-        if (!validEmail(address)) throw new Error('Invalid alert recipient')
-        if (address.toLowerCase() !== to.toLowerCase()) bcc.add(address.toLowerCase())
-      }
-      body = JSON.stringify({ from: config.from, to: [to], ...(bcc.size ? { bcc: [...bcc].sort() } : {}), ...grainEmailCopy(current) })
-      return !signal.aborted
+      const current = await currentForClaim()
+      if (!current || signal.aborted) return false
+      if (JSON.stringify(envelopeFor(current)) !== JSON.stringify(envelope)) return hold()
+      return true
     },
     () => fetch('https://api.resend.com/emails', {
       method: 'POST', signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
@@ -76,8 +102,7 @@ export async function deliverGrainEmail(
   )
   if (!provider.allowed) return 'stale'
   if (!provider.value.ok || !(await provider.value.json())?.id) throw new Error('Grain email was not confirmed')
-  const savedReceipt = await admin.from('grain_email_deliveries').update({ sent_at: new Date().toISOString() })
-    .eq('id', claim.delivery_id).eq('lease', claim.lease_id).is('sent_at', null).select('id').abortSignal(signal).single()
+  const savedReceipt = await receipt({ sent_at: new Date().toISOString(), pending_copy: null }).select('id').abortSignal(signal).single()
   if (savedReceipt.error || !savedReceipt.data) throw new Error('Grain email receipt was not saved')
   return 'sent'
 }

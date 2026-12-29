@@ -47,6 +47,14 @@ assert(!mockFirmOfferIsExpired({ expires_on: '2026-07-13' } as FirmOffer, new Da
     const removed = sameScopeRows[0]
     await repo.replaceMarketingPlanTargets(scope, sameScopeRows.filter((row) => row.id !== removed.id))
     const after = await repo.getData()
+    for (const invalid of [[removed, { ...removed, id: '00000000-0000-4000-8000-000000000999' }], [{ ...removed, target_pct_of_production: 100 }]]) {
+      let rejected = false
+      try { await repo.appendMarketingPlanTargets(scope, invalid) } catch { rejected = true }
+      assert(rejected, 'An append accepted duplicate months or more than 100% of the crop.')
+    }
+    await repo.appendMarketingPlanTargets(scope, [removed])
+    const restored = await repo.getData()
+    assert(restored.marketing_plan_targets.length === before.marketing_plan_targets.length && before.marketing_plan_targets.every(row => restored.marketing_plan_targets.some(kept => row.id === kept.id)), 'An append must preserve all other months and crops.')
     assert(!after.marketing_plan_targets.some((row) => row.id === removed.id), 'Replacing a plan without one month must remove that month.')
     assert(sameScopeRows.slice(1).every((row) => after.marketing_plan_targets.some((kept) => kept.id === row.id && kept.target_pct_of_production === row.target_pct_of_production)), 'Every other month of the same plan must stay as it was.')
     assert(after.marketing_plan_targets.length === before.marketing_plan_targets.length - 1, 'Other crops\' plans must be untouched when one month is removed.')
