@@ -4057,6 +4057,7 @@ export function ContractEntry({
   // Controlled, so a problem with a field inside it (a delivery date, the premium) can open it to show
   // that field rather than reporting a box the farmer cannot see.
   const [detailsOpen, setDetailsOpen] = useState(!!initialOffer);
+  const pendingContractId = useRef<string | null>(null);
   const submitLock = useRef(createSubmitLock());
   const contracted = directSaleBushels(workspace, scope) + scopeRows(workspace.grain_contracts, scope).reduce((sum, item) => sum + item.bushels, 0);
   const pending = pendingFirmOfferBushels(workspace, scope);
@@ -4133,7 +4134,8 @@ export function ContractEntry({
         if (!(await confirmDialog({ title: `Premium of ${draft.premium_cents_per_bu}¢ per bushel?`, body: `Premium is entered in cents, so ${draft.premium_cents_per_bu} is less than one cent. For ${asCents}¢, type ${asCents}.`, confirmLabel: "Keep this premium" }))) return;
       }
       setSubmitting(true);
-      const contractId = services.createGrainId();
+      // A lost response must retry the same sale. Only a confirmed save starts another.
+      const contractId = pendingContractId.current ??= services.createGrainId();
       const contract: GrainContract = {
         ...draft,
         id: contractId,
@@ -4147,6 +4149,7 @@ export function ContractEntry({
         await services.grainRepository.saveContract(contract);
         await onSaved();
       }
+      pendingContractId.current = null;
       // Buyer and type stay for the next sale to the same buyer; the delivery window does not, so it can never ride along hidden.
       if (!initialOffer) {
         setBushelCount("");

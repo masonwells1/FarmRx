@@ -499,6 +499,35 @@ function ContractHarness() {
 }
 
 const { MemoryRouter: ContractRouter } = await import('react-router')
+// A successful insert can lose its acknowledgement before the form is cleared.
+{
+  const container = document.createElement('div'); document.body.append(container)
+  const root = createRoot(container)
+  const submitted: string[] = []
+  let issued = 0
+  const retryServices = { ...novemberServices, createGrainId: () => uid(901 + issued++),
+    grainRepository: { ...novemberRepository, saveContract: async (value: GrainContract) => {
+      submitted.push(value.id)
+      if (submitted.length === 1) throw new TypeError('Lost confirmation')
+    } },
+  }
+  try {
+    await act(async () => { root.render(createElement(ContractRouter, null, createElement(ContractEntry, {
+      workspace: novemberWorkspace, scope: { farm_id: fields.farm.id, crop_year: estimate.crop_year, commodity_id: estimate.commodity_id, operating_entity_id: null, enterprise_label: null },
+      services: retryServices, saleLimit: null, onReceipt: () => {}, onSaved: async () => {},
+    }))); await flush() })
+    await change(control(container, 'Buyer'), 'Maple elevator')
+    const fillSale = async () => { await change(control(container, 'Bushels'), '100'); await change(control(container, 'Cash $/bu'), '5') }
+    await fillSale()
+    await click(button(container, 'Add contract'))
+    await click(button(container, 'Add contract'))
+    assert(submitted.length === 2 && submitted[0] === submitted[1], 'Retrying an unconfirmed grain sale must reuse its contract ID.')
+    await fillSale()
+    await click(button(container, 'Add contract'))
+    assert(Number(submitted.length) === 3 && submitted[2] !== submitted[0], 'A new sale after confirmation must receive a fresh contract ID.')
+  } finally { await act(async () => root.unmount()); container.remove() }
+}
+
 const contractContainer = document.createElement('div'); document.body.append(contractContainer); const contractRoot = createRoot(contractContainer)
 await act(async () => { contractRoot.render(createElement(ContractRouter, null, createElement(ContractHarness), createElement(ConfirmDialogHost))); await flush() })
 // Grain usability (s1b): the form names the crop it saves to, takes quarter cents, and gives the basis box a keyboard with a minus key.
