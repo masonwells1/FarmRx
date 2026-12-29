@@ -5,7 +5,7 @@ import { foundationStaticGuard } from './foundation-static-guards.mjs'
 
 const root = resolve(process.cwd())
 const temporary = mkdtempSync(join(tmpdir(), 'farmrx-foundation-mutations-'))
-const expectedMutationCount = 413
+const expectedMutationCount = 414
 let mutationCount = 0
 const artifactStaticBegin = '// SOIL_' + 'ARTIFACT_STATIC_GUARD_BEGIN'
 const artifactStaticEnd = '// SOIL_' + 'ARTIFACT_STATIC_GUARD_END'
@@ -20,7 +20,7 @@ const files = [
   'supabase/migrations/20260711154325_module1_rls.sql', 'supabase/migrations/20260716122155_0037_scheduled_alert_foundation.sql', 'supabase/migrations/20260716122229_0041_unscoped_authenticated_write_fencing.sql',
   'supabase/migrations/20260812135210_deny_revoked_push_delivery.sql',
   'supabase/migrations/20260915150000_gl1_usda_mars_feed.sql', 'src/data/basisMath.ts', 'src/data/SupabaseGrainDataGateway.ts', '.github/workflows/usda-mars-feed.yml', 'supabase/functions/usda-mars-feed/index.ts',
-  'supabase/functions/_shared/marsFeedOrchestrator.ts', 'src/data/grainAlerts.ts', 'supabase/functions/deliver-grain-alert/index.ts',
+  'supabase/functions/scheduled-alert-sweep/index.ts', 'supabase/functions/_shared/marsFeedOrchestrator.ts', 'src/data/grainAlerts.ts', 'supabase/functions/deliver-grain-alert/index.ts',
   'supabase/migrations/20260920160000_gl2_alert_crop_year_eligibility.sql', 'supabase/migrations/20260920170000_gl3_contract_edit_delete.sql', 'supabase/migrations/20260920180000_ld1_grain_loads.sql', 'supabase/migrations/20260921120000_ld2_load_effects.sql', 'supabase/migrations/20260921180000_ld4_bin_origin_lot.sql', 'src/App.tsx', 'src/HarvestModule.tsx', 'src/data/committedFree.ts', 'src/data/marketingYear.ts', 'src/data/grain.ts', 'src/data/SupabaseGrainRepository.ts', 'src/data/MockGrainRepository.ts', 'src/data/QueuedGrainRepository.ts', 'src/data/marketingAlerts.ts', 'src/GrainModule.tsx', 'src/data/SupabaseGrainDataGateway.ts', 'src/data/SupabaseFieldsRepository.ts', 'src/data/grainAlerts.ts',
   'supabase/functions/_shared/pushDeliveryLogic.ts', 'supabase/functions/_shared/pushDeliveryLogic.regression.ts', 'supabase/functions/send-push/index.ts',
   'src/SoilRxModule.tsx', 'src/data/SupabaseNotificationsDataGateway.ts', 'src/data/QueuedSoilRxRepository.ts', 'src/data/SupabaseSoilRxRepository.ts', 'src/data/soilRxStorage.ts', 'src/data/soilRxCleanupOutbox.ts', 'src/data/revokedFarmRecovery.ts', 'src/data/queuedOperationGuard.ts', 'supabase/migrations/20260810223508_soil_rx_storage.sql',
@@ -650,7 +650,7 @@ try {
   detected('the email re-check judges a rule by a different bid than the sweep', 'gl2:email-recheck-uses-shared-selection')
   reset()
   mutate('src/GrainModule.tsx', (source) => source.replace('sends the alert to your phone, if you have turned notifications on', 'emails the farm owner'))
-  detected('the page promises an email the scheduled path never sends', 'gl2:email-promise-is-true')
+  detected('the page omits the phone-notification requirement', 'gl2:email-promise-is-true')
   reset()
   mutate('src/GrainModule.tsx', (source) => source.replace('already sent to your phone today is not', 'sent to your phone today is also'))
   detected('the page stops saying a rule fired today is not repeated in the list', 'gl2:same-day-suppression-stated')
@@ -695,8 +695,11 @@ try {
   mutate('src/GrainModule.tsx', (source) => source.replace('key={scopeKey(selectedScope)}', 'data-scope={scopeKey(selectedScope)}'))
   detected('a contract draft survives a crop-year change and is saved under the new scope', 'gl3:contract-form-resets-on-scope-change')
   reset()
-  mutate('src/GrainModule.tsx', (source) => source.replace('checks these on the server about every', 'checks these when you open Grain, about every'))
+  mutate('src/GrainModule.tsx', (source) => source.replace('checks saved alerts even when the app is closed', 'checks these when you open Grain'))
   detected('the page goes back to calling server-checked alerts check-on-open', 'gl2:true-schedule-stated')
+  reset()
+  mutate('supabase/functions/scheduled-alert-sweep/index.ts', (source) => source.replace('runGrainEmailSweep: (signal)', 'removedEmailSweep: (signal)'))
+  detected('the background job stops delivering grain emails', 'gl2:email-promise-is-true')
   reset()
   // GL-3: the dead ends stay closed.
   mutate('src/data/basisMath.ts', (source) => source.replace('export function knownCounterparties(', 'export function knownCounterpartiesRenamed('))

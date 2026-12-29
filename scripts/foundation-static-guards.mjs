@@ -245,7 +245,8 @@ export function foundationStaticGuard(root = process.cwd()) {
   requireText(errors, foundationOrchestrator, "return (Join-Path $PSHOME 'pwsh.exe')", 'orchestrator:windows-core-probe-shell')
   requireText(errors, foundationOrchestrator, "return (Join-Path $PSHOME 'pwsh')", 'orchestrator:unix-core-probe-shell')
   requireText(errors, foundationOrchestrator, "Invoke-FoundationLane { & $probeShell -NoProfile -Command 'exit 23' } $expected", 'orchestrator:resolved-probe-shell')
-  if ((foundationOrchestrator.match(/^\s*Invoke-FoundationLane\s/gm) ?? []).length !== 29) errors.push('orchestrator:all-lanes-checked')
+  if ((foundationOrchestrator.match(/^\s*Invoke-FoundationLane\s/gm) ?? []).length !== 30) errors.push('orchestrator:all-lanes-checked')
+  requireText(errors, foundationOrchestrator, "Invoke-FoundationLane { & deno test --no-config --lock=deno.lock --frozen --node-modules-dir=none supabase/functions/_shared/grainEmailDelivery.regression.ts }", 'orchestrator:grain-email-http')
   requireText(errors, foundationOrchestrator, ". (Join-Path $PSScriptRoot 'foundation-native-lane.ps1')", 'orchestrator:native-lane-import')
   requireText(errors, foundationOrchestrator, "Invoke-FoundationLane { & (Join-Path $PSScriptRoot 'foundation-native-lane.regression.ps1') } 'Foundation native-lane regression failed.'", 'orchestrator:native-lane-regression')
   const nativeBrowserInvocation = "Invoke-FoundationNativeLane -Lane 'built-browser' -Executable $nativeNpm -Arguments @('run','test:e2e') -Failure 'Built-browser foundation suite failed.' | Out-Null"
@@ -402,7 +403,7 @@ export function foundationStaticGuard(root = process.cwd()) {
   const artifactStaticSource = read(root, 'scripts/foundation-static-guards.mjs')
   const artifactMutationSource = read(root, 'scripts/verify-foundation-mutations.mjs')
   if ((artifactStaticSource.split(artifactStaticBegin).length - 1) !== 1 || (artifactStaticSource.split(artifactStaticEnd).length - 1) !== 1) errors.push('artifact:soil-static-proof-span')
-  if ((artifactMutationSource.split(artifactMutationBegin).length - 1) !== 1 || (artifactMutationSource.split(artifactMutationEnd).length - 1) !== 1 || !artifactMutationSource.includes('const expectedMutationCount = 413')) errors.push('artifact:soil-mutation-proof')
+  if ((artifactMutationSource.split(artifactMutationBegin).length - 1) !== 1 || (artifactMutationSource.split(artifactMutationEnd).length - 1) !== 1 || !artifactMutationSource.includes('const expectedMutationCount = 414')) errors.push('artifact:soil-mutation-proof')
   for (const marker of ['artifactDiscoveryMutations.length !== 36', 'artifactReplacementMutations.length !== 19', 'artifactOmissionMutations.length !== 3', 'SOIL_ARTIFACT_MUTATION_MATRIX_PASS discovery=36 artifact=19 omission=3', 'FAKETIME_ARTIFACT_REPLACEMENT_GIT_AST_CHILD_PROOF_PASS']) {
     if (!artifactMutationSource.includes(marker) && !artifactSources[5].includes(marker)) errors.push('artifact:soil-mutation-proof')
   }
@@ -654,13 +655,11 @@ export function foundationStaticGuard(root = process.cwd()) {
   // GL-2 (c): the page states the real schedule. It must never go back to calling the server-checked
   // marketing alerts check-on-open.
   const grainModule = read(root, 'src/GrainModule.tsx')
-  requireText(errors, grainModule, 'checks these on the server about every', 'gl2:true-schedule-stated')
+  requireText(errors, grainModule, 'checks saved alerts even when the app is closed', 'gl2:true-schedule-stated')
+  requireText(errors, grainModule, 'Checks can be delayed.', 'gl2:true-schedule-stated')
   if (/Check-on-open/.test(grainModule)) errors.push('gl2:true-schedule-stated')
-  // GL-2 (c) must not promise an email for a saved marketing alert. There are two reasons, and the
-  // second only showed up after the first repair: the scheduled path has no Resend call at all, and a
-  // rule the sweep already fired returns fired:false from record_marketing_alert_transition, so the
-  // browser filters it out before deliver-grain-alert is ever invoked. A server-fired marketing alert
-  // therefore never produces an email by any route.
+  // Background email must remain wired independently of the owner's device and push preferences.
+  requireText(errors, read(root, 'supabase/functions/scheduled-alert-sweep/index.ts'), 'runGrainEmailSweep: (signal) => runGrainEmailSweep(admin', 'gl2:email-promise-is-true')
   requireText(errors, grainModule, 'sends the alert to your phone, if you have turned notifications on', 'gl2:email-promise-is-true')
   // Three rounds went on this one sentence. Every phrasing that claimed something the code does not do
   // is rejected by name, so the fourth attempt cannot be another rewording that passes.

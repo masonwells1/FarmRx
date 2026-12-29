@@ -1,6 +1,8 @@
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 import { runScheduledAlertSweep, scheduledAlertRunHasFailures, type ScheduledWeatherField } from '../_shared/scheduledAlertOrchestrator.ts'
 
+import { runGrainEmailSweep } from '../_shared/grainEmailDelivery.ts'
+
 const json = (status: number, body: Record<string, unknown>) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
 function sameSecret(left: string, right: string) { if (left.length !== right.length) return false; let result = 0; for (let i=0;i<left.length;i++) result |= left.charCodeAt(i)^right.charCodeAt(i); return result===0 }
 
@@ -68,6 +70,9 @@ Deno.serve(async (request) => {
         },
       },
       fetchWeather,
+      runGrainEmailSweep: (signal) => runGrainEmailSweep(admin, {
+        from: Deno.env.get('GRAIN_ALERT_FROM') ?? '', apiKey: Deno.env.get('RESEND_API_KEY') ?? '',
+      }, signal),
       async runPushSweep(runSignal) {
         const controller = new AbortController()
         const abortForRun = () => controller.abort(runSignal.reason)

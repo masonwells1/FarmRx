@@ -111,7 +111,7 @@ assert(offerMonthText('Dec 2026') === 'Dec 2026' && offerMonthText('December') =
     await change(control(goalForm, 'Marketed goal %'), '50,5'); await submit(goalForm)
     assert(ruleWrites.length === writesBeforeCommaGoal && goalForm.querySelector('.form-error')?.textContent === 'Type the goal as a number, like 50.5.', `Sweep #7: a decimal comma in the goal must be named, with no write: ${goalForm.querySelector('.form-error')?.textContent}`)
     await change(control(goalForm, 'Marketed goal %'), '50')
-    assert(goalForm.textContent?.includes('You are below this goal now, so this alert goes off within about 15 minutes (on your phone, if notifications are on, and in Grain alerts here).') && goalForm.textContent.includes('Currently 0% marketed'), 'A7: a goal above the current % marketed must warn that it goes off right away.')
+    assert(goalForm.textContent?.includes('You are below this goal now, so the next check can trigger an alert.') && goalForm.textContent.includes('Currently 0% marketed'), 'A7: a goal above the current % marketed must warn that it goes off right away.')
     ruleGate.release(); await submit(goalForm); await act(async () => { await flush() })
     const errors = [...container.querySelectorAll('.form-error')]
     assert(errors.length === 1 && goalForm.contains(errors[0]!), `A27: a failed alert save must show one error, inside the form. Found ${errors.length}.`)
@@ -171,6 +171,7 @@ assert(offerMonthText('Dec 2026') === 'Dec 2026' && offerMonthText('December') =
 
     // Full review: alert email addresses are checked before anything is kept, and an offline save says so.
     const emailCard = container.querySelector('.alert-email-card') as HTMLElement
+    assert(emailCard.textContent?.includes('prices and marketing goals') && container.textContent?.includes('even when the app is closed'), 'Explain background checks and which information is shared with extra recipients.')
     const emailForm = emailCard.querySelector('form') as HTMLFormElement
     await change(control(emailForm, 'Email addresses'), 'farmer@example.com, nonsense'); await submit(emailForm)
     assert(emailWrites.length === 0 && emailCard.querySelector('.form-error')?.textContent === 'Enter complete email addresses, with no extra spaces.', 'An invalid alert email must be refused next to Save, with nothing kept.')

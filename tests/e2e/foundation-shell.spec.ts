@@ -255,7 +255,7 @@ const grainReadQueries: Record<string, (farm: FarmFixture) => Record<string, str
   usda_market_reports: () => ({ select: '*', order: 'report_id.asc' }),
   marketing_alert_rules: (farm) => ({ select: '*', farm_id: `eq.${farm.id}`, order: 'crop_year.asc,commodity_id.asc,created_at.asc,id.asc' }),
   firm_offers: (farm) => ({ select: '*', farm_id: `eq.${farm.id}`, order: 'id.asc', limit: '1000' }),
-  grain_alert_settings: (farm) => ({ select: '*', farm_id: `eq.${farm.id}` }),
+  grain_alert_settings: (farm) => ({ select: 'farm_id,alert_emails,updated_at,recipient_owner_id,recipient_access_epoch', farm_id: `eq.${farm.id}` }),
   grain_sale_limits: (farm) => ({ select: '*', farm_id: `eq.${farm.id}`, order: 'crop_year.asc,commodity_id.asc,id.asc' }),
   grain_carry_settings: (farm) => ({ select: '*', farm_id: `eq.${farm.id}` }),
   grain_carry_grids: (farm) => ({ select: '*', farm_id: `eq.${farm.id}`, order: 'production_estimate_id.asc' }),
@@ -313,6 +313,15 @@ async function mockSupabase(page: Page, accessible = farms, notifications: unkno
       if (route.request().method() !== 'GET') { await rejectShape('farms method'); return }
       if (url.searchParams.has('id')) { const farm = requestedFarm(url); if (!exactQuery(url, { select: '*', id: `eq.${farm.id}` })) { await rejectShape('farms selected query'); return }; await fulfillJson(route, farmRow(farm, profile.namedRep, farmRegions[farm.id] ?? null)) }
       else { if (!exactQuery(url, { select: '*', order: 'name.asc,id.asc' })) { await rejectShape('farms list query'); return }; await fulfillJson(route, accessible.map((farm) => farmRow(farm, profile.namedRep, farmRegions[farm.id] ?? null))) }
+      return
+    }
+    if (rest === 'farm_memberships' && url.searchParams.get('select') === 'user_id') {
+      const farm = requestedFarm(url)
+      if (route.request().method() !== 'GET' || !exactQuery(url, { select: 'user_id', farm_id: 'eq.' + farm.id, role: 'eq.owner', status: 'eq.active', order: 'user_id.asc', limit: '1' })) {
+        await rejectShape('grain alert owner query')
+        return
+      }
+      await fulfillJson(route, [{ user_id: activeUserId }])
       return
     }
     if (rest === 'farm_memberships' && url.searchParams.get('select') === 'role') { const farm = requestedFarm(url); if (route.request().method() !== 'GET' || !exactQuery(url, { select: 'role', farm_id: `eq.${farm.id}`, user_id: `eq.${activeUserId}` })) { await rejectShape('farm_memberships viewer query'); return }; await fulfillJson(route, profile.memberRole === null ? null : { role: profile.memberRole }); return }
@@ -3989,6 +3998,42 @@ test('carryover without planted fields retains actual harvest and rejects a seco
   await opening.getByRole('button', { name:'Add opening position' }).click()
   await expect(opening.getByRole('alert')).toContainText('already has a position')
   expect(rows).toHaveLength(1)
+  expect(unexpected).toEqual([])
+})
+
+test('grain alerts explain automatic delivery and reconfirm an unchanged list of extra recipients', async ({ page, context }) => {
+  await seedSession(context)
+  const farm = farms[0]!
+  const unexpected = await mockSupabase(page, [farm], [], true)
+  const saved = { farm_id: farm.id, alert_emails: ['office@example.test'], updated_at: now }
+  let confirmed = false
+  await page.route('https://*.supabase.co/rest/v1/grain_alert_settings*', async route => {
+    const request = route.request()
+    expect(new URL(request.url()).searchParams.get('farm_id')).toBe('eq.' + farm.id)
+    if (request.method() === 'PATCH') {
+      expect(request.postDataJSON()).toMatchObject({
+        farm_id: farm.id, alert_emails: saved.alert_emails, recipient_owner_id: userId, recipient_access_epoch: 1,
+      })
+      confirmed = true
+    } else expect(request.method()).toBe('GET')
+    await fulfillJson(route, [{ ...saved, recipient_owner_id: confirmed ? userId : null, recipient_access_epoch: confirmed ? 1 : null }])
+  })
+  await page.goto('/grain/alerts')
+  await expect(page.getByText(/even when the app is closed/)).toBeVisible()
+  const card = page.locator('.alert-email-card')
+  await expect(card).toContainText('Extra copies are paused')
+  await expect(card.getByLabel('Email addresses')).toHaveValue('office@example.test')
+  await card.getByRole('button', { name: 'Save emails' }).click()
+  await expect(card).not.toContainText('Extra copies are paused')
+  expect(confirmed).toBe(true)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true)
+  await page.route('https://*.supabase.co/rest/v1/farm_memberships*', async route => {
+    if (new URL(route.request().url()).searchParams.get('select') !== 'user_id') return route.fallback()
+    await fulfillJson(route, [{ user_id: '00000000-0000-4000-8000-00000000b002' }])
+  })
+  await page.reload()
+  await expect(page.getByText('The owner who receives grain alerts can change who gets a copy.')).toBeVisible()
+  await expect(card).toHaveCount(0)
   expect(unexpected).toEqual([])
 })
 
