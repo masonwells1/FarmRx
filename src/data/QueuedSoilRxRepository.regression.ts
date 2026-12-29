@@ -979,15 +979,18 @@ function assertReplayCacheGuards(candidate: string) {
   const getDataMethod = candidate.slice(candidate.indexOf('async getData(fieldId?: string)'), candidate.indexOf('async saveTest'))
   assert.ok(getDataMethod.includes('if (cached) await this.adoptWorkspace(source, cached)'), 'An offline cache read must adopt the complete canonical projection before an enqueue can retain it.')
   assert.ok(candidate.includes('private async adoptWorkspace(source: Source, data: SoilRxData)'), 'Cached canonical history must be adopted without rewriting it on read.')
-  assert.ok(replayMethod.indexOf('source.queue.markConfirmedHead(entry.operationId)') < replayMethod.lastIndexOf(confirmedReplayRelease), 'Replay must durably mark confirmation before successful cache-and-queue release.')
+  const markConfirmed = replayMethod.indexOf('source.queue.markConfirmedHead(entry.operationId)'); const replayRelease = replayMethod.lastIndexOf(confirmedReplayRelease)
+  assert.ok(markConfirmed >= 0 && replayRelease > markConfirmed, 'Replay must durably mark confirmation before successful cache-and-queue release.')
   const replayCatch = replayMethod.slice(replayMethod.lastIndexOf('    } catch (error) {'))
   assert.ok(!replayCatch.includes('source.queue.read()'), 'Blocked replay reporting must not re-read malformed queue bytes.')
   const dismissMethod = candidate.slice(candidate.indexOf('async dismissNeedsAttention'), candidate.lastIndexOf('\n}'))
   assert.ok(dismissMethod.includes('await this.releaseCacheCustody(source, () => dismissNeedsAttention(this.d.storage, queueKey, operationId)); verify()'), 'Dismiss must use the fenced cache-and-custody release path.')
   const releaseMethod = candidate.slice(candidate.indexOf('private async releaseCacheCustody'), candidate.indexOf('private pending'))
-  assert.ok(releaseMethod.indexOf('beginWorkspaceCacheInvalidation') < releaseMethod.indexOf('releaseQueue()') && releaseMethod.indexOf('releaseQueue()') < releaseMethod.indexOf('await finishInvalidation()'), 'The tombstone must precede queue release, and IndexedDB deletion must follow it.')
+  const invalidationStart = releaseMethod.indexOf('beginWorkspaceCacheInvalidation'); const queueRelease = releaseMethod.indexOf('releaseQueue()'); const invalidationFinish = releaseMethod.indexOf('await finishInvalidation()')
+  assert.ok(invalidationStart >= 0 && queueRelease > invalidationStart && invalidationFinish > queueRelease, 'The tombstone must precede queue release, and IndexedDB deletion must follow it.')
   const retainedWrite = 'writeWorkspaceCache(this.cacheScope(source.context), confirmedData, source.operationContext, undefined, cacheCustody, this.d.storage)'
-  assert.ok(releaseMethod.indexOf('await verifyQueuedOperationContext(this.d, source.operationContext, source.context)') < releaseMethod.indexOf(retainedWrite), 'Confirmed replay retention must verify the original operation context before writing.')
+  const contextVerification = releaseMethod.indexOf('await verifyQueuedOperationContext(this.d, source.operationContext, source.context)'); const retainedWriteIndex = releaseMethod.indexOf(retainedWrite)
+  assert.ok(contextVerification >= 0 && retainedWriteIndex > contextVerification, 'Confirmed replay retention must verify the original operation context before writing.')
   assert.ok(releaseMethod.includes(retainedWrite), 'Confirmed replay retention must use the original operation fence, not a newly captured fence.')
 }
 function assertNewReviewGuards(candidate: string) {
@@ -998,13 +1001,15 @@ function assertNewReviewGuards(candidate: string) {
   assert.ok(sourceMethod.includes('throw new SoilRxMalformedCacheCustodyError()'), 'Malformed cache custody must have a dedicated Soil Rx containment type.')
   assert.ok(startupContainment.includes('if (error instanceof SoilRxMalformedCacheCustodyError)'), 'Replay startup must contain only malformed Soil Rx cache custody.')
   assert.ok(startupContainment.includes("setModuleSyncStatus('soilRx', { kind: 'blocked', pending: 1, message: attention })"), 'Malformed cache custody containment must not reread a possibly malformed queue.')
-  assert.ok(replayMethod.indexOf('throw error') < replayMethod.indexOf('try {\n      await queueTransaction'), 'Unrelated source acquisition failures must propagate before replay starts.')
+  const sourceFailure = replayMethod.indexOf('throw error'); const replayTransaction = replayMethod.indexOf('try {\n      await queueTransaction')
+  assert.ok(sourceFailure >= 0 && replayTransaction > sourceFailure, 'Unrelated source acquisition failures must propagate before replay starts.')
   const onlineSave = candidate.slice(candidate.indexOf("if (this.d.isOffline() || source.queue.read().entries.length)"), candidate.indexOf('\n    })\n  }\n\n  async inspectAndReplay'))
   const serverSave = 'const saved = await this.live.saveTestOperation(normalized, source.operationContext)'
   const retainCustodyCatch = 'if (!(error instanceof SoilRxCacheCustodyChangedError)) throw error'
   assert.ok(onlineSave.includes(serverSave), 'Online text save must retain the confirmed server result.')
   assert.ok(onlineSave.includes(retainCustodyCatch), 'Only a post-commit cache-custody conflict may be contained.')
-  assert.ok(onlineSave.indexOf(serverSave) < onlineSave.indexOf(retainCustodyCatch), 'Cache-custody containment must occur only after the server save commits.')
+  const serverSaveIndex = onlineSave.indexOf(serverSave); const custodyCatchIndex = onlineSave.indexOf(retainCustodyCatch)
+  assert.ok(serverSaveIndex >= 0 && custodyCatchIndex > serverSaveIndex, 'Cache-custody containment must occur only after the server save commits.')
   assert.ok(onlineSave.slice(onlineSave.indexOf(retainCustodyCatch)).includes('verify(); await verifyQueuedOperationContext(this.d, source.operationContext, source.context)'), 'A contained cache-custody conflict must recheck queue and farm authority.')
 }
 assertReplayCacheGuards(source)
@@ -1028,12 +1033,15 @@ for (const [name, mutation] of [
   assert.throws(() => { assertReplayCacheGuards(mutation); assertNewReviewGuards(mutation) }, `${name} mutation must turn the replay proof red`)
 }
 const attachmentBranch = source.slice(source.indexOf('if (report) {'), source.indexOf('const entry = createSoilRxQueueEntry'))
-assert.ok(attachmentBranch.indexOf('beginSoilRxAttachmentCustody') < attachmentBranch.indexOf('saveTestOperation'))
-assert.ok(attachmentBranch.indexOf('cleanAttachmentResources(source, existing') < attachmentBranch.indexOf('replaceSoilRxAttachmentCustody'))
+const beginAttachmentCustody = attachmentBranch.indexOf('beginSoilRxAttachmentCustody'); const saveAttachmentTest = attachmentBranch.indexOf('saveTestOperation')
+assert.ok(beginAttachmentCustody >= 0 && saveAttachmentTest > beginAttachmentCustody)
+const cleanExistingAttachments = attachmentBranch.indexOf('cleanAttachmentResources(source, existing'); const replaceAttachmentCustody = attachmentBranch.indexOf('replaceSoilRxAttachmentCustody')
+assert.ok(cleanExistingAttachments >= 0 && replaceAttachmentCustody > cleanExistingAttachments)
 assert.ok(attachmentBranch.lastIndexOf('await this.retain') < attachmentBranch.lastIndexOf('releaseSoilRxAttachmentCustody'))
 const cleanupMethod = source.slice(source.indexOf('private async cleanAttachmentResources'), source.indexOf('private async forgetRolledBackTest'))
-assert.ok(cleanupMethod.indexOf('removeReports') < cleanupMethod.indexOf('rollbackTestOperation'), 'Storage cleanup must precede deletion of its Soil RLS authorization row')
-assert.ok(cleanupMethod.indexOf('confirmSoilRxAttachmentRemoval') < cleanupMethod.indexOf('rollbackTestOperation'), 'Storage receipt must be durable before deleting its Soil RLS authorization row')
+const removeReports = cleanupMethod.indexOf('removeReports'); const rollbackTest = cleanupMethod.indexOf('rollbackTestOperation'); const confirmRemoval = cleanupMethod.indexOf('confirmSoilRxAttachmentRemoval')
+assert.ok(removeReports >= 0 && rollbackTest > removeReports, 'Storage cleanup must precede deletion of its Soil RLS authorization row')
+assert.ok(confirmRemoval >= 0 && rollbackTest > confirmRemoval, 'Storage receipt must be durable before deleting its Soil RLS authorization row')
 const parkedBranch = source.slice(source.indexOf('private async parkedSave'), source.indexOf('\n}', source.indexOf('async dismissNeedsAttention')))
 function assertParkedGuards(candidate: string) {
   for (const required of [

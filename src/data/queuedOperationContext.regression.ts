@@ -1656,7 +1656,8 @@ try {
   await replayAuthorizedFarmWork(decemberProfile, () => true, actionSet(falseEvents, () => falsePrograms.generateIfDueStrict(), falseEquipment.generateDueEquipmentTasks))
   await replayAuthorizedFarmWork(decemberProfile, () => true, actionSet(falseEvents, () => falsePrograms.generateIfDueStrict(), falseEquipment.generateDueEquipmentTasks))
   assert(falseProgramStatus === 2 && falseEquipmentStatus === 2 && falseIds === 0 && falseProgramV2 === 0 && falseEquipmentV2 === 0, 'Repeated false December restoration did not use one read-only preflight per module without allocating IDs or calling Program/Equipment v2.')
-  assert(falseEvents.indexOf('programs-queue') < falseEvents.indexOf('programs-status-and-v2') && falseEvents.indexOf('equipment-queue') < falseEvents.indexOf('equipment-status-and-v2'), 'A December due scan did not follow its own module queue replay.')
+  const falseProgramQueueIndex = falseEvents.indexOf('programs-queue'); const falseProgramStatusIndex = falseEvents.indexOf('programs-status-and-v2'); const falseEquipmentQueueIndex = falseEvents.indexOf('equipment-queue'); const falseEquipmentStatusIndex = falseEvents.indexOf('equipment-status-and-v2')
+  assert(falseProgramQueueIndex >= 0 && falseProgramStatusIndex > falseProgramQueueIndex && falseEquipmentQueueIndex >= 0 && falseEquipmentStatusIndex > falseEquipmentQueueIndex, 'A December due scan did not follow its own module queue replay.')
   assert(falseEvents.filter((event) => event === 'grain-queue').length === 2 && !falseEvents.some((event) => event.includes('grain-generator')), 'December restoration did not call exactly one Grain queue callback per pass, or the fake action set unexpectedly exposed a Grain generator callback.')
   assertDecemberNoLocalCustody('Repeated false December restoration left a local queue or visible save receipt.')
   let trueIds = 0; let trueProgramStatus = 0; let trueProgramV2 = 0; let trueEquipmentStatus = 0; let trueEquipmentV2 = 0
@@ -1672,7 +1673,8 @@ try {
   const trueEvents: string[] = []
   await replayAuthorizedFarmWork(decemberProfile, () => true, actionSet(trueEvents, () => truePrograms.generateIfDueStrict(), trueEquipment.generateDueEquipmentTasks))
   assert(trueProgramStatus === 1 && trueEquipmentStatus === 1 && trueIds === 2 && trueProgramV2 === 1 && trueEquipmentV2 === 1, 'A true December startup did not execute exactly one Program and Equipment status/v2 call with two IDs total.')
-  assert(trueEvents.indexOf('programs-queue') < trueEvents.indexOf('programs-status-and-v2') && trueEvents.indexOf('equipment-queue') < trueEvents.indexOf('equipment-status-and-v2'), 'A true December startup reached a due scan before its module queue was canonical.')
+  const trueProgramQueueIndex = trueEvents.indexOf('programs-queue'); const trueProgramStatusIndex = trueEvents.indexOf('programs-status-and-v2'); const trueEquipmentQueueIndex = trueEvents.indexOf('equipment-queue'); const trueEquipmentStatusIndex = trueEvents.indexOf('equipment-status-and-v2')
+  assert(trueProgramQueueIndex >= 0 && trueProgramStatusIndex > trueProgramQueueIndex && trueEquipmentQueueIndex >= 0 && trueEquipmentStatusIndex > trueEquipmentQueueIndex, 'A true December startup reached a due scan before its module queue was canonical.')
   assertDecemberNoLocalCustody('December startup left a local queue or farmer-visible save receipt after its Program/Equipment due calls completed.')
   const decemberReadOnlyEvents: string[] = []
   await replayAuthorizedFarmWork({ ...decemberProfile, kind: 'read_only', memberRole: 'read_only', capabilities: { ...decemberProfile.capabilities, canEditOperational: false, canManageFarm: false, canReadPrivateFinancials: false } }, () => true, actionSet(decemberReadOnlyEvents, async () => { throw new Error('Read-only Program generation reached') }, async () => { throw new Error('Read-only Equipment generation reached') }))
@@ -1895,14 +1897,16 @@ for (const replayGuardFile of ['./QueuedEquipmentTasksRepository.ts', './QueuedF
   assert(replayIndex >= 0 && lockIndex > replayIndex && contextVerifyIndex > lockIndex && lockVerifyIndex > contextVerifyIndex && lockVerifyIndex < queueReadIndex, `${replayGuardFile} can publish replay status after waiting for a queue lock without rechecking the active farm context.`)
 }
 assert(!appSource.includes('generateDueItems='), 'An ordinary Notification or Programs read can still receive a due-generation mutation callback.')
-assert(appSource.indexOf('notice.kind === "retry_failed"') < appSource.indexOf('notice.kind === "synced"'), 'SyncNotice can still render All changes synced before surfacing a caught retry failure.')
+const retryFailedNotice = appSource.indexOf('notice.kind === "retry_failed"'); const syncedNotice = appSource.indexOf('notice.kind === "synced"')
+assert(retryFailedNotice >= 0 && syncedNotice > retryFailedNotice, 'SyncNotice can still render All changes synced before surfacing a caught retry failure.')
 const replayStart = appSource.indexOf('async function replayAuthorizedFarmWork')
 const replayEnd = appSource.indexOf('function FarmAccessGateForUser', replayStart)
 const authorizedReplaySource = appSource.slice(replayStart, replayEnd)
 for (const replay of ['replayFieldsQueue', 'replayFieldLocationQueue', 'replayProgramsQueue', 'replayHarvestQueue', 'replayGrainQueue', 'replayInventoryQueue', 'replayProfitabilityQueue', 'inspectEquipmentTasksQueue', 'replayFieldLogQueue', 'replayScoutingQueue', 'replayNotificationsQueue']) assert(authorizedReplaySource.includes(`actions.${replay}`), `The central ready gate does not await its bound ${replay} step.`)
 for (const serverAction of ['generateDueProgramItems', 'generateDueEquipmentTasks']) assert(authorizedReplaySource.includes(`if (latestProfile.source === "live") await replay`) && authorizedReplaySource.includes(`actions.${serverAction}`), `The central ready gate does not keep ${serverAction} strict for live access while skipping it offline.`)
 assert(!authorizedReplaySource.includes('void replay'), 'The central ready gate launches a replay after readiness instead of awaiting it.')
-assert(authorizedReplaySource.indexOf('if (!isCurrent())') < authorizedReplaySource.indexOf('beginFarmReplayAuthorization(latestProfile)') && authorizedReplaySource.includes('authorization.verify()'), 'The central ready gate is not bound to one exact profile grant with pre-start and between-step cancellation.')
+const currentCheck = authorizedReplaySource.indexOf('if (!isCurrent())'); const replayAuthorization = authorizedReplaySource.indexOf('beginFarmReplayAuthorization(latestProfile)')
+assert(currentCheck >= 0 && replayAuthorization > currentCheck && authorizedReplaySource.includes('authorization.verify()'), 'The central ready gate is not bound to one exact profile grant with pre-start and between-step cancellation.')
 assert(appSource.includes('authorizedFarmRetry(latestProfile') && farmContextSource.includes('const verifyReplayContext = captureFarmReplayContextGuard()'), 'A retry or repository context lookup can bypass the exact capability-profile replay grant.')
 const accessStart = appSource.indexOf('const acceptValidatedAccess = async')
 const accessEnd = appSource.indexOf('const replayOnReconnect = async', accessStart)
@@ -1914,7 +1918,8 @@ assert(appSource.includes('replayWork: replayAuthorizedFarmWork') && appSource.s
 const currentUserStart = farmContextSource.indexOf('export async function currentUserId')
 const currentUserEnd = farmContextSource.indexOf('async function fetchAccessibleFarms', currentUserStart)
 const currentUserSource = farmContextSource.slice(currentUserStart, currentUserEnd)
-assert(currentUserStart >= 0 && currentUserEnd > currentUserStart && currentUserSource.indexOf('const verifyReplayUser = captureFarmReplayUserGuard()') < currentUserSource.indexOf('const offlineContext = authorizedOfflineContext()') && currentUserSource.indexOf('const offlineContext = authorizedOfflineContext()') < currentUserSource.indexOf('withAbortSignal(supabase.auth.getSession()') && currentUserSource.split('return verifyReplayUser(').length - 1 === 3, 'currentUserId does not resolve an exact offline grant before network-capable auth or bind later live/browser-offline identity results to the replay grant captured before its first await.')
+const replayUserCapture = currentUserSource.indexOf('const verifyReplayUser = captureFarmReplayUserGuard()'); const offlineContextIndex = currentUserSource.indexOf('const offlineContext = authorizedOfflineContext()'); const authSessionIndex = currentUserSource.indexOf('withAbortSignal(supabase.auth.getSession()')
+assert(currentUserStart >= 0 && currentUserEnd > currentUserStart && replayUserCapture >= 0 && offlineContextIndex > replayUserCapture && authSessionIndex > offlineContextIndex && currentUserSource.split('return verifyReplayUser(').length - 1 === 3, 'currentUserId does not resolve an exact offline grant before network-capable auth or bind later live/browser-offline identity results to the replay grant captured before its first await.')
 assert(farmContextSource.includes('target !== captured.storage') && farmContextSource.includes('verifyFarmRevocationFence(captured.storage, captured.operationContext)'), 'Replay context guards can verify a different storage scope from the one that issued the grant.')
 
 console.log('Queued operation-context regression passed (A-to-B and regrant rejection, validation supersession, queue-lock cancellation with byte invariance, serialized aggregate retry with visible late failure, background replay rejection sinking, atomic user/farm wiring, typed replay-cancellation propagation, live writer binding, retained-cache/save-lock fencing, stale-read/cache rejection, RLS-hidden delete protection, and stale-profile replay binding).')

@@ -136,11 +136,6 @@ export function buildProductionSaveInput(estimate: ProductionEstimate, aphValue:
   return { ...estimate, aph_yield: typedAmount(aphValue) ?? Number.NaN, actual_bushels: actualOverride ?? (actualValue.trim() === "" ? null : typedAmount(actualValue) ?? Number.NaN), drives_math };
 }
 
-/** Harvest reconciliation changes only the persisted Grain actual and its math basis. */
-export function buildHarvestReconciliationInput(estimate: ProductionEstimate, harvestActual: number): ProductionEstimate {
-  return { ...estimate, actual_bushels: harvestActual, drives_math: "actual" };
-}
-
 /** A bin with active lots may only offer those commodities; an empty bin offers every commodity. */
 export function movementCommodityOptions<T extends { id: string }>(commodities: T[], inventory: BinInventory | undefined, transactions: BinTransaction[]) {
   const activeCommodityIds = activeBinCommodityIds(inventory, transactions);

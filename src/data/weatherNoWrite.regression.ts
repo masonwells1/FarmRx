@@ -6,9 +6,12 @@ const weatherService = readFileSync(new URL('./weatherService.ts', import.meta.u
 const inventoryModule = readFileSync(new URL('../InventoryModule.tsx', import.meta.url), 'utf8')
 const refreshField = weatherModule.slice(weatherModule.indexOf('const refreshField'), weatherModule.indexOf('const refreshAll'))
 const handoffs = weatherModule.slice(weatherModule.indexOf('onStartSprayRecord={() =>'), weatherModule.indexOf('} />)}</main>'))
-const prefillSlice = inventoryModule.slice(inventoryModule.indexOf('export function SprayForm'), inventoryModule.indexOf('async function submit'))
+const sprayFormStart = inventoryModule.indexOf('export function SprayForm')
+const spraySubmit = inventoryModule.indexOf('async function submit', sprayFormStart)
+const prefillSlice = inventoryModule.slice(sprayFormStart, spraySubmit)
 
 assert.ok(refreshField.length > 0, 'The real Weather refresh path must remain present for this no-write guard.')
+assert.ok(sprayFormStart >= 0 && spraySubmit > sprayFormStart, 'The real SprayForm submit boundary must remain present for this no-write guard.')
 assert.match(weatherModule, /fieldsRepository\.getData\(\)/, 'Opening Weather must retain its field read path.')
 assert.match(refreshField, /weatherService\.fetchForecast\(/, 'Loading and refreshing Weather must retain the forecast read path.')
 assert.match(handoffs, /navigate\('\/inventory', \{ state: manualSprayRecordIntent \}\)/, 'The blank handoff must remain the exact payload-free route.')

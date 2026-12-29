@@ -455,7 +455,8 @@ try {
   await click([...container.querySelectorAll('fieldset.load-destination label')].find((label) => label.textContent?.includes('Against a contract'))!.querySelector('input') as HTMLInputElement)
   const exactSelect = control(container, 'Contract', 'fieldset.load-destination label') as HTMLSelectElement
   const exactOptions = [...exactSelect.options].map((option) => option.textContent)
-  assert(exactOptions.includes('Hilltop Grain · 2026 · delivered in full') && exactOptions.indexOf('Riverside Elevator · 2026 · 100 bu left of 1,000') < exactOptions.indexOf('Hilltop Grain · 2026 · delivered in full'), `The decimal contract reads "delivered in full" and sorts after the open one: ${exactOptions.join(' | ')}`)
+  const openContractIndex = exactOptions.indexOf('Riverside Elevator · 2026 · 100 bu left of 1,000'); const fullContractIndex = exactOptions.indexOf('Hilltop Grain · 2026 · delivered in full')
+  assert(openContractIndex >= 0 && fullContractIndex > openContractIndex, `The decimal contract reads "delivered in full" and sorts after the open one: ${exactOptions.join(' | ')}`)
   await change(exactSelect, exactFill.id)
   assert(container.textContent?.includes('This contract is delivered in full. Saving will ask before recording more.'), 'The chosen decimal contract says it is delivered in full, not "0.00 bu left".')
 
