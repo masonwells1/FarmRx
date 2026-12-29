@@ -1839,6 +1839,37 @@ test('Field costs stay unavailable until resolved and never pin inherited number
   expect(unexpected).toEqual([])
 })
 
+test('A changed crop year can be detached without deleting the field', async ({ page, context }) => {
+  await seedSession(context)
+  const rows = populatedBudgetRows()
+  rows.crop_budgets[0].crop_year = 2027
+  const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, rows)
+  await mockMatrixCapabilityProbe(page)
+  const allocation = rows.budget_field_allocations[0]
+  await page.route('**/rest/v1/budget_field_allocations?**', async (route) => {
+    if (route.request().method() !== 'DELETE') return route.fallback()
+    expect(exactQuery(new URL(route.request().url()), { select: 'id', id: 'eq.' + allocation.id, farm_id: 'eq.' + farmA })).toBe(true)
+    rows.budget_field_allocations.splice(0, 1)
+    await fulfillJson(route, [{ id: allocation.id }])
+  })
+  await page.goto('/profitability/budgets')
+  const card = page.locator('.allocation-card')
+  const remove = card.getByRole('button', { name: 'Remove allocation' })
+  await expect(card).toContainText('Unavailable until')
+  await remove.click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('North Forty')
+  await dialog.getByRole('button', { name: 'Go back' }).click()
+  await expect(remove).toBeVisible()
+  expect(rows.budget_field_allocations).toHaveLength(1)
+  await remove.click()
+  await dialog.getByRole('button', { name: 'Remove allocation' }).click()
+  await expect(remove).toHaveCount(0)
+  await expect(card.locator('.total-bar')).toHaveCount(0)
+  expect(rows.budget_field_allocations).toHaveLength(0)
+  expect(unexpected).toEqual([])
+})
+
 test('A missing cost never overwrites a saved amount or adds a free line', async ({ page, context }) => {
   await seedSession(context)
   const rows = populatedBudgetRows()

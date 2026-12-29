@@ -1087,11 +1087,15 @@ export function foundationStaticGuard(root = process.cwd()) {
       const canonicalMockEnd = journeys.indexOf('\n}', canonicalMockStart)
       const canonicalMock = journeys.slice(canonicalMockStart, canonicalMockEnd)
       const binLotsRoute = "if (url.pathname === '/rest/v1/rpc/bin_lots')"
-      if (canonicalMockStart < 0 || canonicalMockEnd < 0 || canonicalMock.split(binLotsRoute).length !== 2 || journeys.split(binLotsRoute).length !== 2 || !canonicalMock.includes('declared.filter((lot) => lot.grain_bin_id === value.p_grain_bin_id)')) errors.push('ld4:the-browser-fixture-answers-like-the-database')
+      const lotHandler = canonicalMock.split('\n').find((line) => line.includes(binLotsRoute))
+      if (canonicalMockStart < 0 || canonicalMockEnd < 0 || !lotHandler || journeys.split(binLotsRoute).length !== 2
+        || /bushels\)?\s*>/.test(lotHandler) || !lotHandler.includes('declared.filter((lot) => lot.grain_bin_id === value.p_grain_bin_id)')) {
+        errors.push('ld4:the-browser-fixture-answers-like-the-database')
+      }
       const replacementStart = journeys.indexOf("test('a direct signed-in A to B replacement")
       const replacementEnd = journeys.indexOf("test('a previously loaded farm", replacementStart)
       const replacement = journeys.slice(replacementStart, replacementEnd)
-      if (replacementStart < 0 || replacementEnd < 0 || !replacement.includes('unexpected.push(`${route.request().method()} ${url.pathname}`)') || !replacement.includes("await route.abort('blockedbyclient')") || replacement.includes('moduleRows') || replacement.includes('latest_cash_bids_per_commodity') || replacement.includes('save_grain_load') || replacement.includes('save_grain_settlement')) errors.push('ld4:the-browser-fixture-answers-like-the-database')
+      if (replacementStart < 0 || replacementEnd < 0 || !replacement.includes('unexpected.push(`${route.request().method()} ${url.pathname}`)') || !replacement.includes("await route.abort('blockedbyclient')") || replacement.includes('moduleRows') || replacement.includes('latest_cash_bids_per_commodity') || replacement.includes('save_grain_load') || replacement.includes('void_grain_load') || replacement.includes('save_grain_settlement')) errors.push('ld4:the-browser-fixture-answers-like-the-database')
       // The void fixture answers like void_grain_load too: it used to return `voided` for
       // grain_loads[0] whatever id was asked for, always with an empty blocked_by, so the BLOCKED
       // branch was unreachable in every journey and the round that repaired its lot refresh had no

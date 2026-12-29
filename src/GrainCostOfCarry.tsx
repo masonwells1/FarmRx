@@ -17,8 +17,7 @@ const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'Jul
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 4 })
 type PriceRow = { marketPrice: string; basis: string }
 type CommodityCarry = { harvestMonth: number; defaultBasis: string; rows: PriceRow[] }
-const defaultRow = defaultCarrySettings('', '')
-const defaultSettings: CarrySettings = { mode: defaultRow.mode, monthlyRateCentsPerBuMonth: defaultRow.monthly_rate_cents_per_bu_month, flatRatePerBu: defaultRow.flat_rate_per_bu, interestRatePct: defaultRow.interest_rate_pct, truckingPerBu: defaultRow.trucking_per_bu }
+const defaultSettings = settingsFromRow(defaultCarrySettings)
 const SAVE_DELAY_MS = 600
 
 // Costs and rates can never be negative: a stored negative would subtract carry and
@@ -63,7 +62,7 @@ export const isCarryDraft = (key: string, payload: unknown): boolean => key === 
   : key.startsWith('carry-grid:') && isObject(payload) && typeof payload.estimateId === 'string' && payload.estimateId === key.slice('carry-grid:'.length) && isCommodityCarry(payload.draft) && validBase(payload.base) && validSent(payload.sent, isSentGrid)
 function sameSettingsContent(a: GrainCarrySettings, b: GrainCarrySettings): boolean { return a.mode === b.mode && a.monthly_rate_cents_per_bu_month === b.monthly_rate_cents_per_bu_month && a.flat_rate_per_bu === b.flat_rate_per_bu && a.interest_rate_pct === b.interest_rate_pct && a.trucking_per_bu === b.trucking_per_bu }
 function sameGridContent(a: GrainCarryGrid, b: GrainCarryGrid): boolean { return a.harvest_month === b.harvest_month && a.default_basis === b.default_basis && a.rows.length === b.rows.length && a.rows.every((row, index) => row.market_price === b.rows[index]?.market_price && row.basis === b.rows[index]?.basis) }
-function settingsFromRow(row: GrainCarrySettings): CarrySettings { return { mode: row.mode === 'flat' ? 'flat' : 'monthly', monthlyRateCentsPerBuMonth: nonNegative(row.monthly_rate_cents_per_bu_month, defaultSettings.monthlyRateCentsPerBuMonth), flatRatePerBu: nonNegative(row.flat_rate_per_bu, defaultSettings.flatRatePerBu), interestRatePct: nonNegative(row.interest_rate_pct, defaultSettings.interestRatePct), truckingPerBu: nonNegative(row.trucking_per_bu, defaultSettings.truckingPerBu) } }
+function settingsFromRow(row: typeof defaultCarrySettings): CarrySettings { return { mode: row.mode === 'flat' ? 'flat' : 'monthly', monthlyRateCentsPerBuMonth: nonNegative(row.monthly_rate_cents_per_bu_month, defaultCarrySettings.monthly_rate_cents_per_bu_month), flatRatePerBu: nonNegative(row.flat_rate_per_bu, defaultCarrySettings.flat_rate_per_bu), interestRatePct: nonNegative(row.interest_rate_pct, defaultCarrySettings.interest_rate_pct), truckingPerBu: nonNegative(row.trucking_per_bu, defaultCarrySettings.trucking_per_bu) } }
 function settingsToRow(farmId: string, settings: CarrySettings, updatedAt: string): GrainCarrySettings { return { farm_id: farmId, mode: settings.mode, monthly_rate_cents_per_bu_month: settings.monthlyRateCentsPerBuMonth, flat_rate_per_bu: settings.flatRatePerBu, interest_rate_pct: settings.interestRatePct, trucking_per_bu: settings.truckingPerBu, updated_at: updatedAt } }
 function freshCommodityCarry(): CommodityCarry { return { harvestMonth: 9, defaultBasis: '0', rows: emptyCarryRows().map((row) => ({ marketPrice: row.market_price === null ? '' : String(row.market_price), basis: row.basis === null ? '' : String(row.basis) })) } }
 function toNumber(value: string): number | null { const parsed = Number(value); return value.trim() !== '' && Number.isFinite(parsed) ? parsed : null }

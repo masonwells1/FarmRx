@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { profitabilityRepository, programsRepository } from "./data";
+import { confirmDialog } from "./components/ConfirmDialog";
 import { BudgetRecords } from "./components/BudgetRecords";
 import { BankerReport, calculateReportFieldRows, LandlordReport } from "./ProfitabilityReport";
 import { SectionTabs } from "./SectionTabs";
@@ -2215,11 +2216,28 @@ function FieldAllocation({
         </p>
       )}
       <div className="allocation-list">
-        {unmatched.map((item) => (
-          <p key={item.id} className="report-note settlement-block">
-            Check Fields. This budget no longer matches a field crop for {decimal.format(item.allocated_acres)} acres.
-          </p>
-        ))}
+        {unmatched.map((item) => {
+          const crop = workspace.fields.crop_assignments.find((row) => row.id === item.crop_assignment_id);
+          const field = workspace.fields.fields.find((row) => row.id === crop?.field_id);
+          const label = `${field?.name ?? "Unavailable field"} · ${item.allocated_acres} ac`;
+          return (
+            <div key={item.id} className="allocated-field">
+              <strong>{label}</strong>
+              <p className="report-note settlement-block">Check Fields. This crop or year no longer matches the budget.</p>
+              <button className="remove-cost" type="button" disabled={saving}
+                onClick={async () => {
+                  if (await confirmDialog({
+                    title: "Remove this allocation?",
+                    body: `Remove ${label} from ${budget.name}? The field and its crop records will stay in Fields.`,
+                    confirmLabel: "Remove allocation",
+                    destructive: true,
+                  })) onRemove(item.id);
+                }}>
+                Remove allocation
+              </button>
+            </div>
+          );
+        })}
         {assignments.map((assignment) => {
           const allocation = allocations.find(
             (item) => item.crop_assignment_id === assignment.id,

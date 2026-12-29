@@ -881,7 +881,7 @@ tbody tr:nth-child(even) td { background: var(--cream); }
 }
 
 /* Module 2 accessibility baseline: Grain figures are 16px+ and every control is a 48px target. */
-.grain-page .market-stamp, .grain-page .delayed-label, .grain-page .eyebrow, .grain-page .section-heading p,
+.grain-page .eyebrow, .grain-page .section-heading p,
 .grain-page .commodity-picker, .grain-page .template-button strong, .grain-page .template-button span,
 .grain-page .month-cell span, .grain-page .month-cell small, .grain-page .month-cell em, .grain-page .plan-status span:not(.status-chip),
 .grain-page .plan-status strong, .grain-page .status-chip, .grain-page .saved-whisper, .grain-page .contract-entry > label,
