@@ -40,8 +40,11 @@ begin
     select m.user_id,e.access_epoch into new.recipient_owner_id,new.recipient_access_epoch
     from public.farm_memberships m join public.farm_access_epochs e
       on e.farm_id=m.farm_id and e.user_id=m.user_id
-    where m.farm_id=new.farm_id and m.user_id=auth.uid()
-      and m.role='owner' and m.status='active';
+    where m.farm_id=new.farm_id and m.role='owner' and m.status='active'
+    order by m.user_id limit 1;
+    if new.recipient_owner_id is distinct from auth.uid() then
+      raise exception using errcode='42501',message='Only the owner receiving grain alerts can change copies.';
+    end if;
   end if;
   return new;
 end;
@@ -198,12 +201,9 @@ as $function$
   select c.*,
     case when d.sent_at is null and d.owner_id=c.owner_id and d.access_epoch=c.access_epoch
            and d.claimed_at>p_now-interval '2 minutes' then d.lease end,
-    case when p_farm_id is not null and exists (
-      select 1 from public.farm_memberships m
-      join public.farm_access_epochs e on e.farm_id=m.farm_id and e.user_id=m.user_id
-      where m.farm_id=c.farm_id and m.user_id=settings.recipient_owner_id
-        and m.role='owner' and m.status='active' and e.access_epoch=settings.recipient_access_epoch
-    ) then settings.alert_emails else '{}'::text[] end
+    case when p_farm_id is not null and settings.recipient_owner_id=c.owner_id
+      and settings.recipient_access_epoch=c.access_epoch
+      then settings.alert_emails else '{}'::text[] end
   from candidates c
   left join public.grain_alert_settings settings on settings.farm_id=c.farm_id
   left join public.grain_email_deliveries d on d.farm_id=c.farm_id and d.event_key=c.event_key

@@ -202,6 +202,15 @@ begin
     then raise exception 'confirmed recipients missing at final check'; end if;
   if exists(select 1 from public.grain_email_candidates(null,null,null,v_now) where cardinality(approved_emails)>0)
     then raise exception 'scheduled batch received addresses before dispatch'; end if;
+  -- A new delivery owner must not inherit copies approved by a different active owner.
+  insert into auth.users(id,email) values ('00000000-0000-4000-8000-00000000ea00','second-owner@example.test');
+  insert into public.farm_memberships(farm_id,user_id,role,status,can_view_financials)
+    values ('00000000-0000-4000-8000-00000000ea10','00000000-0000-4000-8000-00000000ea00','owner','active',true);
+  if not exists(select 1 from public.grain_email_candidates('00000000-0000-4000-8000-00000000ea10','target_deadline',null,v_now)
+    where owner_id='00000000-0000-4000-8000-00000000ea00' and cardinality(approved_emails)=0)
+    then raise exception 'another owner inherited approved recipients'; end if;
+  update public.farm_memberships set status='revoked'
+    where farm_id='00000000-0000-4000-8000-00000000ea10' and user_id='00000000-0000-4000-8000-00000000ea00';
   update public.farm_access_epochs set access_epoch=access_epoch+1
     where user_id='00000000-0000-4000-8000-00000000ea01';
   if exists(select 1 from public.grain_email_candidates('00000000-0000-4000-8000-00000000ea10',null,null,v_now)
