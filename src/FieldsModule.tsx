@@ -110,7 +110,6 @@ function cropRows(data: FieldsData, fieldId: string, year?: number) {
         item.field_id === fieldId &&
         (year === undefined || item.crop_year === year),
     )
-    .slice()
     .sort(
       (a, b) =>
         a.crop_year - b.crop_year || a.planting_sequence - b.planting_sequence,
@@ -545,7 +544,6 @@ export function FieldsPage() {
                     (crop) => crop.commodity_id === appliedCropFilter,
                   ),
             )
-            .slice()
             .sort((left, right) => {
               const entity = (field: Field) =>
                 data.entities.find(

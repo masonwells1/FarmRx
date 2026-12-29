@@ -63,7 +63,6 @@ const liveEquipmentTasks = createSupabaseEquipmentTasksServices({ fieldsReposito
 export const equipmentTasksRepository = liveEquipmentTasks.equipmentTasksRepository
 export const inspectEquipmentTasksQueue = () => liveEquipmentTasks.inspectEquipmentTasksQueue()
 export const generateDueEquipmentTasks = () => liveEquipmentTasks.generateDueEquipmentTasks()
-export const replayEquipmentTasksQueue = () => liveEquipmentTasks.replayEquipmentTasksQueue()
 const liveFieldLog = createSupabaseFieldLogServices({ getFarmId: currentFarmId, getUserId: currentUserId, getContext, projectRef: supabaseConfig.projectRef, storage, createId: () => crypto.randomUUID(), isOffline: farmReplayIsOffline })
 export const fieldLogRepository = liveFieldLog.fieldLogRepository
 export const replayFieldLogQueue = () => liveFieldLog.replayFieldLogQueue()

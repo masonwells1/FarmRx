@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import { createSeasonRequestClassifier } from './season-request-classifier'
 import { seasonLoopbackPort } from './season-loopback-port'
+import { signInMapleOwner } from './maple-shared'
 
-const ownerEmail = 'maple.owner@farmrx.local.test'
 const localPorts = new Set([String(seasonLoopbackPort('FARMRX_SEASON_APRIL_PORT', 4176)), '55321'])
 const fixedInstant = new Date('2027-04-16T06:45:00-05:00')
 
@@ -69,16 +69,6 @@ async function installAprilNetworkFence(page: Page) {
   }
 }
 
-async function signIn(page: Page) {
-  const password = process.env.FARMRX_SEASON_OWNER_PASSWORD
-  if (!password) throw new Error('FARMRX_SEASON_OWNER_PASSWORD is required for the local synthetic owner.')
-  await page.goto('/fields')
-  await page.getByLabel('Email address').fill(ownerEmail)
-  await page.getByLabel('Password').fill(password)
-  await page.getByRole('button', { name: 'Sign in' }).click()
-  await expect(page).toHaveURL(/\/fields(?:$|\/)/)
-}
-
 function recordsCard(page: Page) {
   return page.locator('section.detail-card').filter({
     has: page.locator('.card-heading', { hasText: /^Crops by year/ }),
@@ -103,7 +93,7 @@ async function assertAprilRecordEditor(page: Page) {
 test('@april-no-write inspects and cancels Maple records without writing', async ({ page }) => {
   await installAprilClock(page)
   const network = await installAprilNetworkFence(page)
-  await signIn(page)
+  await signInMapleOwner(page)
 
   await expect(page.getByText('Maple East 160')).toBeVisible()
   await page.getByText('Maple East 160').first().click()

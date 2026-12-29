@@ -251,14 +251,6 @@ export function markFarmGranted(storage: StorageLike, scope: FarmRevocationScope
   return generation
 }
 
-/** Upgrade a previously stored access snapshot without letting a cached tab
- * undo a revocation. Only an entirely absent pre-upgrade fence is initialized;
- * partial, corrupt, or revoked state remains blocked until a live access check. */
-export function ensureStoredFarmGrant(storage: StorageLike, scope: FarmRevocationScope): number {
-  const snapshot = captureFarmRevocationFence(storage, scope)
-  return snapshot.generation
-}
-
 /** Repository compatibility for isolated tests and pre-access bootstrap only.
  * In the browser, an existing access snapshot with missing fence metadata is a
  * known farm and therefore fails closed instead of being silently re-created. */

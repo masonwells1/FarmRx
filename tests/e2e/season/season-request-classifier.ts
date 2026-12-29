@@ -1,11 +1,13 @@
 export const readOnlySeasonAccessRpcs = new Set([
   'get_current_farm_access_epochs',
+  'get_removed_farm_access_epoch',
   'can_access_farm',
   'is_active_farm_member',
   'can_edit_farm',
   'can_manage_farm',
   'has_explicit_rep_access',
   'can_read_private_financials',
+  'latest_cash_bids_per_commodity',
   'program_due_generation_status',
   'service_due_generation_status',
   // The browser supplies an intentionally unscoped synthetic farm ID. A 400/403

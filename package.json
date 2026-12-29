@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "node scripts/build.mjs",
+    "preregression": "tsx src/data/weatherNoWrite.regression.ts && tsx src/data/scoutingReceiptRefresh.regression.ts && tsx src/lib/supabaseConfig.regression.ts",
     "test:e2e": "playwright test",
     "test:e2e:update": "playwright test --update-snapshots",
     "test:agent-guidance": "node scripts/luna-review.test.mjs && node scripts/check-agent-guidance.test.mjs && node scripts/check-agent-guidance.mjs",

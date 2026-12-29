@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
+import { signInMapleOwner } from './maple-shared'
 import { createSeasonRequestClassifier } from './season-request-classifier'
 import { seasonLoopbackPort } from './season-loopback-port'
 
-const ownerEmail = 'maple.owner@farmrx.local.test'
 const fixedInstant = new Date('2027-07-09T16:10:00-05:00')
 const farmId = '27010000-0000-4000-8000-000000000001'
 const fieldId = '27020000-0000-4000-8000-000000000001'
@@ -74,13 +74,6 @@ async function installDeterminismAndFence(page: Page, requests: ReturnType<typeo
   return { external, taskBodies }
 }
 
-async function signIn(page: Page) {
-  const password = process.env.FARMRX_SEASON_OWNER_PASSWORD
-  if (!password) throw new Error('FARMRX_SEASON_OWNER_PASSWORD is required for the local synthetic owner.')
-  await page.goto('/login'); await page.getByLabel('Email address').fill(ownerEmail); await page.getByLabel('Password').fill(password)
-  await page.getByRole('button', { name: 'Sign in' }).click(); await expect(page).toHaveURL(/\/fields(?:$|\/)/)
-}
-
 function assertFence(requests: ReturnType<typeof createSeasonRequestClassifier>, external: string[]) {
   expect(requests.unexpectedRpcs, 'unexpected RPC ran after password authentication').toEqual([])
   expect(requests.blockedNonReadRequests, 'unexpected non-read request ran after password authentication').toEqual([])
@@ -89,7 +82,7 @@ function assertFence(requests: ReturnType<typeof createSeasonRequestClassifier>,
 
 test('@july-scouting-write saves one exact note with a visible receipt and no follow-up task', async ({ page }) => {
   const requests = createSeasonRequestClassifier({ targetMutationRpcs: ['save_scouting_note'], blockUnexpectedNonReadRequests: true })
-  const network = await installDeterminismAndFence(page, requests); await signIn(page)
+  const network = await installDeterminismAndFence(page, requests); await signInMapleOwner(page)
   await page.getByRole('link', { name: 'Scouting' }).click()
   const maple = page.locator('article.scouting-card').filter({ hasText: 'Maple East 160' })
   await expect(maple.getByText('No scouting notes recorded yet.')).toBeVisible()
@@ -114,7 +107,7 @@ test('@july-scouting-write saves one exact note with a visible receipt and no fo
 
 test('@july-task-write saves one exact separate manual task with a visible receipt', async ({ page }) => {
   const requests = createSeasonRequestClassifier({ targetMutationPaths: [taskMutationPath], blockUnexpectedNonReadRequests: true })
-  const network = await installDeterminismAndFence(page, requests); await signIn(page)
+  const network = await installDeterminismAndFence(page, requests); await signInMapleOwner(page)
   await page.getByRole('link', { name: 'Tasks' }).click(); await expect(page.getByRole('heading', { name: 'Tasks', exact: true })).toBeVisible()
   expect(requests.observedTargetMutationPaths, 'target Task write ran before the July task action').toEqual([])
   assertFence(requests, network.external)
@@ -138,7 +131,7 @@ test('@july-task-write saves one exact separate manual task with a visible recei
 test('@july-read-only-phone shows the scouting timeline and To Do task without writing', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   const requests = createSeasonRequestClassifier({ blockUnexpectedNonReadRequests: true })
-  const network = await installDeterminismAndFence(page, requests); await signIn(page)
+  const network = await installDeterminismAndFence(page, requests); await signInMapleOwner(page)
   await page.getByRole('navigation').getByRole('button', { name: 'More' }).click(); await page.getByRole('link', { name: 'Scouting' }).click()
   const maple = page.locator('article.scouting-card').filter({ hasText: 'Maple East 160' })
   await expect(maple.getByText('Synthetic waterhemp at south gate')).toBeVisible(); await expect(maple.getByText('Weed', { exact: true })).toBeVisible(); await expect(maple.getByText('Jul 9, 2027', { exact: true })).toBeVisible()

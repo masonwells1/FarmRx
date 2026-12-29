@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createSeasonRequestClassifier } from './season-request-classifier'
 import { seasonLoopbackOrigin, seasonLoopbackPort } from './season-loopback-port'
+import { signInMapleOwner, logMapleLocalDiagnostics } from './maple-shared'
 
 const manifest = JSON.parse(readFileSync(resolve('tests/season/season-2027.manifest.json'), 'utf8')) as {
   fixtures: Array<{ label: string; uuid: string }>
@@ -14,7 +15,6 @@ const fixture = (label: string) => {
   return value
 }
 
-const ownerEmail = 'maple.owner@farmrx.local.test'
 const fixedInstant = new Date('2027-02-18T09:00:00-06:00')
 const programId = fixture('Maple synthetic program')
 const passId = fixture('Maple program pass')
@@ -47,20 +47,7 @@ async function installDeterminism(page: Page, requests: ReturnType<typeof create
     if (url.hostname !== '127.0.0.1' || ![seasonPort, '55321'].includes(url.port)) { forbiddenDestinations.push(route.url()); await route.close({ code: 1008, reason: 'February proof permits loopback only' }); return }
     route.connectToServer()
   })
-  page.on('response', (response) => {
-    if (response.url().startsWith('http://127.0.0.1:55321/') && response.status() >= 400) {
-      console.log(`LOCAL_RESPONSE ${response.request().method()} ${new URL(response.url()).pathname} ${response.status()}`)
-    }
-  })
-  page.on('requestfailed', (request) => {
-    if (request.url().startsWith('http://127.0.0.1:55321/')) {
-      console.log(`LOCAL_REQUEST_FAILED ${request.method()} ${new URL(request.url()).pathname} ${request.failure()?.errorText ?? 'unknown'}`)
-    }
-  })
-  page.on('console', (message) => {
-    if (message.type() === 'error') console.log(`BROWSER_CONSOLE_ERROR ${message.text()}`)
-  })
-  page.on('pageerror', (error) => console.log(`BROWSER_PAGE_ERROR ${error.message}`))
+  logMapleLocalDiagnostics(page)
   await page.addInitScript(({ fixedMs, ids }) => {
     const RealDate = Date
     const clockObservations: string[] = []
@@ -115,21 +102,11 @@ async function installDeterminism(page: Page, requests: ReturnType<typeof create
   return forbiddenDestinations
 }
 
-async function signIn(page: Page) {
-  const password = process.env.FARMRX_SEASON_OWNER_PASSWORD
-  if (!password) throw new Error('FARMRX_SEASON_OWNER_PASSWORD is required for the local synthetic owner.')
-  await page.goto('/fields')
-  await page.getByLabel('Email address').fill(ownerEmail)
-  await page.getByLabel('Password').fill(password)
-  await page.getByRole('button', { name: 'Sign in' }).click()
-  await expect(page).toHaveURL(/\/fields(?:$|\/)/)
-}
-
 test('@february-write creates and assigns the exact Maple Program through the real local UI', async ({ page }) => {
   const requests = createSeasonRequestClassifier({ targetMutationRpcs: expectedFebruaryMutationRpcs, blockUnexpectedNonReadRequests: true })
   const forbiddenDestinations = await installDeterminism(page, requests)
 
-  await signIn(page)
+  await signInMapleOwner(page)
   await page.getByRole('link', { name: 'Programs' }).click()
   await expect(page.getByRole('heading', { name: 'Programs', exact: true })).toBeVisible()
   expect(requests.observedTargetMutationRpcs, 'target mutation RPC ran before the February write action').toEqual([])

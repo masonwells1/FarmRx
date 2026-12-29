@@ -13,11 +13,10 @@ export function localCalendarDate(now = new Date()) {
   return farmLocalCalendarDate(now)
 }
 
-/** Replay first: an offline assignment or reschedule cannot have a due item until
- * its Programs write is canonical. Generation remains deliberately un-awaited. */
-export async function replayProgramsThenGenerateDueItems(replayProgramsQueue: () => Promise<void>, generateDueItems: () => Promise<unknown>) {
+/** A queued Programs write must be canonical before due items are refreshed. */
+export async function replayProgramsThenGenerateDueItems(replayProgramsQueue: () => Promise<void>, generateDueItems?: () => Promise<unknown>) {
   await replayProgramsQueue()
-  void generateDueItems().catch(() => undefined)
+  if (generateDueItems) await generateDueItems()
 }
 
 /**

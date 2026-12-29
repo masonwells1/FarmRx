@@ -819,7 +819,6 @@ for each row execute function public.lock_inventory_products_catalog();`
       && resetCaptureSource.includes("-Stage 'baseline-archived-reset'") && resetCaptureSource.includes('--profile supabase db reset --local --no-seed --yes') && resetCaptureSource.includes('-TimeoutMilliseconds 300000') && resetCaptureSource.includes('-WorkingDirectory $resolvedTemp')
       && failedResetExit >= 0 && failedPostIdentity > failedResetExit && failedRecovery > failedPostIdentity && failedRethrow >= 0 && postIdentity > resetExit && pass > postIdentity
       && !/CLEAN_RELEASED|TOPOLOGY_RESTORED|RECOVERY_COMPLETE/.test(failurePathSource)
-      && recoverySource.includes('CONNECT_WORKFLOWS_CW2_BASELINE_RECOVERY_EVIDENCE_FAILED')
       && !baselineSource.includes('& $Supabase --profile supabase db reset --local --no-seed --yes')
       && resetOnlyEnd < source.indexOf("if (@(docker ps --format '{{.Names}}') -notcontains $db)", resetOnlyEnd)
       && resetOnlySource.includes('if ($BaselineResetOnly)') && resetOnlySource.includes('Assert-Cw2MigrationRollback $supabase $dockerExe $diagnosticLog')

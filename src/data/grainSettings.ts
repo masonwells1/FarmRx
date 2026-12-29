@@ -5,9 +5,7 @@ import { boundedDecimal, nullableBoundedDecimal } from './decimal'
 export const CARRY_GRID_ROWS = 13
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 
-export function defaultCarrySettings(farmId: string, updatedAt: string): GrainCarrySettings {
-  return { farm_id: farmId, mode: 'monthly', monthly_rate_cents_per_bu_month: 4, flat_rate_per_bu: 0.18, interest_rate_pct: 7, trucking_per_bu: 0.12, updated_at: updatedAt }
-}
+export const defaultCarrySettings: Omit<GrainCarrySettings, 'farm_id' | 'updated_at'> = { mode: 'monthly', monthly_rate_cents_per_bu_month: 4, flat_rate_per_bu: 0.18, interest_rate_pct: 7, trucking_per_bu: 0.12 }
 export function emptyCarryRows(): GrainCarryGridRow[] { return Array.from({ length: CARRY_GRID_ROWS }, () => ({ market_price: null, basis: 0 })) }
 
 export function validateGrainSaleLimit(value: GrainSaleLimit): string[] {

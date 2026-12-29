@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Request } from '@playwright/test'
+import { fillSeasonCashContract } from './season-cash-contract'
 import { createSeasonRequestClassifier } from './season-request-classifier'
 
 const ids = {
@@ -74,7 +75,7 @@ declare global { interface Window { __hrSetId(id: string): void } }
 async function signIn(page: Page) {
   const password = process.env.FARMRX_SEASON_OWNER_PASSWORD
   if (!password) throw new Error('Missing synthetic local Harvest Ridge password.')
-  await page.goto('/login')
+  await page.goto('/fields')
   await page.getByLabel('Email address').fill('harvest.owner@farmrx.local.test')
   await page.getByLabel('Password').fill(password)
   await page.getByRole('button', { name: 'Sign in' }).click()
@@ -148,7 +149,7 @@ test('@harvest-ridge-canonical-extension-in adds one independent inbound movemen
 test('@harvest-ridge-canonical-extension-contract creates one contract without changing either bin', async ({ page }) => {
   const requests = phaseRequests({ direct: ['POST /rest/v1/grain_contracts'] }); const { external } = await fence(page, requests); await signIn(page); await page.goto('/grain/contracts')
   // Buyer is a required box; the verifier expects the contract to name Synthetic Elevator.
-  const form = page.locator('form.contract-entry'); await form.getByLabel('Buyer').fill('Synthetic Elevator'); await form.getByLabel('Type').selectOption('cash_spot'); await form.getByLabel('Bushels').fill('2600'); await form.getByLabel('Cash $/bu').fill('4.25'); await form.getByText('Delivery dates, contract #, premium (optional)', { exact: true }).click(); await form.getByLabel('Start').fill('2027-11-01'); await form.getByLabel('End').fill('2027-12-15'); await form.getByLabel('Contract #').fill('HR-2027-PROOF-001'); await id(page, ids.contract); await form.getByRole('button', { name: 'Add contract' }).click()
+  const form = page.locator('form.contract-entry'); await fillSeasonCashContract(form, '2600', '2027-11-01', 'HR-2027-PROOF-001'); await id(page, ids.contract); await form.getByRole('button', { name: 'Add contract' }).click()
   await expect(page.getByText('Saved', { exact: true }).first()).toBeVisible(); await expect(page.locator('tr.contract-row').filter({ hasText: 'HR-2027-PROOF-001' }).locator('td[data-label="Bushels"]')).toHaveText('2,600')
   await page.goto('/grain/storage'); await expect(page.locator('article.bin-card').filter({ hasText: 'Harvest Ridge Main Bin' })).toContainText('30,000 bu'); await expect(page.locator('article.bin-card').filter({ hasText: 'Harvest Ridge Proof Bin' })).toContainText('2,600 bu')
   expect(requests.observedTargetMutationPaths).toEqual(['POST /rest/v1/grain_contracts']); assertFence(requests, external)
@@ -163,7 +164,8 @@ test('@harvest-ridge-canonical-hr4 bin-out changes only the selected bin', async
 
 test('@harvest-ridge-canonical-hr5 delivery changes only the assigned contract', async ({ page }) => {
   const requests = phaseRequests({ rpcs: ['record_grain_contract_delivery'] }); const { external, writes } = await fence(page, requests); await signIn(page); await page.goto('/grain/contracts')
-  const contract = contractActions(page, 'HR-2027-001'); await expect(contract.getByText('Recording a delivery does not remove grain from a bin.')).toBeVisible(); await contract.getByLabel('Delivered bushels').fill('5000'); await id(page, ids.delivery); await contract.getByRole('button', { name: 'Record delivery' }).click()
+  await expect(page.locator('tr.contract-actions-row').first().getByText('Recording a delivery does not remove grain from a bin.')).toBeVisible()
+  const contract = contractActions(page, 'HR-2027-001'); await contract.getByLabel('Delivered bushels').fill('5000'); await id(page, ids.delivery); await contract.getByRole('button', { name: 'Record delivery' }).click()
   await expect(contractDelivered(page, 'HR-2027-001')).toHaveText(/^5,000 bu delivered\s*0 bu left$/); await replay(page, writes, 'delivery', ids.delivery); await page.goto('/grain/storage'); await expect(page.locator('article.bin-card').filter({ hasText: 'Harvest Ridge Main Bin' })).toContainText('25,000 bu')
   expect(requests.observedTargetMutationRpcs).toEqual(['record_grain_contract_delivery', 'record_grain_contract_delivery']); assertFence(requests, external)
 })
@@ -175,7 +177,7 @@ async function noOverflow(page: Page, label: string) {
 
 test('@harvest-ridge-canonical-phone phone Grain, Storage, and Contracts remain readable and read-only', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 }); const requests = phaseRequests(); const { external } = await fence(page, requests); await signIn(page)
-  await page.getByRole('navigation').getByRole('button', { name: 'More' }).click(); await page.getByRole('link', { name: 'Grain' }).click(); await page.locator('article.position-card').first().getByRole('button', { name: 'More details' }).click(); await expect(page.getByText('Harvest reconciliation')).toBeVisible(); await expect(page.locator('.grain-reconciliation p').first()).toContainText('Harvest actuals: 27,600 bu · Grain actual production: 27,600 bu'); await noOverflow(page, 'Grain')
+  await page.getByRole('navigation').getByRole('link', { name: 'Grain', exact: true }).click(); await page.locator('article.position-card').first().getByRole('button', { name: 'More details' }).click(); await expect(page.getByText('Harvest reconciliation')).toBeVisible(); await expect(page.locator('.grain-reconciliation p').first()).toContainText('Harvest actuals: 27,600 bu · Grain actual production: 27,600 bu'); await noOverflow(page, 'Grain')
   await page.goto('/grain/storage'); await expect(page.locator('article.bin-card').filter({ hasText: 'Harvest Ridge Main Bin' })).toContainText('25,000 bu'); await expect(page.locator('article.bin-card').filter({ hasText: 'Harvest Ridge Proof Bin' })).toContainText('2,600 bu'); await noOverflow(page, 'Storage')
   await page.goto('/grain/contracts'); await expect(contractDelivered(page, 'HR-2027-001')).toHaveText(/^5,000 bu delivered\s*0 bu left$/); await expect(contractRow(page, 'HR-2027-PROOF-001').locator('td[data-label="Bushels"]')).toHaveText('2,600'); await noOverflow(page, 'Contracts')
   expect(requests.observedTargetMutationRpcs).toEqual([]); expect(requests.observedTargetMutationPaths).toEqual([]); assertFence(requests, external)

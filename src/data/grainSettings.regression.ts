@@ -16,7 +16,7 @@ const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0'
 const stamp = '2026-09-13T12:00:00.000Z'
 const farm = uid(10)
 const limit: GrainSaleLimit = { id: uid(30), farm_id: farm, crop_year: 2026, commodity_id: 'corn_yellow', operating_entity_id: null, enterprise_label: null, sale_limit_bushels: 50_000, created_at: stamp, updated_at: stamp }
-const settings: GrainCarrySettings = defaultCarrySettings(farm, stamp)
+const settings: GrainCarrySettings = { ...defaultCarrySettings, farm_id: farm, updated_at: stamp }
 const grid: GrainCarryGrid = { id: uid(31), farm_id: farm, production_estimate_id: uid(12), harvest_month: 9, default_basis: -0.25, rows: emptyCarryRows(), updated_at: stamp }
 
 // Validators: the same rules the database enforces, so a bad value never reaches the queue.

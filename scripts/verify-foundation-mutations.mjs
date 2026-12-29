@@ -5,7 +5,7 @@ import { foundationStaticGuard } from './foundation-static-guards.mjs'
 
 const root = resolve(process.cwd())
 const temporary = mkdtempSync(join(tmpdir(), 'farmrx-foundation-mutations-'))
-const expectedMutationCount = 410
+const expectedMutationCount = 413
 let mutationCount = 0
 const artifactStaticBegin = '// SOIL_' + 'ARTIFACT_STATIC_GUARD_BEGIN'
 const artifactStaticEnd = '// SOIL_' + 'ARTIFACT_STATIC_GUARD_END'
@@ -1207,6 +1207,25 @@ try {
   reset()
   mutate('tests/e2e/foundation-shell.spec.ts', (source) => source.replace("if (blockers.length) { await fulfillJson(route, { status: 'blocked', load: target, blocked_by: blockers }); return }", ''))
   detected('the void fixture can only ever answer voided, so the blocked branch is unreachable in every journey', 'ld4:the-browser-fixture-answers-like-the-database')
+  reset()
+  const logUnexpected = 'unexpected.push(`${route.request().method()} ${url.pathname}`)'
+  const rejectUnexpected = logUnexpected + "\n    await route.abort('blockedbyclient')"
+  function mutateFarmSwitch(replacement) {
+    mutate('tests/e2e/foundation-shell.spec.ts', (source) => {
+      const start = source.indexOf("test('a direct signed-in A to B replacement")
+      const end = source.indexOf("test('a previously loaded farm", start)
+      if (start < 0 || end <= start) throw new Error('Missing farm switch journey')
+      return source.slice(0, start) + source.slice(start, end).replace(rejectUnexpected, replacement) + source.slice(end)
+    })
+  }
+  mutateFarmSwitch(logUnexpected)
+  detected('the signed-in farm switch records an unexpected request but lets it continue, so unrelated writes are not rejected', 'ld4:the-browser-fixture-answers-like-the-database')
+  reset()
+  mutateFarmSwitch("if (url.pathname === '/rest/v1/rpc/bin_lots') { await fulfillJson(route, []); return }\n    " + rejectUnexpected)
+  detected('an independent farm-switch fixture starts to own a second bin-lot handler, so browser coverage can drift from the canonical fixture', 'ld4:the-browser-fixture-answers-like-the-database')
+  reset()
+  mutateFarmSwitch("const unboundRows = moduleRows\n    " + rejectUnexpected)
+  detected('the independent farm-switch fixture reaches module rows that are not in scope or bound there', 'ld4:the-browser-fixture-answers-like-the-database')
   reset()
   mutate('src/GrainModule.tsx', (source) => source.replace("      const outgoing = typedLoadDraft(!binLotReady\n        ? { ...outgoing0, origin_crop_year: \"\", origin_commodity_id: \"\" }\n        : draft.origin_kind === \"bin\" && lot\n          ? { ...outgoing0, origin_crop_year: String(lot.crop_year), origin_commodity_id: lot.commodity_id }\n          : outgoing0);", "      const outgoing = typedLoadDraft(binLotReady ? outgoing0 : { ...outgoing0, origin_crop_year: \"\", origin_commodity_id: \"\" });"))
   detected('the lot on the wire comes from a draft field an effect fills in after the render, so a save in that window sends none and lets the server guess', 'ld4:the-form-states-the-lot-it-showed')

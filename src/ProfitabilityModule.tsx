@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from "react-router";
 import { profitabilityRepository, programsRepository } from "./data";
 import { targetBid } from "./data/cropTargets";
 import { CropTargets } from "./components/CropTargets";
+import { confirmDialog } from "./components/ConfirmDialog";
 import { BudgetRecords } from "./components/BudgetRecords";
 import { BankerReport, calculateReportFieldRows, LandlordReport } from "./ProfitabilityReport";
 import { SectionTabs } from "./SectionTabs";
@@ -51,13 +52,13 @@ import {
   ILLINOIS_2027,
   ILLINOIS_2027_SOURCE_NOTE,
   ILLINOIS_2027_SOURCE_URL,
-  type FarmdocLine,
   PURDUE_2027,
   PURDUE_2027_SOURCE_NOTE,
   PURDUE_2027_SOURCE_URL,
   farmdocCropKind,
   farmdocTypicalLine,
   type FarmdocCropKind,
+  type FarmdocLine,
 } from "./data/farmdocDefaults";
 import {
   chemicalProgramCostPerAcreCents,
@@ -106,7 +107,15 @@ const PROFITABILITY_TABS = [
   { slug: "plans", label: "Compare plans" },
   { slug: "reports", label: "Reports" },
 ];
-const numberValue = (value: string) => Number(value);
+// Reject edits that would silently round to a different value when the offline queue syncs.
+function budgetDecimal(text: string, precision: number, scale: number) {
+  const value = text.trim();
+  if (!/^(?:\d+\.?\d*|\.\d+)$/.test(value)) return NaN;
+  const [, fraction = ""] = value.split(".");
+  const amount = Number(value);
+  return amount < 10 ** (precision - scale) && !/[1-9]/.test(fraction.slice(scale)) ? amount : NaN;
+}
+
 const sortedSteps = (
   workspace: ProfitabilityWorkspace,
   budgetId: string,
@@ -114,7 +123,6 @@ const sortedSteps = (
 ) =>
   workspace.matrix_steps
     .filter((step) => step.budget_id === budgetId && step.axis === axis)
-    .slice()
     .sort((a, b) => a.sort_order - b.sort_order);
 
 /** Lines seeded from the U of I budget keep a "university default" badge until the farmer
@@ -129,6 +137,19 @@ function readCoachDismissed(): string[] {
   } catch {
     return [];
   }
+}
+
+function universityLines(budgetId: string, lines: readonly FarmdocLine[], at: string, sourceLabel = ""): BudgetCostLine[] {
+  return lines.map((line) => ({
+    id: crypto.randomUUID(),
+    budget_id: budgetId,
+    category: line.category,
+    name: sourceLabel ? `[${sourceLabel}] ${line.name}` : line.name,
+    amount_per_acre: line.amount_per_acre,
+    university_default_amount: line.amount_per_acre,
+    created_at: at,
+    updated_at: at,
+  }));
 }
 
 function budgetYearToPlan(now = new Date()) {
@@ -169,16 +190,7 @@ function presetBudget(
     created_at: at,
     updated_at: at,
   };
-  const lines: BudgetCostLine[] = preset.lines.map((line) => ({
-    id: crypto.randomUUID(),
-    budget_id: budget.id,
-    category: line.category,
-    name: sourceLabel ? `[${sourceLabel}] ${line.name}` : line.name,
-    amount_per_acre: line.amount_per_acre,
-    university_default_amount: line.amount_per_acre,
-    created_at: at,
-    updated_at: at,
-  }));
+  const lines = universityLines(budget.id, preset.lines, at, sourceLabel);
   return { budget, lines };
 }
 
@@ -246,6 +258,7 @@ export function ProfitabilityPage() {
     category: "seed" as CostCategory,
     amount: "",
   });
+  const [invalidNewCost, setInvalidNewCost] = useState(false);
   const [savingAllocation, setSavingAllocation] = useState(false);
   const [overviewYear, setOverviewYear] = useState<number | null>(null);
   const [collapsedCategories, setCollapsedCategories] = useState<
@@ -417,8 +430,8 @@ export function ProfitabilityPage() {
     const commodity = workspace.fields.commodities.find((item) => item.id === startCommodityId) ?? workspace.fields.commodities[0];
     const kind = farmdocCropKind(commodity?.crop_family ?? commodity?.name ?? "");
     const cropYear = budgetYearToPlan();
-    const enteredYield = numberValue(startYield);
-    const enteredPrice = numberValue(startPrice);
+    const enteredYield = Number(startYield);
+    const enteredPrice = Number(startPrice);
     const createBlank = () => {
       if (!commodity) {
         setError("Add a crop in Fields before starting a budget.");
@@ -642,7 +655,7 @@ export function ProfitabilityPage() {
         </section>
       )}
       {!presetSetupIncomplete && tabPath === "budgets" && (
-        <>
+        <fieldset className="budget-edits" disabled={receipt === "saving"}>
           <BudgetControls
             workspace={workspace}
             budget={budget}
@@ -679,7 +692,7 @@ export function ProfitabilityPage() {
             draftContext={insuranceDraftContext}
             onSave={(next) => save(budget.id, () => profitabilityRepository.saveBudgetInsurance(budget.id, next, budget.updated_at))}
           />
-        </>
+        </fieldset>
       )}
       {!presetSetupIncomplete && tabPath === "" && (
         <>
@@ -729,7 +742,7 @@ export function ProfitabilityPage() {
                 <select
                   value={currentOverviewYear ?? ""}
                   onChange={(event) => {
-                    const year = numberValue(event.target.value);
+                    const year = Number(event.target.value);
                     setOverviewYear(year);
                     const inYear = workspace.budgets.filter(
                       (item) => item.crop_year === year,
@@ -839,7 +852,7 @@ export function ProfitabilityPage() {
         </CropTargets>
       )}
       {!presetSetupIncomplete && tabPath === "budgets" && (
-        <>
+        <fieldset className="budget-edits" disabled={receipt === "saving"}>
           <section
             className="profitability-card costs-card"
             aria-labelledby="cost-title"
@@ -886,7 +899,7 @@ export function ProfitabilityPage() {
                 />
               </table>
             </div>
-            <div className="cost-add-row">
+            <div className="cost-add-row" onInput={() => setInvalidNewCost(false)}>
               <input
                 aria-label="New cost name"
                 value={newCost.name}
@@ -924,13 +937,9 @@ export function ProfitabilityPage() {
                 className="secondary-action"
                 type="button"
                 onClick={() => {
-                  const amount = numberValue(newCost.amount);
-                  if (
-                    !newCost.name.trim() ||
-                    !Number.isFinite(amount) ||
-                    amount < 0
-                  ) {
-                    setError("Enter a cost name and a dollar amount per acre.");
+                  const amount = budgetDecimal(newCost.amount, 14, 4);
+                  if (!newCost.name.trim() || !Number.isFinite(amount)) {
+                    setInvalidNewCost(true);
                     return;
                   }
                   const at = new Date().toISOString();
@@ -951,6 +960,11 @@ export function ProfitabilityPage() {
               >
                 Add cost
               </button>
+              {invalidNewCost && (
+                <p role="alert" className="profitability-error">
+                  Enter a cost name and dollars per acre with up to 4 decimal places.
+                </p>
+              )}
             </div>
             <BudgetInputCostBuilder
               key={budget.id}
@@ -990,6 +1004,7 @@ export function ProfitabilityPage() {
             />
           </section>
           <FieldAllocation
+            key={budget.id}
             workspace={workspace}
             budget={budget}
             costs={costs}
@@ -999,7 +1014,7 @@ export function ProfitabilityPage() {
               save(budget.id, () => profitabilityRepository.deleteAllocation(id))
             }
           />
-        </>
+        </fieldset>
       )}
     </section>
   );
@@ -1547,8 +1562,9 @@ function BudgetControls({
   const commodity = workspace.fields.commodities.find(
     (item) => item.id === budget.commodity_id,
   );
-  const update = (patch: Partial<CropBudget>) =>
-    onSave({ ...budget, ...patch });
+  const update = <K extends keyof CropBudget>(key: K, value: CropBudget[K]) => {
+    if (value !== budget[key]) onSave({ ...budget, [key]: value });
+  };
   return (
     <section className="budget-controls profitability-card">
       <label>
@@ -1571,7 +1587,7 @@ function BudgetControls({
           defaultValue={budget.name}
           onBlur={(event) =>
             event.target.value.trim() &&
-            update({ name: event.target.value.trim() })
+            update("name", event.target.value.trim())
           }
         />
       </label>
@@ -1582,8 +1598,8 @@ function BudgetControls({
           defaultValue={budget.crop_year}
           inputMode="numeric"
           onBlur={(event) => {
-            const value = numberValue(event.target.value);
-            if (Number.isInteger(value)) update({ crop_year: value });
+            const value = Number(event.target.value);
+            if (Number.isInteger(value)) update("crop_year", value);
           }}
         />
       </label>
@@ -1591,7 +1607,7 @@ function BudgetControls({
         Commodity
         <select
           value={budget.commodity_id}
-          onChange={(event) => update({ commodity_id: event.target.value })}
+          onChange={(event) => update("commodity_id", event.target.value)}
         >
           {workspace.fields.commodities.map((commodity) => (
             <option key={commodity.id} value={commodity.id}>
@@ -1607,8 +1623,8 @@ function BudgetControls({
           defaultValue={budget.expected_yield_per_acre}
           inputMode="decimal"
           onBlur={(event) => {
-            const value = numberValue(event.target.value);
-            if (value > 0) update({ expected_yield_per_acre: value });
+            const value = Number(event.target.value);
+            if (value > 0) update("expected_yield_per_acre", value);
           }}
         />
       </label>
@@ -1619,8 +1635,8 @@ function BudgetControls({
           defaultValue={budget.expected_price_per_bushel}
           inputMode="decimal"
           onBlur={(event) => {
-            const value = numberValue(event.target.value);
-            if (value > 0) update({ expected_price_per_bushel: value });
+            const value = Number(event.target.value);
+            if (value > 0) update("expected_price_per_bushel", value);
           }}
         />
       </label>
@@ -1835,7 +1851,7 @@ function InsuranceCalculator({
   };
   const nullableNumber = (value: string) => {
     if (value.trim() === "") return null;
-    const parsed = numberValue(value);
+    const parsed = Number(value);
     return Number.isFinite(parsed) ? parsed : null;
   };
   return (
@@ -2035,7 +2051,7 @@ function MatrixControls({
         value={values.pMin}
         inputMode="decimal"
         onChange={(event) =>
-          setValues({ ...values, pMin: numberValue(event.target.value) })
+          setValues({ ...values, pMin: Number(event.target.value) })
         }
       />
       <input
@@ -2043,7 +2059,7 @@ function MatrixControls({
         value={values.pMax}
         inputMode="decimal"
         onChange={(event) =>
-          setValues({ ...values, pMax: numberValue(event.target.value) })
+          setValues({ ...values, pMax: Number(event.target.value) })
         }
       />
       <input
@@ -2051,7 +2067,7 @@ function MatrixControls({
         value={values.pStep}
         inputMode="decimal"
         onChange={(event) =>
-          setValues({ ...values, pStep: numberValue(event.target.value) })
+          setValues({ ...values, pStep: Number(event.target.value) })
         }
       />
       <span>Yield range (bu/ac)</span>
@@ -2060,7 +2076,7 @@ function MatrixControls({
         value={values.yMin}
         inputMode="decimal"
         onChange={(event) =>
-          setValues({ ...values, yMin: numberValue(event.target.value) })
+          setValues({ ...values, yMin: Number(event.target.value) })
         }
       />
       <input
@@ -2068,7 +2084,7 @@ function MatrixControls({
         value={values.yMax}
         inputMode="decimal"
         onChange={(event) =>
-          setValues({ ...values, yMax: numberValue(event.target.value) })
+          setValues({ ...values, yMax: Number(event.target.value) })
         }
       />
       <input
@@ -2076,7 +2092,7 @@ function MatrixControls({
         value={values.yStep}
         inputMode="decimal"
         onChange={(event) =>
-          setValues({ ...values, yStep: numberValue(event.target.value) })
+          setValues({ ...values, yStep: Number(event.target.value) })
         }
       />
       <button
@@ -2136,9 +2152,9 @@ export function BudgetInputCostBuilder({
     try {
       if (kind === "seed") {
         const input = {
-          pricePerBag: numberValue(price),
-          seedsPerBag: numberValue(bagSeeds),
-          plantingPopulationPerAcre: numberValue(population),
+          pricePerBag: Number(price),
+          seedsPerBag: Number(bagSeeds),
+          plantingPopulationPerAcre: Number(population),
         };
         const cents = seedCostPerAcreCents(input);
         return {
@@ -2149,8 +2165,8 @@ export function BudgetInputCostBuilder({
       }
       if (kind === "fertilizer") {
         const input = {
-          pricePerTon: numberValue(price),
-          poundsPerAcre: numberValue(pounds),
+          pricePerTon: Number(price),
+          poundsPerAcre: Number(pounds),
         };
         const cents = fertilizerCostPerAcreCents(input);
         return {
@@ -2159,7 +2175,7 @@ export function BudgetInputCostBuilder({
           detail: `${decimal.format(input.poundsPerAcre)} lb/ac × ${money.format(input.pricePerTon)}/ton (2,000 lb/ton)`,
         };
       }
-      const amount = numberValue(price);
+      const amount = Number(price);
       const cents = chemicalProgramCostPerAcreCents(amount);
       return {
         category: "chemical" as const,
@@ -2255,6 +2271,7 @@ function CostLine({
   onSave: (line: BudgetCostLine) => void;
   onRemove: () => void;
 }) {
+  const [invalidAmount, setInvalidAmount] = useState(false);
   // Audit P2-14: a line sourced from Inventory/Equipment records loads and totals
   // normally but is not hand-editable — editing would sever its source link.
   if (line.source_kind !== undefined && line.source_kind !== "manual") {
@@ -2301,10 +2318,11 @@ function CostLine({
         <input
           aria-label={`${line.name} name`}
           defaultValue={line.name}
-          onBlur={(event) =>
-            event.target.value.trim() &&
-            onSave({ ...line, name: event.target.value.trim() })
-          }
+          onBlur={(event) => {
+            const name = event.target.value.trim();
+            event.target.value = name || line.name;
+            if (name && name !== line.name) onSave({ ...line, name });
+          }}
         />
         {defaultAmount !== undefined &&
           defaultAmount === line.amount_per_acre && (
@@ -2315,9 +2333,10 @@ function CostLine({
         <select
           aria-label={`${line.name} category`}
           defaultValue={line.category}
-          onBlur={(event) =>
-            onSave({ ...line, category: event.target.value as CostCategory })
-          }
+          onBlur={(event) => {
+            const category = event.target.value as CostCategory;
+            if (category !== line.category) onSave({ ...line, category });
+          }}
         >
           {categories.map((category) => (
             <option key={category.value} value={category.value}>
@@ -2329,13 +2348,18 @@ function CostLine({
       <td className="numeric" data-label="$ per acre">
         <input
           aria-label={`${line.name} dollars per acre`}
+          key={line.amount_per_acre}
+          onInput={() => setInvalidAmount(false)}
           defaultValue={line.amount_per_acre}
           inputMode="decimal"
           onBlur={(event) => {
-            const value = numberValue(event.target.value);
-            if (value >= 0) onSave({ ...line, amount_per_acre: value });
+            const value = budgetDecimal(event.target.value, 14, 4);
+            setInvalidAmount(!Number.isFinite(value));
+            if (!Number.isFinite(value)) event.target.value = String(line.amount_per_acre);
+            else if (value !== line.amount_per_acre) onSave({ ...line, amount_per_acre: value });
           }}
         />
+        {invalidAmount && <span role="alert">Cost unchanged. Use up to 4 decimal places, or enter 0 for no cost.</span>}
       </td>
       <td className="numeric" data-label="$ per bushel">
         {yieldPerAcre > 0 ? money.format(line.amount_per_acre / yieldPerAcre) : "—"}
@@ -2388,13 +2412,18 @@ function FieldAllocation({
     (sum, item) => sum + item.planted_acres,
     0,
   );
-  const allocatedTotalCost = allocations.reduce(
-    (total, allocation) =>
-      total +
-      (allocationFinancials(workspace, budget, costs, allocation)?.costTotal ??
-        0),
-    0,
-  );
+  const financials = allocationFinancials(workspace, budget, costs);
+  let allocatedTotalCost: number | null = 0;
+  for (const allocation of allocations) {
+    const figures = financials.get(allocation.id);
+    if (!figures || figures.blockedReason !== null) {
+      allocatedTotalCost = null;
+      break;
+    }
+    allocatedTotalCost += figures.costTotal;
+  }
+  const [inputError, setInputError] = useState<{ id: string; message: string } | null>(null);
+  const unmatched = allocations.filter((item) => !financials.has(item.id));
   return (
     <section
       className="profitability-card allocation-card"
@@ -2413,6 +2442,28 @@ function FieldAllocation({
         </p>
       )}
       <div className="allocation-list">
+        {unmatched.map((item) => {
+          const crop = workspace.fields.crop_assignments.find((row) => row.id === item.crop_assignment_id);
+          const field = workspace.fields.fields.find((row) => row.id === crop?.field_id);
+          const label = `${field?.name ?? "Unavailable field"} · ${item.allocated_acres} ac`;
+          return (
+            <div key={item.id} className="allocated-field">
+              <strong>{label}</strong>
+              <p className="report-note settlement-block">Check Fields. This crop or year no longer matches the budget.</p>
+              <button className="remove-cost" type="button" disabled={saving}
+                onClick={async () => {
+                  if (await confirmDialog({
+                    title: "Remove this allocation?",
+                    body: `Remove ${label} from ${budget.name}? The field and its crop records will stay in Fields.`,
+                    confirmLabel: "Remove allocation",
+                    destructive: true,
+                  })) onRemove(item.id);
+                }}>
+                Remove allocation
+              </button>
+            </div>
+          );
+        })}
         {assignments.map((assignment) => {
           const allocation = allocations.find(
             (item) => item.crop_assignment_id === assignment.id,
@@ -2452,88 +2503,105 @@ function FieldAllocation({
                 </button>
               </div>
             );
-          const figures = allocationFinancials(
-            workspace,
-            budget,
-            costs,
-            allocation,
-          );
+          const figures = financials.get(allocation.id);
           if (!figures) return null;
-          if ('blockedReason' in figures) return <div className="allocated-field" key={allocation.id}><strong>{field.name}</strong><p className="report-note settlement-block">{figures.blockedReason}</p></div>;
+          const partial = allocation.allocated_acres < assignment.planted_acres;
+          const overridden = allocation.expected_yield_override !== null || allocation.expected_price_override !== null;
+          const showError = (message: string) => setInputError({ id: allocation.id, message });
+          const edit = (input: HTMLInputElement, key: "allocated_acres" | "expected_yield_override" | "expected_price_override") => {
+            const acres = key === "allocated_acres";
+            const scale = acres ? 2 : key === "expected_yield_override" ? 4 : 6;
+            const value = budgetDecimal(input.value, 12, scale);
+            setInputError(null);
+            if (value === Number(input.defaultValue)) return;
+            if (!Number.isFinite(value) || value <= 0 || (acres && value > assignment.planted_acres)) {
+              input.value = input.defaultValue;
+              showError(acres ? `Enter more than 0 and up to ${assignment.planted_acres} acres with up to 2 decimal places.` : `Enter a positive ${key === "expected_yield_override" ? "yield" : "price"} with up to ${scale} decimal places.`);
+              return;
+            }
+            if (acres && value < assignment.planted_acres && overridden) {
+              input.value = input.defaultValue;
+              showError("Use the budget yield and price before allocating only part of a crop.");
+              return;
+            }
+            onSave({ ...allocation, [key]: value });
+          };
+          const yieldValue = allocation.expected_yield_override ?? budget.expected_yield_per_acre;
+          const priceValue = allocation.expected_price_override ?? budget.expected_price_per_bushel;
           return (
             <div className="allocated-field" key={allocation.id}>
               <div className="field-edit">
-                <strong>{field.name}</strong>
-                <span>
-                  {decimal.format(allocation.allocated_acres)} ac in this budget
-                </span>
+                <div>
+                  <strong>{field.name}</strong>
+                  <span>{decimal.format(allocation.allocated_acres)} ac in this budget</span>
+                </div>
                 <label>
                   Acres
                   <input
+                    key={allocation.allocated_acres}
                     defaultValue={allocation.allocated_acres}
                     inputMode="decimal"
                     disabled={saving}
-                    onBlur={(event) => {
-                      const value = numberValue(event.target.value);
-                      if (value > 0 && value <= assignment.planted_acres)
-                        onSave({ ...allocation, allocated_acres: value });
-                    }}
+                    onBlur={(event) => edit(event.currentTarget, "allocated_acres")}
                   />
                 </label>
                 <label>
                   Yield
                   <input
-                    defaultValue={figures.yieldPerAcre}
+                    key={yieldValue}
+                    defaultValue={yieldValue}
                     inputMode="decimal"
-                    disabled={saving}
-                    onBlur={(event) => {
-                      const value = numberValue(event.target.value);
-                      if (value > 0)
-                        onSave({
-                          ...allocation,
-                          expected_yield_override: value,
-                        });
-                    }}
+                    disabled={saving || partial}
+                    onBlur={(event) => edit(event.currentTarget, "expected_yield_override")}
                   />
                 </label>
                 <label>
                   Price
                   <input
-                    defaultValue={figures.price}
+                    key={priceValue}
+                    defaultValue={priceValue}
                     inputMode="decimal"
-                    disabled={saving}
-                    onBlur={(event) => {
-                      const value = numberValue(event.target.value);
-                      if (value > 0)
-                        onSave({
-                          ...allocation,
-                          expected_price_override: value,
-                        });
-                    }}
+                    disabled={saving || partial}
+                    onBlur={(event) => edit(event.currentTarget, "expected_price_override")}
                   />
                 </label>
               </div>
+              {inputError?.id === allocation.id && <p role="alert" className="profitability-error">{inputError.message}</p>}
+              {partial && !overridden && <p>Partial acres use the budget yield and price.</p>}
+              {overridden && (
+                <button className="secondary-action" type="button" disabled={saving}
+                  onClick={() => {
+                    setInputError(null);
+                    onSave({ ...allocation, expected_yield_override: null, expected_price_override: null });
+                  }}>
+                  Use budget yield and price
+                </button>
+              )}
               <div className="field-results">
-                <span>
-                  Cost/ac <strong>{money.format(figures.costPerAcre)}</strong>
-                </span>
-                <span>
-                  Total cost <strong>{money.format(figures.costTotal)}</strong>
-                </span>
-                <span>
-                  Net/ac{" "}
-                  <strong
-                    className={figures.profitPerAcre < 0 ? "negative" : ""}
-                  >
-                    {money.format(figures.profitPerAcre)}
-                  </strong>
-                </span>
-                <span>
-                  Total net{" "}
-                  <strong className={figures.profitTotal < 0 ? "negative" : ""}>
-                    {money.format(figures.profitTotal)}
-                  </strong>
-                </span>
+                {figures.blockedReason !== null ? (
+                  <p className="report-note settlement-block">{figures.blockedReason}</p>
+                ) : <>
+                  <span>
+                    Cost/ac <strong>{money.format(figures.costPerAcre)}</strong>
+                  </span>
+                  <span>
+                    Total cost <strong>{money.format(figures.costTotal)}</strong>
+                  </span>
+                  <span>
+                    Net/ac{" "}
+                    <strong
+                      className={figures.profitPerAcre < 0 ? "negative" : ""}
+                    >
+                      {money.format(figures.profitPerAcre)}
+                    </strong>
+                  </span>
+                  <span>
+                    Total net{" "}
+                    <strong className={figures.profitTotal < 0 ? "negative" : ""}>
+                      {money.format(figures.profitTotal)}
+                    </strong>
+                  </span>
+                </>}
                 <button
                   className="remove-cost"
                   type="button"
@@ -2543,13 +2611,15 @@ function FieldAllocation({
                   Remove
                 </button>
               </div>
-              <ArrangementComparison
-                workspace={workspace}
-                field={field}
-                budget={budget}
-                costs={costs}
-                allocationId={allocation.id}
-              />
+              {figures.blockedReason === null && (
+                <ArrangementComparison
+                  workspace={workspace}
+                  field={field}
+                  budget={budget}
+                  costs={costs}
+                  costPerAcre={figures.costPerAcre}
+                />
+              )}
             </div>
           );
         })}
@@ -2557,7 +2627,9 @@ function FieldAllocation({
       {allocations.length > 0 && (
         <div className="total-bar">
           <span>Total cost for these acres</span>
-          <strong>{money.format(allocatedTotalCost)}</strong>
+          <strong>{allocatedTotalCost === null
+            ? "Unavailable until all fields are resolved"
+            : money.format(allocatedTotalCost)}</strong>
         </div>
       )}
     </section>
@@ -2568,21 +2640,20 @@ function allocationFinancials(
   workspace: ProfitabilityWorkspace,
   budget: CropBudget,
   costs: BudgetCostLine[],
-  allocation: BudgetFieldAllocation,
 ) {
-  const row = calculateReportFieldRows(workspace, budget, costs).find((item) => item.allocationId === allocation.id);
-  if (!row || row.costPerAcre === null || row.netPerAcre === null) return row ? { blockedReason: row.blockedReason } : null;
-  const incomePerAcre = row.price * row.yieldPerAcre;
-  return {
-    yieldPerAcre: row.yieldPerAcre,
-    price: row.price,
-    costPerAcre: row.costPerAcre,
-    incomePerAcre,
-    profitPerAcre: row.netPerAcre,
-    incomeTotal: incomePerAcre * row.acres,
-    costTotal: row.costPerAcre * row.acres,
-    profitTotal: row.netPerAcre * row.acres,
-  };
+  const rows = calculateReportFieldRows(workspace, budget, costs);
+  return new Map(rows.map((row) => [row.allocationId,
+    row.costPerAcre === null || row.netPerAcre === null
+      ? { blockedReason: row.blockedReason ?? "Check this field's land costs." }
+      : {
+          blockedReason: null,
+          costPerAcre: row.costPerAcre,
+          profitPerAcre: row.netPerAcre,
+          incomeTotal: row.price * row.yieldPerAcre * row.acres,
+          costTotal: row.costPerAcre * row.acres,
+          profitTotal: row.netPerAcre * row.acres,
+        },
+  ] as const));
 }
 
 export function wholeFarmTotals(
@@ -2607,21 +2678,17 @@ export function wholeFarmTotals(
     const allocations = workspace.allocations.filter(
       (allocation) => allocation.budget_id === budget.id,
     );
+    const financials = allocationFinancials(workspace, budget, costs);
     let hasValidAllocation = false;
     for (const allocation of allocations) {
-      const figures = allocationFinancials(
-        workspace,
-        budget,
-        costs,
-        allocation,
-      );
+      const figures = financials.get(allocation.id);
       const claimedBy = assignmentBudget.get(allocation.crop_assignment_id);
       if (claimedBy !== undefined && claimedBy !== budget.id)
         totals.overlap = true;
       assignmentBudget.set(allocation.crop_assignment_id, budget.id);
-      if (!figures || 'blockedReason' in figures) {
+      if (!figures || figures.blockedReason !== null) {
         const fieldId = workspace.fields.crop_assignments.find((assignment) => assignment.id === allocation.crop_assignment_id)?.field_id;
-        if (fieldId) blockedFieldIds.add(fieldId);
+        blockedFieldIds.add(fieldId ?? allocation.crop_assignment_id);
         continue;
       }
       hasValidAllocation = true;
@@ -3027,18 +3094,7 @@ function CoachNudge({
             className="secondary-action"
             type="button"
             onClick={() => {
-              const at = new Date().toISOString();
-              const lines: BudgetCostLine[] = suggestions.map((line) => ({
-                id: crypto.randomUUID(),
-                budget_id: budget.id,
-                category: line.category,
-                name: line.name,
-                amount_per_acre: line.amount_per_acre,
-                university_default_amount: line.amount_per_acre,
-                created_at: at,
-                updated_at: at,
-              }));
-              onAdd(lines);
+              onAdd(universityLines(budget.id, suggestions, new Date().toISOString()));
             }}
           >
             Add typical lines
@@ -3057,18 +3113,17 @@ function ArrangementComparison({
   field,
   budget,
   costs,
-  allocationId,
+  costPerAcre,
 }: {
   workspace: ProfitabilityWorkspace;
   field: Field;
   budget: CropBudget;
   costs: BudgetCostLine[];
-  allocationId: string;
+  costPerAcre: number;
 }) {
   const resolution = settlementArrangementForCropYear(workspace.fields.arrangements, field.id, budget.crop_year);
-  const row = calculateReportFieldRows(workspace, budget, costs).find((item) => item.allocationId === allocationId);
   const arrangement = resolution.status === "resolved" ? resolution.arrangement : null;
-  const equivalentRent = row?.costPerAcre === null || !row ? null : row.costPerAcre - nonLandCostPerAcre(costs);
+  const equivalentRent = costPerAcre - nonLandCostPerAcre(costs);
   const rows: Array<[keyof typeof arrangementLabels, number | null]> = [
     ["owned", 0],
     [
@@ -3094,7 +3149,7 @@ function ArrangementComparison({
     <details className="arrangement-comparison">
       <summary>Compare owned, cash rent, flex rent, and crop share (as $/ac rent)</summary>
       <p>
-        {row?.blockedReason ?? "This field's own land cost replaces the budget's land line."}
+        This field's own land cost replaces the budget's land line.
       </p>
       <div>
         {rows.map(([type, value]) => (

@@ -29,7 +29,6 @@ export class InvalidInsurancePatchError extends Error { constructor() { super('F
 export function durabilityCapabilityFromProbe(error: { code?: unknown; message?: unknown } | null): boolean {
   if (error === null) return true
   const message = typeof error.message === 'string' ? error.message.toLowerCase() : ''
-  // The draft RPC deliberately rejects this unauthenticated probe before any lock/write.
   return (error.code === '42501' || error.code === 'P0001') && (message.includes('authentication is required') || message.includes('permission to edit this farm'))
 }
 export function insuranceColumns(patch: InsuranceBudgetPatch) {

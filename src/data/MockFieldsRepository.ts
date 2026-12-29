@@ -223,6 +223,3 @@ export class MockFieldsRepository implements FieldsRepository {
     assertData(data); persist(data); return field
   }
 }
-
-export const fieldsRepository = new MockFieldsRepository()
-export const moduleYear = currentYear

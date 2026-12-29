@@ -29,25 +29,10 @@ try {
   }
 
   $env:DO_NOT_TRACK = '1'
-  $previousErrorPreference = $ErrorActionPreference
-  $ErrorActionPreference = 'Continue'
-  try {
-    $statusLines = @(& $supabase --profile supabase status -o env 2>$null)
-    $statusExitCode = $LASTEXITCODE
-  } finally { $ErrorActionPreference = $previousErrorPreference }
-  if ($statusExitCode -ne 0) { throw 'Could not read disposable local Supabase browser configuration.' }
-  $status = @{}
-  foreach ($line in $statusLines) {
-    if ($line -match '^([A-Z0-9_]+)="?(.*?)"?$') { $status[$matches[1]] = $matches[2] }
-  }
-  if ($status['API_URL'] -ne 'http://127.0.0.1:55321') { throw 'Refusing February proof: local API URL is not the expected loopback endpoint.' }
-  if (-not $status['PUBLISHABLE_KEY'] -or $status['PUBLISHABLE_KEY'] -notmatch '^sb_publishable_') {
-    throw 'Refusing February proof: no browser-safe local publishable key was found.'
-  }
-
+  $boundary = Assert-MapleSeasonLocalBoundary -Root $root -Supabase $supabase -ExpectedProjectId $expectedProjectId -ExpectedContainer $expectedContainer
   $env:VITE_LOCAL_SUPABASE_PROJECT_REF = 'farmrxlocalsimplicity2027'
-  $env:VITE_LOCAL_SUPABASE_URL = $status['API_URL']
-  $env:VITE_LOCAL_SUPABASE_PUBLISHABLE_KEY = $status['PUBLISHABLE_KEY']
+  $env:VITE_LOCAL_SUPABASE_URL = $boundary.ApiUrl
+  $env:VITE_LOCAL_SUPABASE_PUBLISHABLE_KEY = $boundary.PublishableKey
 
   Invoke-MapleSeasonBrowserProof -Root $root -Config 'playwright.season-february.config.ts' -Scenario 'Maple February'
 
