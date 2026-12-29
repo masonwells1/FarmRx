@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from "react-router";
 import { profitabilityRepository, programsRepository } from "./data";
 import { targetBid } from "./data/cropTargets";
 import { CropTargets } from "./components/CropTargets";
+import { RentDeals } from "./components/RentDeals";
 import { confirmDialog } from "./components/ConfirmDialog";
 import { BudgetRecords } from "./components/BudgetRecords";
 import { BankerReport, calculateReportFieldRows, LandlordReport } from "./ProfitabilityReport";
@@ -106,6 +107,7 @@ const PROFITABILITY_TABS = [
   { slug: "", label: "Overview" },
   { slug: "budgets", label: "Budgets" },
   { slug: "plans", label: "Compare plans" },
+  { slug: "rent", label: "Compare rent deals" },
   { slug: "reports", label: "Reports" },
 ];
 // Reject edits that would silently round to a different value when the offline queue syncs.
@@ -270,7 +272,7 @@ export function ProfitabilityPage() {
   const allocationLock = useRef(createSubmitLock());
   const navigate = useNavigate();
   const rawTab = location.pathname.split("/")[2] ?? "";
-  const tabPath = ["budgets", "plans", "reports"].includes(rawTab)
+  const tabPath = ["budgets", "plans", "rent", "reports"].includes(rawTab)
     ? rawTab
     : "";
   const refresh = async () => {
@@ -788,6 +790,9 @@ export function ProfitabilityPage() {
             />
           )}
         </>
+      )}
+      {!presetSetupIncomplete && tabPath === "rent" && (
+        <RentDeals key={budget.id} workspace={workspace} budget={budget} />
       )}
       {!presetSetupIncomplete && tabPath === "reports" && (
         <ReportsLauncher

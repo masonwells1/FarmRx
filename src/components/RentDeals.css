@@ -1,0 +1,26 @@
+/* Builds on .crop-targets, which already styles labels, inputs, stat text and the profit grid. */
+.rent-deals fieldset { display: grid; align-content: start; gap: 12px; min-width: 0; margin: 0; padding: 14px 16px 16px; border: 1px solid var(--hairline); border-radius: var(--radius); }
+.rent-deals legend { padding: 0 6px; font: 700 19px/1.3 var(--brand-font); }
+.rent-deals :is(input, select) { min-height: 48px; }
+.rent-deals [aria-invalid="true"] { border-color: var(--warn-red); }
+.rent-deals .rent-deal-error { color: var(--warn-red); font-weight: 600; }
+.rent-deal-field { display: grid; align-content: start; gap: 6px; min-width: 0; }
+.rent-deal-forms, .rent-deal-profits { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); }
+.rent-deal-profits { grid-template-columns: minmax(0, 1fr); }
+.rent-deal-profits > div { min-width: 0; }
+.rent-deal-answer { padding: 14px 16px; border-left: 6px solid var(--crx-green); border-radius: 8px; background: var(--light-green); }
+.rent-deal-answer h3 { font: 700 24px/1.3 var(--brand-font); }
+.rent-deals .rent-deal-breakdown { width: 100%; min-width: 0; border-collapse: collapse; font-size: 16px; }
+.rent-deal-breakdown :is(th, td) { padding: 10px 8px; border-bottom: 1px solid var(--hairline); text-align: right; vertical-align: bottom; }
+.rent-deal-breakdown :is(th, td):first-child { text-align: left; }
+.rent-deals .rent-deal-breakdown th { font-size: 16px; letter-spacing: 0; text-transform: none; }
+.rent-deals .rent-deal-breakdown tbody :is(th, td) { background: transparent; }
+.rent-deal-breakdown tfoot :is(th, td) { border: 0; background: var(--deep-green); color: var(--on-dark); font-weight: 700; }
+.rent-deals .profit-matrix td:last-child { padding-inline: 0; font-weight: inherit; }
+.rent-deals .profit-matrix td > span { display: grid; place-items: center; min-width: 88px; min-height: 48px; padding: 4px 6px; border-radius: 8px; }
+.rent-deals .profit-matrix button { min-width: 104px; }
+.rent-deals [data-winner="a"], .rent-deals [data-status="Profit"] { background: #ccecd7; }
+.rent-deals [data-winner="b"] { background: #fbe8bf; }
+.rent-deals [data-winner="tie"] { background: var(--cream); }
+.rent-deals .matrix-swipe-hint { display: none; }
+@media (max-width: 767px) { .rent-deals .matrix-swipe-hint { display: inline; } }
