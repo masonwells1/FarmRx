@@ -142,6 +142,9 @@ async function run() {
   assert((incompleteGateway.state.bundle.budgets[0] as Record<string, unknown>).marketing_active !== true, 'Rejected incomplete marketing activation must leave the saved selection unchanged.')
   const bundledGateway = new FakeGateway(); (bundledGateway.state.bundle.cost_lines[0] as Record<string, unknown>).label = 'Published non-land costs — replace before itemizing'
   const bundledRepo = repository(bundledGateway); const bundledBudget = (await bundledRepo.getWorkspace()).budgets[0]
+  const published = (await bundledRepo.getWorkspace()).cost_lines.find(line => line.name.startsWith('Published non-land costs'))!
+  await rejects(() => bundledRepo.saveCostLine({ ...published, name: 'Seed' }), 'The original bundle must retain its name until removed.')
+  await rejects(() => bundledRepo.saveCostLine({ ...published, category: published.category === 'seed' ? 'fertilizer' : 'seed' }), 'The original bundle must retain its category until removed.')
   await rejects(() => bundledRepo.saveMarketingBudget(bundledBudget, 50, 0, null, bundledBudget.updated_at), 'A bundled estimate combined with another non-land line must not activate marketing.')
   await rejects(() => bundledRepo.saveCostLine({ id: uid(701), budget_id: bundledBudget.id, category: 'labor', name: 'Labor', amount_per_acre: 30, created_at: stamp, updated_at: stamp }), 'A bundled estimate must block newly added itemized lines at the repository boundary.')
   await bundledRepo.saveCostLine({ id: uid(702), budget_id: bundledBudget.id, category: 'land', name: 'Cash rent', amount_per_acre: 300, created_at: stamp, updated_at: stamp })

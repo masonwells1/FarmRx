@@ -85,6 +85,17 @@ assert.equal(basis.unpricedBushels, 200_000)
 assert.equal(basis.goalBid, 4.9)
 assert.equal(basis.shortfallBushels, 0)
 
+const hta = calculateCurrentMarketingPosition({ workspace: workspace(100_000, 500, [
+  cashContract(20_000, 0, { contract_type: 'hta', cash_price: null, futures_price: 4.8, basis: null }),
+]), scope, budget, costLines: [line] })!
+assert.equal(hta.committedBushels, 20_000)
+assert.equal(hta.pricedBushels, 0)
+assert.equal(hta.unpricedBushels, 100_000)
+assert.equal(hta.breakevenBid, 4.65)
+assert.equal(hta.goalBid, 4.90)
+assert.deepEqual(profitAtBid(hta, 4.90), { perAcre: 50, total: 25000 })
+assert.deepEqual(profitAtBid(hta, 4.75), { perAcre: 20, total: 10000 })
+
 const oversold = calculateCurrentMarketingPosition({ workspace: workspace(200_000, 1_000, [cashContract(220_000, 4.2)]), scope, budget, costLines: [line] })!
 assert.equal(oversold.shortfallBushels, 20_000)
 assert.equal(oversold.goalBid, null)

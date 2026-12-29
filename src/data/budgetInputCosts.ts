@@ -17,8 +17,21 @@ export function isIncompleteBudget(budget: { notes?: string | null }) {
   return /^farmrx:setup:(Purdue 2027|U of I 202[67])$/.test(budget.notes ?? '')
 }
 
-export function hasBundledNonLandCosts(lines: Array<{ name: string; category: string }>) {
-  return lines.some(line => /published non-land costs/i.test(line.name))
+type CostIdentity = { id: string; name: string; category: string }
+
+export function isNonLandBundle(line: { name: string }) {
+  return /published non-land costs/i.test(line.name)
+}
+
+export function hasBundledNonLandCosts(lines: Array<{ name: string }>) {
+  return lines.some(isNonLandBundle)
+}
+
+export function compatibleWithBundle(lines: CostIdentity[], next: CostIdentity) {
+  const bundle = lines.find(isNonLandBundle)
+  if (!bundle) return true
+  if (next.id === bundle.id) return next.name === bundle.name && next.category === bundle.category
+  return next.category === 'land' && !isNonLandBundle(next)
 }
 
 export function pendingPresetLines(budget: { notes?: string | null }, kind: FarmdocCropKind) {

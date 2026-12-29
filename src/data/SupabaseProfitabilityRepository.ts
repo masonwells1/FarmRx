@@ -1,4 +1,4 @@
-import { hasBundledNonLandCosts, isIncompleteBudget, missingPresetCostLines, pendingPresetLines } from './budgetInputCosts'
+import { compatibleWithBundle, hasBundledNonLandCosts, isIncompleteBudget, missingPresetCostLines, pendingPresetLines } from './budgetInputCosts'
 import { farmdocCropKind } from './farmdocDefaults'
 import { boundedDecimal, nullableBoundedDecimal } from './decimal'
 import type { FieldsData, FieldsRepository } from './fields'
@@ -353,7 +353,7 @@ export class SupabaseProfitabilityRepository implements ProfitabilityRepository,
     const normalized = normalizeCostLineDecimals(manualCostLineWrite(value))
     if (!uuid.test(normalized.id) || !uuid.test(normalized.budget_id) || !normalized.name.trim() || normalized.amount_per_acre < 0 || !Number.isInteger(normalized.sort_order) || normalized.sort_order < 0) fail('Farm Rx could not save this cost line.')
     const budgetCosts = raw.cost_lines.filter((line) => line.budget_id === normalized.budget_id)
-    if (hasBundledNonLandCosts(budgetCosts) && !existing && normalized.category !== 'land') fail('Remove the bundled non-land estimate before adding itemized costs.')
+    if (!compatibleWithBundle(budgetCosts, normalized)) fail('Remove the bundled non-land estimate before adding itemized costs.')
     const saved = mapCostLine(await this.dependencies.gateway.upsertCostLine(farmId, normalized, context))
     if (saved.id !== normalized.id || saved.budget_id !== normalized.budget_id || saved.name !== normalized.name || saved.amount_per_acre !== normalized.amount_per_acre) fail('Farm Rx could not confirm this cost line saved.')
     const { sort_order: _sortOrder, ...publicLine } = saved

@@ -60,6 +60,8 @@ export function calculateCurrentMarketingPosition(input: {
   const position = calculateGrainPosition(productionBushels, contracts, input.currentBasis ?? 0, null, sales.direct, sales.settledContracts)
   const feesCents = contracts.reduce((sum, row) => sum + (row.fee_cents ?? 0), 0)
   const deductionsCents = sales.checkoffCents + sales.discountsCents + feesCents
+  // cropResult applies the trial bid to production minus final bushels, including open contract legs.
+  // Committed quantity only checks for a short crop. Treating it as priced would omit that revenue.
   const priced: PricedCrop = {
     acres,
     committed: position.finalBushels + position.partiallyPricedBushels,

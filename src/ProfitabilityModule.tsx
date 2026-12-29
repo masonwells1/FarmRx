@@ -67,6 +67,7 @@ import {
   fertilizerCostPerAcreCents,
   isIncompleteBudget,
   hasBundledNonLandCosts,
+  isNonLandBundle,
   missingPresetCostLines,
   pendingPresetLines,
   seedCostPerAcreCents,
@@ -1506,6 +1507,7 @@ function CostLineGroups({
                   yieldPerAcre={yieldPerAcre}
                   acres={acres}
                   defaultAmount={line.university_default_amount ?? undefined}
+                  bundled={hasBundledNonLandCosts(costs)}
                   onSave={onSave}
                   onRemove={() => onRemove(line.id)}
                 />
@@ -2251,6 +2253,7 @@ export function BudgetInputCostBuilder({
 
 function CostLine({
   line,
+  bundled,
   yieldPerAcre,
   acres,
   defaultAmount,
@@ -2261,6 +2264,7 @@ function CostLine({
   yieldPerAcre: number;
   acres: number;
   defaultAmount?: number;
+  bundled: boolean;
   onSave: (line: BudgetCostLine) => void;
   onRemove: () => void;
 }) {
@@ -2310,6 +2314,7 @@ function CostLine({
       <td className="phone-full">
         <input
           aria-label={`${line.name} name`}
+          readOnly={isNonLandBundle(line)}
           defaultValue={line.name}
           onBlur={(event) => {
             const name = event.target.value.trim();
@@ -2325,6 +2330,7 @@ function CostLine({
       <td data-label="Category">
         <select
           aria-label={`${line.name} category`}
+          disabled={bundled}
           defaultValue={line.category}
           onBlur={(event) => {
             const category = event.target.value as CostCategory;
