@@ -5,7 +5,7 @@ import { foundationStaticGuard } from './foundation-static-guards.mjs'
 
 const root = resolve(process.cwd())
 const temporary = mkdtempSync(join(tmpdir(), 'farmrx-foundation-mutations-'))
-const expectedMutationCount = 412
+const expectedMutationCount = 413
 let mutationCount = 0
 const artifactStaticBegin = '// SOIL_' + 'ARTIFACT_STATIC_GUARD_BEGIN'
 const artifactStaticEnd = '// SOIL_' + 'ARTIFACT_STATIC_GUARD_END'
@@ -105,6 +105,9 @@ try {
   reset()
   mutate('scripts/verify-foundation.ps1', (source) => source.replace("  Invoke-FoundationLane { & (Join-Path $PSScriptRoot 'verify-equipment-cost-snapshots-disposable.ps1') } 'Disposable equipment-cost snapshot proof failed.'\n", ''))
   detected('equipment-cost disposable Foundation lane removal', 'orchestrator:checked-equipment-cost-snapshots')
+  reset()
+  mutate('scripts/verify-foundation.ps1', (source) => source.replace('verify-marketing-budget-disposable.ps1', 'missing-marketing-proof.ps1'))
+  detected('marketing budget proof removed', 'orchestrator:checked-marketing-budget')
   reset()
   mutate('scripts/verify-password-form-browser.ps1', (source) => source.replace('  & npx playwright test --config=playwright.password-form.config.ts', '  & node --version # & npx playwright test --config=playwright.password-form.config.ts'))
   detected('password browser runner replaced behind a comment decoy', 'auth:password-form-real-playwright-command')

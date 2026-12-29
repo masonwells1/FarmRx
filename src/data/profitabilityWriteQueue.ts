@@ -1,3 +1,4 @@
+import { inactiveMarketingSettings } from './marketingBudget'
 import type { BudgetCostLineWrite } from './ProfitabilityDataGateway'
 import type { BudgetFieldAllocation, CropBudget, ProfitabilityMatrixStep } from './profitability'
 import { validateRevenueProtectionInputs } from './insuranceMath'
@@ -27,14 +28,13 @@ const finite = (value: unknown) => typeof value === 'number' && Number.isFinite(
 const stamp = (value: unknown) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) && !Number.isNaN(Date.parse(value))
 const nullableString = (value: unknown) => value === null || typeof value === 'string'
 function scopeFields(value: Record<string, unknown>): boolean { return isId(value.farm_id) && Number.isInteger(value.crop_year) && typeof value.commodity_id === 'string' && nullableString(value.operating_entity_id) && nullableString(value.enterprise_label) && (value.operating_entity_id === null || isId(value.operating_entity_id)) }
-function budget(value: unknown): value is CropBudget { return record(value) && exact(value, ['id', 'farm_id', 'crop_year', 'commodity_id', 'operating_entity_id', 'enterprise_label', 'name', 'expected_yield_per_acre', 'expected_price_per_bushel', 'rp_coverage_pct', 'rp_aph_yield', 'rp_projected_price', 'rp_premium_per_acre', 'copied_from_budget_id', 'created_at', 'updated_at']) && isId(value.id) && scopeFields(value) && typeof value.name === 'string' && value.name.trim().length > 0 && finite(value.expected_yield_per_acre) && finite(value.expected_price_per_bushel) && [value.rp_coverage_pct, value.rp_aph_yield, value.rp_projected_price, value.rp_premium_per_acre].every((item) => item === null || finite(item)) && validateRevenueProtectionInputs(value as unknown as CropBudget).length === 0 && (value.copied_from_budget_id === null || isId(value.copied_from_budget_id)) && stamp(value.created_at) && stamp(value.updated_at) }
+function budget(value: unknown): value is CropBudget { return record(value) && exact(value, ['id', 'farm_id', 'crop_year', 'commodity_id', 'operating_entity_id', 'enterprise_label', 'name', 'expected_yield_per_acre', 'expected_price_per_bushel', 'rp_coverage_pct', 'rp_aph_yield', 'rp_projected_price', 'rp_premium_per_acre', 'copied_from_budget_id', 'created_at', 'updated_at', 'marketing_active', 'profit_goal_per_acre', 'delivery_cost_per_bushel', 'notes']) && (value.notes === null || typeof value.notes === 'string') && isId(value.id) && scopeFields(value) && typeof value.name === 'string' && value.name.trim().length > 0 && finite(value.expected_yield_per_acre) && finite(value.expected_price_per_bushel) && [value.rp_coverage_pct, value.rp_aph_yield, value.rp_projected_price, value.rp_premium_per_acre].every((item) => item === null || finite(item)) && validateRevenueProtectionInputs(value as unknown as CropBudget).length === 0 && (value.copied_from_budget_id === null || isId(value.copied_from_budget_id)) && stamp(value.created_at) && stamp(value.updated_at) && typeof value.marketing_active === 'boolean' && finite(value.profit_goal_per_acre) && typeof value.profit_goal_per_acre === 'number' && value.profit_goal_per_acre >= 0 && finite(value.delivery_cost_per_bushel) && typeof value.delivery_cost_per_bushel === 'number' && value.delivery_cost_per_bushel >= 0 }
 const costLineKeys = ['id', 'budget_id', 'category', 'name', 'amount_per_acre', 'sort_order', 'created_at', 'updated_at']
 function costLine(value: unknown): value is BudgetCostLineWrite { return record(value) && (exact(value, costLineKeys) || (exact(value, [...costLineKeys, 'university_default_amount']) && (value.university_default_amount === null || (finite(value.university_default_amount) && (value.university_default_amount as number) >= 0)))) && isId(value.id) && isId(value.budget_id) && categories.has(String(value.category)) && typeof value.name === 'string' && value.name.trim().length > 0 && finite(value.amount_per_acre) && Number.isInteger(value.sort_order) && (value.sort_order as number) >= 0 && stamp(value.created_at) && stamp(value.updated_at) }
 function matrixStep(value: unknown): value is ProfitabilityMatrixStep { return record(value) && exact(value, ['id', 'budget_id', 'axis', 'value', 'sort_order']) && isId(value.id) && isId(value.budget_id) && (value.axis === 'price' || value.axis === 'yield') && finite(value.value) && (value.value as number) > 0 && Number.isInteger(value.sort_order) && (value.sort_order as number) >= 0 }
 function allocation(value: unknown): value is BudgetFieldAllocation { return record(value) && exact(value, ['id', 'budget_id', 'crop_assignment_id', 'allocated_acres', 'expected_yield_override', 'expected_price_override', 'created_at', 'updated_at']) && isId(value.id) && isId(value.budget_id) && isId(value.crop_assignment_id) && finite(value.allocated_acres) && (value.expected_yield_override === null || finite(value.expected_yield_override)) && (value.expected_price_override === null || finite(value.expected_price_override)) && stamp(value.created_at) && stamp(value.updated_at) }
 
-/** Insurance fields were added after v1 queue entries already existed on farmers' devices.
- * Preserve the strict v1 envelope after filling only genuinely missing legacy fields. */
+/** Fill fields added after v1 queue entries were already on farmers' devices. */
 function normalizeLegacyBudget(value: unknown): unknown {
   if (!record(value)) return value
   return {
@@ -43,6 +43,10 @@ function normalizeLegacyBudget(value: unknown): unknown {
     rp_aph_yield: Object.hasOwn(value, 'rp_aph_yield') ? value.rp_aph_yield : null,
     rp_projected_price: Object.hasOwn(value, 'rp_projected_price') ? value.rp_projected_price : null,
     rp_premium_per_acre: Object.hasOwn(value, 'rp_premium_per_acre') ? value.rp_premium_per_acre : null,
+    notes: Object.hasOwn(value, 'notes') ? value.notes : null,
+    marketing_active: Object.hasOwn(value, 'marketing_active') ? value.marketing_active : false,
+    profit_goal_per_acre: Object.hasOwn(value, 'profit_goal_per_acre') ? value.profit_goal_per_acre : 0,
+    delivery_cost_per_bushel: Object.hasOwn(value, 'delivery_cost_per_bushel') ? value.delivery_cost_per_bushel : 0,
   }
 }
 function normalizeLegacyEntry(value: unknown): unknown {
@@ -68,13 +72,38 @@ function entry(value: unknown): value is ProfitabilityQueueEntryV1 {
   if (value.kind === 'copyBudget') return exact(value, [...common, 'sourceBudgetId', 'budget', 'costLines', 'matrixSteps']) && isId(value.sourceBudgetId) && budget(value.budget) && Array.isArray(value.costLines) && value.costLines.every(costLine) && Array.isArray(value.matrixSteps) && value.matrixSteps.every(matrixStep)
   return false
 }
-export function parseProfitabilityQueue(serialized: string): ProfitabilityQueueEnvelopeV1 { let parsed: unknown; try { parsed = normalizeLegacyEnvelope(JSON.parse(serialized)) } catch { throw new Error(blocked) }; if (!envelope(parsed)) throw new Error(blocked); return parsed }
+export function parseProfitabilityQueue(serialized: string): ProfitabilityQueueEnvelopeV1 {
+  let parsed: unknown
+  try { parsed = normalizeLegacyEnvelope(JSON.parse(serialized)) } catch { throw new Error(blocked) }
+  if (!envelope(parsed)) throw new Error(blocked)
+  for (const entry of parsed.entries) {
+    if (entry.kind === 'createBudget') Object.assign(entry.row, inactiveMarketingSettings)
+    if (entry.kind === 'copyBudget') Object.assign(entry.budget, inactiveMarketingSettings)
+  }
+  return parsed
+}
 export class ProfitabilityWriteQueue {
   constructor(private readonly storage: StorageLike, readonly key: string) {}
   read(): ProfitabilityQueueEnvelopeV1 { const bytes = this.storage.getItem(this.key); return bytes === null ? { version: 1, entries: [] } : parseProfitabilityQueue(bytes) }
   private persist(next: ProfitabilityQueueEnvelopeV1) { const serialized = JSON.stringify(next); parseProfitabilityQueue(serialized); this.storage.setItem(this.key, serialized); const actual = this.storage.getItem(this.key); if (actual !== serialized) throw new Error('This entry could not be saved on this device. Keep this screen open and try again.'); parseProfitabilityQueue(actual) }
   append(value: ProfitabilityQueueEntryV1) { const current = this.read(); const next = { version: 1 as const, entries: current.entries.some((entry) => entry.operationId === value.operationId) ? current.entries : [...current.entries, value] }; this.persist(next); return next }
-  removeConfirmedHead(operationId: string) { const current = this.read(); if (current.entries[0]?.operationId !== operationId) throw new Error(blocked); const next = { version: 1 as const, entries: current.entries.slice(1) }; this.persist(next); return next }
+  removeConfirmedHead(operationId: string, created?: CropBudget) {
+    const [head, ...entries] = this.read().entries
+    if (head?.operationId !== operationId) throw new Error(blocked)
+    // Record the server version with the remaining saves before another disconnect can interrupt setup.
+    const draft = head.kind === 'createBudget' ? head.row : head.kind === 'copyBudget' ? head.budget : null
+    if (draft && created?.id === draft.id && created.farm_id === head.farmId) {
+      for (const entry of entries) {
+        if (entry.kind === 'saveBudget' && entry.userId === head.userId && entry.farmId === head.farmId &&
+            entry.row.id === created.id && entry.row.updated_at === draft.updated_at) {
+          entry.row.updated_at = created.updated_at
+        }
+      }
+    }
+    const next = { version: 1 as const, entries }
+    this.persist(next)
+    return next
+  }
   parkHead(operationId: string, message = LEGACY_MATRIX_PARK_MESSAGE, reason?: import('./needsAttentionStore').NeedsAttentionReason) { const current = this.read(); const head = current.entries[0]; if (!head || head.operationId !== operationId) throw new Error(blocked); appendNeedsAttention(this.storage, this.key, { id: head.operationId, module: 'profitability', createdAt: head.enqueuedAt, message, entry: head, ...(reason ? { reason } : {}) }); const next = { version: 1 as const, entries: current.entries.slice(1) }; this.persist(next); return next }
 }
 export const profitabilityWriteQueueKey = (projectRef: string, userId: string, farmId: string) => `farm-rx-profitability-write-queue:v1:${projectRef}:${userId}:${farmId}`

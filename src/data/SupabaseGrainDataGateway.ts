@@ -356,6 +356,11 @@ export class SupabaseGrainDataGateway implements GrainDataGateway {
     const { data, error } = await bindFarmOperationRequest(supabase.rpc('replace_marketing_plan_targets', { p_farm_id: farmId, p_crop_year: scope.crop_year, p_commodity_id: scope.commodity_id, p_operating_entity_id: scope.operating_entity_id, p_enterprise_label: scope.enterprise_label, p_targets: targets.map(({ created_at: _created, updated_at: _updated, ...target }) => target) }), context)
     return rows(data, error)
   }
+  async appendMarketingPlan(input: ReplaceMarketingPlanInput) {
+    const { scope, targets, farmId, context } = input
+    const { data, error } = await bindFarmOperationRequest(supabase.rpc('append_marketing_plan_targets', { p_farm_id: farmId, p_crop_year: scope.crop_year, p_commodity_id: scope.commodity_id, p_operating_entity_id: scope.operating_entity_id, p_enterprise_label: scope.enterprise_label, p_targets: targets.map(({ created_at: _created, updated_at: _updated, ...target }) => target) }), context)
+    return rows(data, error)
+  }
   async upsertCashBid(farmId: string, value: CashBid, context: FarmOperationContext) { return optimisticSave('cash_bids', farmId, value.id, { ...bidColumns(value), farm_id: farmId }, value.updated_at, context) }
   async upsertMarketingAlertRule(farmId: string, value: MarketingAlertRule, context: FarmOperationContext) { return optimisticSave('marketing_alert_rules', farmId, value.id, { ...alertRuleColumns(value), farm_id: farmId }, value.updated_at, context) }
   async deleteMarketingAlertRule(farmId: string, id: string, context: FarmOperationContext) { return confirmDelete('marketing_alert_rules', farmId, id, context) }

@@ -1,6 +1,24 @@
 .plan-window-note { margin: 0; padding: 0 20px 12px; color: var(--matte-gray); font-size: 18px; font-weight: 700; }
 .grain-report-actions, .grain-lender-report-toolbar { display: flex; justify-content: flex-end; gap: 10px; margin: 16px 20px; }
 .grain-plan-goals { display: grid; gap: 3px; margin: 16px 20px; padding: 16px; border-radius: 8px; background: var(--green-tint); }
+.marketing-plan-builder { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; }
+.marketing-plan-builder .section-heading, .marketing-plan-builder-price, .marketing-plan-builder-context, .marketing-plan-builder .panel-note, .marketing-plan-builder .form-error, .marketing-plan-builder .save-receipt, .marketing-plan-builder-actions { margin: 0 20px; }
+.marketing-plan-builder-price { display: grid; gap: 4px; padding: 14px; border-radius: 8px; background: var(--green-tint); font-size: 18px; }
+.marketing-plan-builder-price strong { color: var(--deep-green); font-size: 1.35em; }
+.marketing-plan-builder-price small { color: var(--matte-gray); font-size: 14px; }
+.marketing-plan-builder-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0 20px; }
+.marketing-plan-builder-mode { display: flex; align-items: center; gap: 8px; margin: 0 20px; font-weight: 700; }
+.marketing-plan-builder-mode select { min-height: 42px; padding: 6px 10px; border: 2px solid var(--hairline); border-radius: 8px; background: #fff; }
+.marketing-plan-builder-fields label { display: grid; align-content: start; gap: 6px; font-weight: 700; }
+.marketing-plan-builder-fields input, .marketing-plan-builder-fields select { width: 100%; min-height: 48px; padding: 8px; border: 2px solid var(--hairline); border-radius: 9px; background: #fff; font-size: 1rem; }
+.marketing-plan-builder .table-scroll { margin: 0 20px; }
+.marketing-plan-inline { display: inline-grid; justify-items: end; gap: 4px; font-weight: 700; }
+.marketing-plan-inline input { width: 120px; min-height: 42px; padding: 6px; border: 2px solid var(--hairline); border-radius: 8px; text-align: right; }
+.marketing-plan-details { margin: 0 20px; padding: 12px; border: 1px solid var(--hairline); border-radius: 8px; }
+.marketing-plan-details summary { color: var(--deep-green); font-weight: 700; cursor: pointer; }
+.marketing-plan-details > .marketing-plan-builder-fields { margin: 12px 0; }
+.marketing-plan-details > .panel-note, .marketing-plan-details > .form-error { margin: 8px 0; }
+.marketing-plan-builder-actions { display: flex; justify-content: flex-end; }
 .grain-plan-goals h3, .grain-plan-goals p { margin: 0; }
 .grain-plan-goals p { font-size: 18px; }
 .grain-lender-report { max-width: 980px; margin: 20px auto; padding: 28px; color: var(--charcoal); background: #fff; }
@@ -13,7 +31,7 @@
 .grain-lender-report table { width: 100%; border-collapse: collapse; }
 .grain-lender-report th, .grain-lender-report td { padding: 9px; border-bottom: 1px solid var(--hairline); text-align: right; }
 .grain-lender-report th:first-child, .grain-lender-report td:first-child { text-align: left; }
-@media (max-width: 767px) { .grain-lender-report dl { grid-template-columns: 1fr; }.grain-lender-report { padding: 18px 12px; } }
+@media (max-width: 767px) { .grain-lender-report dl { grid-template-columns: 1fr; }.grain-lender-report { padding: 18px 12px; }.marketing-plan-builder-fields { grid-template-columns: 1fr; } }
 .grain-plan-goals input { display: block; max-width: 100%; min-height: 48px; padding: 8px; border: 2px solid var(--hairline); border-radius: 9px; font-size: 1rem; }
 .grain-lender-report-toolbar { flex-wrap: wrap; }
 .grain-lender-report dd { overflow-wrap: anywhere; }

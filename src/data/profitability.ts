@@ -14,6 +14,10 @@ export interface CropBudget extends PositionScope {
   rp_projected_price: number | null
   rp_premium_per_acre: number | null
   copied_from_budget_id: string | null
+  notes?: string | null
+  marketing_active?: boolean
+  profit_goal_per_acre?: number
+  delivery_cost_per_bushel?: number
   created_at: string
   updated_at: string
 }
@@ -118,7 +122,7 @@ export interface ProfitabilityData {
   matrix_steps: ProfitabilityMatrixStep[]
   allocations: BudgetFieldAllocation[]
   /** Whether the live database stores the U of I badge (`budget_cost_lines.university_default_amount`); null when not known (an older cached copy). */
-  capabilities?: { university_default_amount: boolean | null }
+  capabilities?: { university_default_amount: boolean | null; marketing_budget_settings?: boolean | null }
 }
 
 export interface ProfitabilityWorkspace extends ProfitabilityData { fields: FieldsData; equipment: ProfitabilityEquipment[] }
@@ -143,7 +147,8 @@ export interface ProfitabilityRepository {
   saveAllocation(allocation: BudgetFieldAllocation): Promise<void | ProfitabilitySaveDisposition>
   deleteAllocation(id: string): Promise<void | ProfitabilitySaveDisposition>
   copyBudget(sourceBudgetId: string, copy: CropBudget): Promise<void | ProfitabilitySaveDisposition>
-  getBreakeven(scope: PositionScope, fields: FieldsData): Promise<number | null>
+  getBreakeven(scope: PositionScope, fields: FieldsData, production?: { bushels: number; acres: number | null }): Promise<number | null>
+  saveMarketingBudget?(budget: CropBudget, profitGoalPerAcre: number, deliveryCostPerBushel: number, expectedActiveBudgetId: string | null, expectedUpdatedAt: string): Promise<void | 'saved'>
 }
 
 export interface ProfitabilityRepositoryOptions {

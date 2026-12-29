@@ -73,6 +73,7 @@ try {
   Invoke-FoundationLane { & (Join-Path $PSScriptRoot 'verify-0041-disposable.ps1') } 'Disposable 0041 proof failed.'
   Invoke-FoundationLane { & (Join-Path $PSScriptRoot 'verify-0042-disposable.ps1') } 'Disposable 0042 proof failed.'
   Invoke-FoundationLane { & (Join-Path $PSScriptRoot 'verify-0043-disposable.ps1') } 'Disposable 0043 proof failed.'
+  Invoke-FoundationLane { & (Join-Path $PSScriptRoot 'verify-marketing-budget-disposable.ps1') } 'Disposable marketing budget proof failed.'
   Invoke-FoundationLane { & (Join-Path $PSScriptRoot 'verify-equipment-cost-snapshots-disposable.ps1') } 'Disposable equipment-cost snapshot proof failed.'
   Invoke-FoundationLane { & (Join-Path $PSScriptRoot 'verify-fs-persist-disposable.ps1') } 'Disposable Friction Sweep persistence proof failed.'
   Invoke-FoundationLane { & (Join-Path $PSScriptRoot 'verify-push-access-revocation-disposable.ps1') } 'Disposable push access revocation proof failed.'

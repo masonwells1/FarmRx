@@ -129,6 +129,12 @@ The marketing plan, % sold, and breakevens **recalculate against whichever is li
 
 Actual bushels arrive from: yield-monitor import (Module 7) or manual entry.
 
+**Preplant budgets and marketing.** Start in Profitability with your own numbers, a copy, or a university estimate. Replace bundled costs before adding itemized expenses. Finish interrupted setup before using the budget. Choose one marketing budget per farm, crop year, commodity, operating entity and enterprise. A single complete legacy budget can supply breakeven until you make a selection. Multiple budgets require an explicit choice.
+
+Use net prices in the budget and matrix ranges. The chart shows elevator bids including extra hauling and fees. The goal bid rounds up to a cent and covers full cost plus the profit goal at the planned yield. Count each expense once. The priced-grain view uses Grain acres and active production, holds priced proceeds fixed, subtracts recorded fees and deductions, and applies extra costs across the crop. A crop below committed volume shows a shortage without guessing a buyout price.
+
+**Build my marketing plan** previews monthly shares of active production. Bushel entries convert to percentages. Confirming adds only missing months and preserves existing targets. Storage and cash checks are estimates based on planned dates. A price target or offer draft never places an order or records a sale.
+
 #### 2.3 Market data *(see PART 4 for the vendor decision)*
 - **Futures:** delayed CBOT quotes — corn (ZC), soybeans (ZS), Chicago wheat (ZW). Front months plus new-crop contracts (Dec corn, Nov beans, Jul wheat).
 - **Local cash bids:** nearest elevators by farm ZIP — elevator name, cash price, basis, delivery window.
