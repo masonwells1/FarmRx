@@ -77,6 +77,7 @@ export function parseProfitabilityQueue(serialized: string): ProfitabilityQueueE
   try { parsed = normalizeLegacyEnvelope(JSON.parse(serialized)) } catch { throw new Error(blocked) }
   if (!envelope(parsed)) throw new Error(blocked)
   for (const entry of parsed.entries) {
+    if (entry.kind === 'createBudget') Object.assign(entry.row, inactiveMarketingSettings)
     if (entry.kind === 'copyBudget') Object.assign(entry.budget, inactiveMarketingSettings)
   }
   return parsed

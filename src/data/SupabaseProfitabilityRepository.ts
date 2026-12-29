@@ -265,7 +265,7 @@ export class SupabaseProfitabilityRepository implements ProfitabilityRepository,
   }
   async createBudgetOperation(value: CropBudget, priceSteps: ProfitabilityMatrixStep[], yieldSteps: ProfitabilityMatrixStep[], context: FarmOperationContext) {
     const farmId = await this.operationFarmId(context); const fields = await this.operationFields(context)
-    const normalized: CropBudget = normalizeBudgetDecimals({ ...value, farm_id: farmId, copied_from_budget_id: null })
+    const normalized: CropBudget = normalizeBudgetDecimals({ ...value, ...inactiveMarketingSettings, farm_id: farmId, copied_from_budget_id: null })
     this.validateBudget(normalized, farmId, fields)
     const steps = [...priceSteps, ...yieldSteps].map((step) => normalizeMatrixStepDecimals({ ...step, budget_id: normalized.id }))
     this.validateMatrix(steps)

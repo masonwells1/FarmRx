@@ -2,7 +2,15 @@ import { isIncompleteBudget } from './budgetInputCosts'
 import type { PositionScope } from './grain'
 import type { CropBudget, ProfitabilityData } from './profitability'
 
-export const inactiveMarketingSettings = { marketing_active: false, profit_goal_per_acre: 0, delivery_cost_per_bushel: 0 } as const
+export function marketingSettings(budget?: CropBudget) {
+  return {
+    marketing_active: budget?.marketing_active ?? false,
+    profit_goal_per_acre: budget?.profit_goal_per_acre ?? 0,
+    delivery_cost_per_bushel: budget?.delivery_cost_per_bushel ?? 0,
+  }
+}
+
+export const inactiveMarketingSettings = marketingSettings()
 
 export function marketingBudget(data: ProfitabilityData, scope: PositionScope): CropBudget | null {
   const budgets = data.budgets.filter((budget) => budget.farm_id === scope.farm_id && budget.crop_year === scope.crop_year && budget.commodity_id === scope.commodity_id && budget.operating_entity_id === scope.operating_entity_id && budget.enterprise_label === scope.enterprise_label)
