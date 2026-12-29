@@ -812,7 +812,7 @@ export function ProfitabilityPage() {
         </>
       )}
       {!presetSetupIncomplete && tabPath === "rent" && (
-        <RentDeals workspace={workspace} budget={budget} />
+        <RentDeals key={budget.id} workspace={workspace} budget={budget} />
       )}
       {!presetSetupIncomplete && tabPath === "reports" && (
         <ReportsLauncher

@@ -2254,16 +2254,36 @@ test('Rent deals name whose plan is whose and never borrow another operation’s
   const mine = { ...row, id: '00000000-0000-4000-8000-000000007401', crop_year: 2026, commodity_id: commodityId, operating_entity_id: null, enterprise_label: null,
     name: 'Corn plan', expected_yield_per_acre: 200, expected_price_per_bushel: 4.5, rp_coverage_pct: null, rp_aph_yield: null,
     rp_projected_price: null, rp_premium_per_acre: null, copied_from_budget_id: null, marketing_active: true, profit_goal_per_acre: 0, delivery_cost_per_bushel: 0 }
-  const theirs = { ...mine, id: '00000000-0000-4000-8000-000000007402', enterprise_label: 'River ground', marketing_active: false }
+  const theirs = { ...mine, id: '00000000-0000-4000-8000-000000007402', enterprise_label: 'River ground', marketing_active: false, expected_price_per_bushel: 5, expected_yield_per_acre: 180 }
+  const next = { ...mine, id: '00000000-0000-4000-8000-000000007403', crop_year: 2027 }
   const costs = ([[mine.id,'custom',600],[theirs.id,'custom',500],[theirs.id,'land',300]] as const).map(([budget_id,category,amount_per_acre], i) => ({ ...row,
     id: '00000000-0000-4000-8000-00000000741' + i, budget_id, category, label: category, university_default_amount: null, amount_per_acre, source_kind: 'manual', source_record_id: null, sort_order: i,
     equipment_period_start: null, equipment_period_end: null, equipment_total_source_amount: null, equipment_allocation_acres: null, equipment_included_row_count: null,
     equipment_excluded_null_cost_count: null, equipment_captured_at: null }))
-  await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, { crop_budgets: [mine, theirs], budget_cost_lines: costs })
+  await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, { crop_budgets: [mine, theirs, next], budget_cost_lines: costs })
   await page.goto('/profitability/rent?budget=' + mine.id)
   const a = page.locator('.rent-deals').getByRole('group', { name: 'Deal A' })
   await expect(a.getByLabel('Input plan').locator('option')).toHaveText(['Corn plan · Whole farm', 'Corn plan · River ground'])
   await expect(a.getByLabel('Cash rent ($/ac)')).toHaveValue('')
+
+  await page.goto('/profitability/rent?budget=' + theirs.id)
+  await expect(a.getByLabel('Input plan')).toHaveValue(theirs.id)
+  await expect(a.getByLabel('Cash rent ($/ac)')).toHaveValue('300')
+  await expect(page.getByLabel('Grain price after hauling ($/bu)')).toHaveValue('5')
+  await expect(page.getByLabel('Yield (bu/ac)', { exact: true })).toHaveValue('180')
+
+  await page.evaluate(ids => {
+    for (const id of ids) history.pushState({ key: id }, '', '?budget=' + id)
+  }, [mine.id, next.id])
+  await page.goBack()
+  await expect(page).toHaveURL('/profitability/rent?budget=' + mine.id)
+  await expect(a.getByLabel('Input plan')).toHaveValue(mine.id)
+  await expect(a.getByLabel('Cash rent ($/ac)')).toHaveValue('')
+  await expect(page.getByLabel('Grain price after hauling ($/bu)')).toHaveValue('4.5')
+  await expect(page.getByLabel('Yield (bu/ac)', { exact: true })).toHaveValue('200')
+  await page.goForward()
+  await expect(page.getByRole('combobox', { name: 'Crop', exact: true }).locator('option:checked')).toHaveText('2027 Corn')
+  await expect(a.getByLabel('Input plan')).toHaveValue(next.id)
 })
 
 test('A budget shows cash and balance from the matching grain ledger without changing costs', async ({ page, context }) => {
