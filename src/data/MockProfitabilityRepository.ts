@@ -4,7 +4,7 @@ import type { PositionScope } from './grain'
 import { defaultMatrixValues } from './profitabilityCalculations'
 import { validateRevenueProtectionInputs } from './insuranceMath'
 import { inactiveMarketingSettings, marketingBreakeven, marketingSettings } from './marketingBudget'
-import { compatibleWithBundle, hasBundledNonLandCosts, isIncompleteBudget } from './budgetInputCosts'
+import { compatibleWithBundle, hasBundledNonLandCosts, isNonLandBundle, isIncompleteBudget } from './budgetInputCosts'
 import type { BudgetCostLine, BudgetFieldAllocation, CostCategory, CropBudget, EquipmentCostSnapshotRequest, InsuranceBudgetPatch, ProfitabilityData, ProfitabilityMatrixStep, ProfitabilityRepository, ProfitabilityRepositoryOptions, ProfitabilityWorkspace } from './profitability'
 
 export const PROFITABILITY_STORAGE_KEY = 'farm-rx-profitability-mock:v1'
@@ -105,7 +105,7 @@ export class MockProfitabilityRepository implements ProfitabilityRepository {
     assert(selected && selected.crop_year === budget.crop_year && selected.commodity_id === budget.commodity_id && selected.operating_entity_id === budget.operating_entity_id && selected.enterprise_label === budget.enterprise_label && Number.isFinite(profitGoalPerAcre) && profitGoalPerAcre >= 0 && Number.isFinite(deliveryCostPerBushel) && deliveryCostPerBushel >= 0, 'Choose a current budget and valid marketing targets.')
     const budgetCosts = data.cost_lines.filter((line) => line.budget_id === budget.id)
     assert(!isIncompleteBudget(selected) && selected.expected_yield_per_acre > 0 && budgetCosts.length > 0 && budgetCosts.some((line) => line.amount_per_acre > 0), 'Add a positive yield and review your costs before setting a marketing plan.')
-    assert(!(hasBundledNonLandCosts(budgetCosts) && budgetCosts.some((line) => !/published non-land costs/i.test(line.name) && line.category !== 'land')), 'Remove the bundled non-land estimate before adding itemized costs.')
+    assert(!(hasBundledNonLandCosts(budgetCosts) && budgetCosts.some((line) => !isNonLandBundle(line) && line.category !== 'land')), 'Remove the bundled non-land estimate before adding itemized costs.')
     const budgets = data.budgets.map((item) => item.id === budget.id ? { ...item, marketing_active: true, profit_goal_per_acre: profitGoalPerAcre, delivery_cost_per_bushel: deliveryCostPerBushel, updated_at: this.clock() } : item.farm_id === budget.farm_id && item.crop_year === budget.crop_year && item.commodity_id === budget.commodity_id && item.operating_entity_id === budget.operating_entity_id && item.enterprise_label === budget.enterprise_label ? { ...item, marketing_active: false } : item)
     this.persist(fields.farm.id, { ...data, budgets })
     return 'saved' as const

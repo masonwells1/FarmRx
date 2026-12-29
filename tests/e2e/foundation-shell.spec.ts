@@ -2037,7 +2037,7 @@ test('2027 corn follows current production, preserves bids and separates pricing
   await expect(plan).toContainText('Potential target proceeds: $85,500.00')
   await expect(plan).toContainText('$185,000.00 still needed')
   await add.click()
-  await expect(page.getByRole('dialog')).toBeVisible()
+  await expect(page.getByRole('dialog')).toContainText('If the targets fail to save, the checks will still apply.')
   contracts.push({ ...todayRows(farm).grain_contracts![0] as object, crop_year: 2027, bushels: 40000, delivery_start: '2027-10-01', delivery_end: '2027-11-30' })
   await page.getByRole('dialog').getByRole('button', { name: 'Add new targets' }).click()
   await expect(plan).toContainText('Reopen your plan')

@@ -20,7 +20,8 @@ export function isIncompleteBudget(budget: { notes?: string | null }) {
 type CostIdentity = { id: string; name: string; category: string }
 
 export function isNonLandBundle(line: { name: string }) {
-  return /published non-land costs/i.test(line.name)
+  const bundle = ILLINOIS_2027.corn.lines[0].name
+  return line.name === bundle || line.name === '[U of I 2027] ' + bundle
 }
 
 export function hasBundledNonLandCosts(lines: Array<{ name: string }>) {

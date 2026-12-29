@@ -1,4 +1,4 @@
-import { compatibleWithBundle, hasBundledNonLandCosts, isIncompleteBudget, missingPresetCostLines, pendingPresetLines } from './budgetInputCosts'
+import { compatibleWithBundle, hasBundledNonLandCosts, isNonLandBundle, isIncompleteBudget, missingPresetCostLines, pendingPresetLines } from './budgetInputCosts'
 import { farmdocCropKind } from './farmdocDefaults'
 import { boundedDecimal, nullableBoundedDecimal } from './decimal'
 import type { FieldsData, FieldsRepository } from './fields'
@@ -324,7 +324,7 @@ export class SupabaseProfitabilityRepository implements ProfitabilityRepository,
     if (budget.crop_year !== value.crop_year || budget.commodity_id !== value.commodity_id || budget.operating_entity_id !== value.operating_entity_id || budget.enterprise_label !== value.enterprise_label) fail('That budget changed before the marketing plan could be saved. Refresh and try again.')
     const budgetCosts = workspace.cost_lines.filter((line) => line.budget_id === budget.id)
     if (isIncompleteBudget(budget) || budgetCosts.length === 0 || !budgetCosts.some((line) => line.amount_per_acre > 0) || budget.expected_yield_per_acre <= 0) fail('Add a positive yield and review your costs before setting a marketing plan.')
-    if (hasBundledNonLandCosts(budgetCosts) && budgetCosts.some((line) => !/published non-land costs/i.test(line.name) && line.category !== 'land')) fail('Remove the bundled non-land estimate before adding itemized costs.')
+    if (hasBundledNonLandCosts(budgetCosts) && budgetCosts.some((line) => !isNonLandBundle(line) && line.category !== 'land')) fail('Remove the bundled non-land estimate before adding itemized costs.')
     if (profitGoalPerAcre < 0 || deliveryCostPerBushel < 0) fail('Profit goals and delivery costs cannot be negative.')
     const goal = boundedDecimal(profitGoalPerAcre, { precision: 14, scale: 2, label: 'the profit goal per acre' })
     const delivery = boundedDecimal(deliveryCostPerBushel, { precision: 12, scale: 4, label: 'the delivery cost per bushel' })

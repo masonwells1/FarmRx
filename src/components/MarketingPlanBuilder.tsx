@@ -243,7 +243,7 @@ export function MarketingPlanBuilder({
       title: 'Add monthly targets for ' + scope.crop_year + '?',
       body: 'Add ' + bushels + ' bu (' + newPct.toFixed(1) + '%) at ' + (customPrices ? 'the individual prices shown' : money.format(price) + '/bu') +
         ' for ' + budget.name + '. Keep ' + selectedTargets.length + ' saved months. Total planned ' + plannedTotal.toFixed(1) + '%.' +
-        (canSaveChecks && dirty ? ' Save the plan checks too.' : '') + ' No sale or payment is recorded.',
+        (canSaveChecks && dirty ? ' Save checks first. If the targets fail to save, the checks will still apply.' : '') + ' No sale or payment is recorded.',
       confirmLabel: 'Add new targets',
       destructive: false,
     }))) return
