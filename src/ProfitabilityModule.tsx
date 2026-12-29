@@ -2149,6 +2149,7 @@ export function BudgetInputCostBuilder({
   const [pounds, setPounds] = useState("");
 
   const calculation = () => {
+    if (!price.trim() || (kind === "fertilizer" && !pounds.trim())) return null;
     try {
       if (kind === "seed") {
         const input = {
@@ -2202,7 +2203,10 @@ export function BudgetInputCostBuilder({
       <div className="cost-add-row">
         <label>
           Input type
-          <select aria-label="Input type" value={kind} onChange={(event) => setKind(event.target.value as typeof kind)}>
+          <select aria-label="Input type" value={kind} onChange={(event) => {
+            setKind(event.target.value as typeof kind);
+            setPrice("");
+          }}>
             <option value="seed">Seed by bag</option>
             <option value="fertilizer">Fertilizer by ton</option>
             <option value="chemical">Whole chemical program per acre</option>
