@@ -332,6 +332,27 @@ async function run() {
   await replay.inspectAndReplay()
   assert(replayGateway.budgetInputs[0]?.id === uid(750) && replayGateway.deletedAllocationIds[0] === uid(30), 'FIFO replay did not preserve operation order and ids.')
   assert(getSyncStatus().kind !== 'blocked', 'A clean FIFO replay must not classify as blocked.')
+  const copyStorage = memoryStorage()
+  const copyGateway = new FakeGateway()
+  const active = { marketing_active: true, profit_goal_per_acre: 120, delivery_cost_per_bushel: 0.25 }
+  Object.assign(copyGateway.state.bundle.budgets[0], active)
+  const copies = new QueuedProfitabilityRepository(repository(copyGateway), { ...offlineDependencies, storage: copyStorage })
+  const source = (await copies.getWorkspace()).budgets[0]
+  const nextYear = { ...source, id: uid(754), crop_year: source.crop_year + 1 }
+  await copies.copyBudget(source.id, nextYear)
+  const copied = (await copies.getWorkspace()).budgets.find(row => row.id === nextYear.id)
+  assert(copied?.copied_from_budget_id === source.id && copied.marketing_active === false && copied.profit_goal_per_acre === 0 && copied.delivery_cost_per_bushel === 0, 'Offline copies must start with inactive marketing settings.')
+  const copyQueue = new ProfitabilityWriteQueue(copyStorage, exactQueueKey)
+  const copyEntry = copyQueue.read().entries[0]
+  assert(copyEntry.kind === 'copyBudget' && !copyEntry.budget.marketing_active && source.marketing_active, 'A queued copy must leave the source active and the new budget inactive.')
+  Object.assign(copyEntry.budget, active)
+  copyStorage.setItem(exactQueueKey, JSON.stringify({ version: 1, entries: [copyEntry] }))
+  const restoredCopy = (await copies.getWorkspace()).budgets.find(row => row.id === nextYear.id)
+  assert(restoredCopy?.marketing_active === false && restoredCopy.profit_goal_per_acre === 0 && restoredCopy.delivery_cost_per_bushel === 0, 'Reloading a queued copy must not restore inherited settings.')
+  await copies.saveBudget({ ...restoredCopy, name: 'Adjusted copy' })
+  copyGateway.mutate.copy = row => ({ ...row, updated_at: microStamp })
+  await new QueuedProfitabilityRepository(repository(copyGateway), { ...offlineDependencies, storage: copyStorage, isOffline: () => false }).inspectAndReplay()
+  assert(copyGateway.copyInputs[0]?.budget.marketing_active === false && copyGateway.budgetInputs[0]?.updated_at === microStamp, 'Edits to a copied budget must replay against its server version without activating it.')
   // A preset can lose the connection between creating the budget and finishing its costs.
   for (const rejectRent of [false, true]) {
     const presetGateway = new FakeGateway()

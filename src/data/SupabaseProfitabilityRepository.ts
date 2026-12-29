@@ -7,7 +7,7 @@ import type { BudgetCostLineWrite, ProfitabilityDataGateway, ProfitabilityRowBun
 import { defaultMatrixValues } from './profitabilityCalculations'
 import { validateRevenueProtectionInputs } from './insuranceMath'
 import { insuranceColumns } from './SupabaseProfitabilityDataGateway'
-import { marketingBreakeven } from './marketingBudget'
+import { inactiveMarketingSettings, marketingBreakeven } from './marketingBudget'
 import { SOURCED_COST_LINE_EDIT_MESSAGE } from './profitability'
 import type { BudgetCostLine, BudgetFieldAllocation, CostLineSourceKind, CropBudget, EquipmentCostSnapshotCandidate, EquipmentCostSnapshotPreview, EquipmentCostSnapshotProvenance, EquipmentCostSnapshotRequest, InsuranceBudgetPatch, MatrixAxis, ProfitabilityEquipment, ProfitabilityMatrixStep, ProfitabilityRepository, ProfitabilityWorkspace } from './profitability'
 import type { FarmOperationContext } from './farmOperationContext'
@@ -451,7 +451,7 @@ export class SupabaseProfitabilityRepository implements ProfitabilityRepository,
   }
   async copyBudgetOperation(sourceBudgetId: string, value: CropBudget, costLines: BudgetCostLineWrite[], matrixSteps: ProfitabilityMatrixStep[], context: FarmOperationContext): Promise<CropBudget> {
     const farmId = await this.operationFarmId(context); const fields = await this.operationFields(context)
-    const normalized: CropBudget = normalizeBudgetDecimals({ ...value, farm_id: farmId, copied_from_budget_id: sourceBudgetId })
+    const normalized: CropBudget = normalizeBudgetDecimals({ ...value, ...inactiveMarketingSettings, farm_id: farmId, copied_from_budget_id: sourceBudgetId })
     this.validateBudget(normalized, farmId, fields)
     if (!uuid.test(sourceBudgetId) || normalized.id === sourceBudgetId) fail('Farm Rx could not copy this budget.')
     const normalizedLines = costLines.map((line) => normalizeCostLineDecimals(manualCostLineWrite(line)))

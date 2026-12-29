@@ -470,7 +470,8 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
   const [leftBudget, setLeftBudget] = useState<string | null>(null);
   const budgetPlanId = leftBudget !== location.key && location.pathname === "/grain/plan" && location.state?.kind === "budget-plan" && typeof location.state.budgetId === "string" ? location.state.budgetId : null;
   const [selectedEstimateId, setSelectedEstimateId] = useState<string>(() => typeof view?.estimateId === "string" ? view.estimateId : "");
-  const [budgetPlanBudget, setBudgetPlanBudget] = useState<CropBudget | null>(null);
+  const [loadedBudget, setLoadedBudget] = useState<CropBudget | null>(null);
+  const budgetPlanBudget = loadedBudget?.id === budgetPlanId ? loadedBudget : null;
   const [budgetPlanError, setBudgetPlanError] = useState("");
   const [budgetPlanLoading, setBudgetPlanLoading] = useState(Boolean(budgetPlanId));
   const [filterYear, setFilterYear] = useState<number | null>(() => Number.isInteger(view?.year) ? view.year : null);
@@ -520,13 +521,13 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
     if (!budgetPlanId) return;
     let active = true;
     setBudgetPlanLoading(true);
-    setBudgetPlanBudget(null);
+    setLoadedBudget(null);
     setBudgetPlanError("");
     void services.profitabilityRepository.getWorkspace().then((data) => {
       if (!active) return;
       const budget = data.budgets.find((item) => item.id === budgetPlanId && item.farm_id === data.fields.farm.id);
       if (!budget?.marketing_active || marketingBudget(data, budget)?.id !== budget.id) setBudgetPlanError("Choose the current marketing budget in Profitability.");
-      else setBudgetPlanBudget(budget);
+      else setLoadedBudget(budget);
       setBudgetPlanLoading(false);
     }).catch(() => {
       if (!active) return;
