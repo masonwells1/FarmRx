@@ -139,6 +139,7 @@ assert(offerMonthText('Dec 2026') === 'Dec 2026' && offerMonthText('December') =
 
     // A saved deadline whose date has passed can still have its note edited: the date box must not block Save.
     const pastDeadline: MarketingAlertRule = { id: uid(750), farm_id: farmId, crop_year: 2026, commodity_id: 'corn_yellow', operating_entity_id: null, enterprise_label: null, rule_type: 'deadline', direction: null, threshold: null, remind_on: yesterday, message: 'Insurance', active: true, last_triggered_at: null, created_at: stamp, updated_at: stamp }
+    workspace.grain_alert_settings = { farm_id: farmId, alert_emails: [], updated_at: stamp }
     workspace.marketing_alert_rules = [...workspace.marketing_alert_rules, pastDeadline]
     await act(async () => { root.render(createElement(React.Fragment, null, createElement(AlertsHarness, { key: 'past' }), createElement(ConfirmDialogHost))); await flush() })
     const pastRow = [...container.querySelectorAll('.alert-rule')].find((item) => item.textContent?.includes(`Remind me a week before ${formatFarmDate(yesterday)}`)) as HTMLElement
@@ -148,6 +149,10 @@ assert(offerMonthText('Dec 2026') === 'Dec 2026' && offerMonthText('December') =
     assert((control(pastForm, 'Reminder date') as HTMLInputElement).getAttribute('min') === null, 'A25: an unchanged past reminder date must not carry a min that blocks Save.')
     await change(control(pastForm, 'Note'), 'Insurance sales close'); await submit(pastForm); await act(async () => { await flush() })
     assert(ruleWrites.at(-1)?.id === pastDeadline.id && ruleWrites.at(-1)?.message === 'Insurance sales close' && ruleWrites.at(-1)?.remind_on === yesterday, 'A25: editing only the note of a past deadline must save.')
+
+    assert(ruleWrites.at(-1)?.updated_at === pastDeadline.updated_at, 'Alert edits use the version that was opened.')
+    await click(button(pastRow, 'Pause'))
+    assert(ruleWrites.at(-1)?.active === false && ruleWrites.at(-1)?.updated_at === pastDeadline.updated_at, 'Pausing an alert keeps the saved version.')
 
     // Full review: an open alert form saves to the crop it was opened for, so moving the picker closes it rather than moving the rule.
     await click(button(container, 'Cash price targetTell me when yellow corn hits my number'))
@@ -170,6 +175,7 @@ assert(offerMonthText('Dec 2026') === 'Dec 2026' && offerMonthText('December') =
     await change(control(emailForm, 'Email addresses'), 'farmer@example.com, nonsense'); await submit(emailForm)
     assert(emailWrites.length === 0 && emailCard.querySelector('.form-error')?.textContent === 'Enter complete email addresses, with no extra spaces.', 'An invalid alert email must be refused next to Save, with nothing kept.')
     await change(control(emailForm, 'Email addresses'), 'farmer@example.com'); await submit(emailForm)
+    assert(emailWrites[0]?.updated_at === stamp, 'Changing alert addresses keeps the saved settings version.')
     assert(Number(emailWrites.length) === 1 && emailCard.textContent?.includes('Waiting for signal. Kept on this device.') && !emailCard.textContent.includes('Saved'), `Alert emails kept offline must say Waiting for signal, never Saved. ${emailCard.textContent}`)
   } finally { await act(async () => { root.unmount() }); container.remove() }
 }
@@ -340,7 +346,7 @@ assert(offerMonthText('Dec 2026') === 'Dec 2026' && offerMonthText('December') =
     assert(offerForm().textContent?.includes('Edit firm offer') && (control(offerForm(), 'Expires on') as HTMLInputElement).value === yesterday, 'A5/A33: Edit or renew opens the one edit form with the old date.')
     assert(offerForm().textContent?.includes('above your 15,000 bu sale limit'), `A5: renewing an expired offer must count the other open offers in full for the sale-limit warning. ${offerForm().textContent}`)
     await change(control(offerForm(), 'Expires on'), nextWeek); await submit(offerForm())
-    assert(offerWrites.at(-1)?.id === expiredOpen.id && offerWrites.at(-1)?.expires_on === nextWeek && offerWrites.at(-1)?.status === 'open', 'A5: renewing saves the same offer with the new date.')
+    assert(offerWrites.at(-1)?.id === expiredOpen.id && offerWrites.at(-1)?.updated_at === expiredOpen.updated_at && offerWrites.at(-1)?.expires_on === nextWeek && offerWrites.at(-1)?.status === 'open', 'A5: renewing saves the same offer with the new date.')
 
     // Full review: Mark filled on one offer, then on another, starts the second offer's own sale (the fill form is keyed by offer).
     const openDetails = () => [...section().querySelectorAll('details')].find((item) => item.textContent?.startsWith('Open offers')) as HTMLElement
@@ -358,7 +364,7 @@ assert(offerMonthText('Dec 2026') === 'Dec 2026' && offerMonthText('December') =
     await click(button(rowFor('Feed mill'), 'Edit'))
     assert(offerForm(), 'The edit form did not open.')
     await click(button(rowFor('Feed mill'), 'Mark canceled')); await click(dialogButton('Mark canceled')); await act(async () => { await flush() })
-    assert(!offerForm() && offerWrites.at(-1)?.id === otherOpen.id && offerWrites.at(-1)?.status === 'canceled', 'Marking an offer canceled must close its open Edit form, so Save cannot write it back as open.')
+    assert(!offerForm() && offerWrites.at(-1)?.id === otherOpen.id && offerWrites.at(-1)?.updated_at === otherOpen.updated_at && offerWrites.at(-1)?.status === 'canceled', 'Marking an offer canceled must close its open Edit form, so Save cannot write it back as open.')
   } finally { await act(async () => { root.unmount() }); container.remove() }
 }
 

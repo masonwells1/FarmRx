@@ -154,7 +154,7 @@ try {
   const bravoForm = cardFor('Bravo bin').querySelector('form.bin-form') as HTMLFormElement
   assert((control(bravoForm, 'Location name') as HTMLInputElement).value === 'North yard', 'Add then Edit shows the edited bin, not the blank Add values.')
   await act(async () => { bravoForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await flush() })
-  assert(savedBins.length === 1 && savedBins[0]!.id === binB.id && savedBins[0]!.name === 'Bravo bin' && savedBins[0]!.capacity_bu === 25_000 && savedBins[0]!.location_name === 'North yard', `The save carries Bravo's id with Bravo's values: ${JSON.stringify(savedBins[0])}`)
+  assert(savedBins.length === 1 && savedBins[0]!.id === binB.id && savedBins[0]!.updated_at === binB.updated_at && savedBins[0]!.name === 'Bravo bin' && savedBins[0]!.capacity_bu === 25_000 && savedBins[0]!.location_name === 'North yard', `The save carries Bravo's id with Bravo's values: ${JSON.stringify(savedBins[0])}`)
   // ---- Bins: the movement form has its own button (B10), and the empty bin's text (B41, B25).
   const bravo = cardFor('Bravo bin')
   assert((bravo.querySelector('.bin-move') as HTMLElement).hidden, 'The movement form waits behind its own button.')
