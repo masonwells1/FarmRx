@@ -300,7 +300,6 @@ export class SupabaseFieldsRepository implements FieldsRepository, FieldsOperati
     const arrangement = mapArrangement(saved.arrangement)
     const assignments = saved.cropAssignments.map(mapCropAssignment)
     confirmSavedBundle(normalized, field, arrangement, assignments, input.farmId)
-    void this.dependencies.clock
     return { field, arrangement, cropAssignments: assignments }
   }
 }
