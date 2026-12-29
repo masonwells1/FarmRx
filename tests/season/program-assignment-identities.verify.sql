@@ -440,8 +440,10 @@ begin
     or (select count(*) from public.assigned_program_passes
         where assignment_id = '27052000-0000-4000-8000-000000000041'
           and status = 'cancelled' and cancel_reason = repeat('U', 1000)) <> 2
-    or (select count(*) from public.farm_tasks where program_cycle_key = 'long-reason' and status = 'done') <> 3 then
-    raise exception 'a 1000-character reason was lost or a cancelled pass left an open task';
+    or (select count(*) from public.farm_tasks
+        where program_cycle_key = 'long-reason' and status = 'done'
+          and completed_by = auth.uid() and completed_at = now()) <> 3 then
+    raise exception 'a 1000-character reason was lost or a cancelled pass left a task without its completion details';
   end if;
 end;
 $$;
