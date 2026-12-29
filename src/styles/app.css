@@ -840,7 +840,7 @@ tbody tr:nth-child(even) td { background: var(--cream); }
 .profitability-page, .profitability-page p, .profitability-page span, .profitability-page th, .profitability-page td,
 .profitability-page label, .profitability-page summary, .profitability-page .eyebrow { font-size: 16px; }
 .profitability-page button, .profitability-page input, .profitability-page select, .profitability-page summary { min-height: 48px; font-size: 16px; }
-.profitability-kpi span, .matrix-controls, .profit-matrix th, .remove-cost, .allocation-row span, .field-edit span,
+.matrix-controls, .profit-matrix th, .remove-cost, .allocation-row span, .field-edit span,
 .field-results span, .arrangement-comparison p, .arrangement-comparison span { font-size: 16px; }
 .field-results { flex-wrap: wrap; }
 
@@ -864,7 +864,7 @@ tbody tr:nth-child(even) td { background: var(--cream); }
   .yield-history-strip { display: grid; grid-template-columns: 1fr; }
   .yield-history-strip span { min-width: 0; }
   .profitability-page { gap: 18px; }
-  .budget-controls, .profitability-kpis, .cost-add-row, .field-edit, .arrangement-comparison > div { grid-template-columns: 1fr; }
+  .budget-controls, .cost-add-row, .field-edit, .arrangement-comparison > div { grid-template-columns: 1fr; }
   .insurance-inputs, .insurance-results { grid-template-columns: 1fr; }
   .matrix-card .section-heading, .costs-card .section-heading, .allocation-card .section-heading, .matrix-scroll { padding-right: 16px; padding-left: 16px; }
   .matrix-controls { grid-template-columns: repeat(3, minmax(0, 1fr)); padding-right: 16px; padding-left: 16px; }
@@ -886,7 +886,7 @@ tbody tr:nth-child(even) td { background: var(--cream); }
 .grain-page .month-cell span, .grain-page .month-cell small, .grain-page .month-cell em, .grain-page .plan-status span:not(.status-chip),
 .grain-page .plan-status strong, .grain-page .status-chip, .grain-page .saved-whisper, .grain-page .contract-entry > label,
 .grain-page .contract-entry details, .grain-page .contract-entry details label, .grain-page .contracts-card td small,
-.grain-page .bin-row > div:first-child span, .grain-page .commodity-badge, .grain-page .bin-balance span,
+.grain-page .bin-row > div:first-child span, .grain-page .commodity-badge,
 .grain-page .basis-list span, .grain-page .basis-list small, .grain-page .position-stats span, .grain-page .position-stats small,
 .grain-page .position-foot, .grain-page .target-modal label small { font-size: 16px; }
 .grain-page button, .grain-page input, .grain-page select, .grain-page summary { min-height: 48px; font-size: 16px; }
