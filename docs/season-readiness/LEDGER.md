@@ -705,3 +705,36 @@ Copy this template below the last entry. Do not replace the template or modify a
 - Preflight: 68 local migrations ending in 20261229133747. Season manifest SHA-256 dbecd5ffb5c6d9a155ee296ca1b96fbe95423ad91ea104b0fd8ef73c0de5259c. The ordinary local project was already occupied. A disposable copy uses a separate project with API/database ports 57321/57322, the same pinned PostgreSQL image and an independently checked test-only identity mapping. It is separate from the published clock manifest.
 - The previous time fixture was absent. Built the same pinned Dockerfile from the exact Debian source and verified both input hashes, all five labels, the tag and immutable digest of the new clock image sha256:e62f09fe7469b602b28d91213f1886c1cf1e09be3dce3a7bbea53f541339f00e. The initial run's local mapping patch SHA-256 was ab12b1ed9c987f522efb78b9a667854988dd09242ee80bbb92299848bf85be05. No inherited certification for a new image.
 - First continuous run passed January–June. July stopped before its first clock swap because Windows PowerShell attempted the unsupported three-argument File.Move when OS was absent from the environment. Verified healthy ordinary database with no parked instance, journal or temporary clock image. The standalone journal regression reproduced the failure. Fixed runtime detection and exercised creation and replacement with OS unset, including the existing access checks. Standalone regression passed in Windows PowerShell and PowerShell 7. Next step is repeating January through December and checking the other five farms.
+
+## SR-066 - Local 2027 repairs and first runs (December 29, 2026, Central time)
+
+Mason authorized the full synthetic season, source review and repairs. These are incremental results on codex/fr-y27. Commit times are local. Test runs used the isolated mapping in SR-065. The program and arrangement runners also use the private test project in the simulation copy. No live action or real farmer data.
+
+- 10:33  f4f62a5e76a9f9faa5fc5d53e004e1738161c29a  The journal regression passed in Windows PowerShell and PowerShell 7. The continuous Maple Ridge rerun then reached December, including the desktop, phone, replay and database checks.
+- 10:42  363aa5eb240684c28fd92902a3a75354dcaa054d  Reused the contract ID after an unconfirmed sale. Verified same-ID resubmission and a fresh ID after confirmation.
+- 10:42  be26cd3bf5fb865de1f870756eb349f5656a41ea  Rejected unsupported grain classes, units, inherited keys and implausible range endpoints in the local feed parser. No provider call.
+- 10:42  85e7fd9c8a96cc0eee52556adf60be12e6d014d3  Closed the equipment form only after service acceptance, kept a warning for an unclosed task, and marked blank rent inputs invalid. Focused browser checks passed.
+- 10:42  37f08a9728a9a95b23f3c86b5ab18ad61ed1b4e8  Removed a discarded clock property read from the confirmed field save. The field and receipt regressions passed.
+- 11:03  5ee74270e7c3baf36acdd54d015096d3e7dd1d14  Updated North Fork for the Today landing page, current settings heading and localized task date. Desktop and phone passed all eight roles and transitions each with database checks.
+- 11:03  366f1e163b403482acc097bebb784c11f36a0be4  The control checks now retry after a transport failure. Simulated status zero previously left both controls disabled, then recovered on the second call after the fix.
+- 11:03  76e3b149102ad14bfd726ec7285f4481a2bf5c50  The program assignment fixture reproduced the length violation on 68 migrations and passed on 69. The new migration preserves the full reason and removes the optional prefix only when necessary. Prairie Spray and arrangement history passed.
+- 11:14  86e17b47cc3c1adbb19ce35208ba94bba565705d  An edited retry after a lost sale confirmation now stops for reconciliation. The failing and corrected paths ran in the receipt regression.
+- 11:14  479cd25f7adcda809781dd4c6a07e3d0214dd573  Reject invalid endpoints even when a feed row also supplies an average. Regression and frozen feed type checks passed.
+- 11:15  57260d9469bf2d371cb7d42e90a10ef78432833c  The program identity check failed on the unbound fixture password variable. It now calls the canonical disposable Maple setup.
+- 11:15  0d8617c3b81194b486852434736980483eb43e55  Cedar Creek rejected the superseded August schema head. Pinned the latest migration name and blob and kept both prior file checks. Both Cedar screen sizes, program identity SQL and both connected-workflow static checks passed.
+- 11:20  cbe6b2f5e0de9327aa9a6ccd8a2360ccfc2a78da  Consolidated three snapshot loops. On a disposable migrated database, old and new output matched byte for byte in all three cases. Each produced 72 lines. Excluded rows and sequence changes were detected. Pine Hill passed both screen sizes and the damaged-storage cases.
+- 11:23  3aeb1403c7333d785dace909d82b92086902150d  The program test now asserts the completing user and timestamp on all three linked tasks. A clean PostgreSQL run passed. The existing farm_tasks_stamp_completion trigger supplies both fields.
+- 11:23  2bfc688de4d712d81590fcd215a5dc4b9f865757  Tested invalid dates in the actual reminder template and corrected awkward fallback wording using synthetic data only. Separate disposable removed-farm and due-generation proofs passed.
+- 11:33  4edd399c05d7e7ea9305fdec50673e9280591858  Warn before duplicating a matching saved sale or manual delivery. In a browser reload on both layouts, cancel kept the original figures and confirming a second sale allocated a new ID. Matching covers records present in the loaded workspace.
+- 11:38  51390142fa0b225d1a3548b7399b78946ce0c472  Reproduced a cached rate-limit response. The availability check now retries a timeout or rate limit while still remembering a missing database function.
+- 11:38  3ebe706917b4995cdf51671641d3644164886142  Exercised a refused service save followed by a successful save and failed task close on desktop and phone. The first kept the complete form and the second reported the outstanding task. The firm-offer test preserved the location and note.
+
+## SR-067 - Independent review and remaining proof (December 29, 2026, 11:39 Central)
+
+Mason approved sending the private change set to OpenAI for the required Luna reviews. GPT-6 Luna at high effort reviewed these versions.
+
+- 76e3b149102ad14bfd726ec7285f4481a2bf5c50 raised edited contract retries and incomplete range validation. Both reproduced, were fixed and passed focused regressions. Deno checked the parser return type successfully.
+- cbe6b2f5e0de9327aa9a6ccd8a2360ccfc2a78da questioned completion attribution. The trigger and three-row SQL proof above confirm both completion fields.
+- 4edd399c05d7e7ea9305fdec50673e9280591858 identified the rate-limit case. The service, offer-note and completion questions are covered by the direct tests above. No executable caller remains for either old probe helper. This application is private and has no package exports.
+
+First Foundation run passed during repair and does not certify the final commit. Harvest Ridge is in progress. The final candidate still needs the six full scenarios, Foundation, season checks, scope verification and a fresh Luna review. Keep exact run results with the final revision in the local packet and pull request. No merge or deployment is approved.
