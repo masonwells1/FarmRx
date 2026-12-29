@@ -78,19 +78,9 @@ function Invoke-PineClockPhase([string]$Phase,[string]$FrozenInstant,[string]$Pu
   }
 }
 
-function Get-PineSnapshot([hashtable]$WhereOverrides=@{}) {
-  $tables=@((Invoke-PineSql "select tablename from pg_catalog.pg_tables where schemaname='public' order by tablename;")-split"`r?`n"|Where-Object{$_})
-  $lines=[Collections.Generic.List[string]]::new()
-  foreach($table in $tables){
-    if($table-notmatch'^[a-z][a-z0-9_]*$'){throw 'Pine Hill snapshot found an unsafe public table name.'}
-    $where=if($WhereOverrides.ContainsKey($table)){[string]$WhereOverrides[$table]}else{'true'}
-    if($where-notmatch'^[a-z0-9_ <>=:''().-]+$'){throw 'Pine Hill snapshot override is unsafe.'}
-    $json=Invoke-PineSql "select coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text),'[]'::jsonb)::text from (select * from public.`"$table`" where $where) r;"
-    $lines.Add("$table|$json")
-  }
-  $sequenceJson=Invoke-PineSql "select coalesce(jsonb_agg(jsonb_build_object('name',sequencename,'last_value',last_value) order by sequencename),'[]'::jsonb)::text from pg_catalog.pg_sequences where schemaname='public';"
-  $lines.Add("__public_sequences|$sequenceJson")
-  return [string]::Join("`n",$lines)
+. (Join-Path $root 'scripts/season-public-snapshot.ps1')
+function Get-PineSnapshot([hashtable]$WhereOverrides = @{}) {
+  Get-SeasonPublicSnapshot ${function:Invoke-PineSql} $WhereOverrides
 }
 
 function Invoke-PineBrowser {
