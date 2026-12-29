@@ -411,16 +411,37 @@ begin
     raise exception 'assignment RPC privileges are not sealed';
   end if;
 
+  insert into public.farm_tasks (farm_id, title, source, program_assigned_pass_id, program_cycle_key, created_by)
+  select farm_id, name, 'program', id, 'long-reason', created_by
+  from public.assigned_program_passes
+  where assignment_id in ('27052000-0000-4000-8000-000000000001', '27052000-0000-4000-8000-000000000041');
+
   perform public.reassign_program_assignment(
     '27010000-0000-4000-8000-000000000001',
     '27059000-0000-4000-8000-000000000007',
     '27052000-0000-4000-8000-000000000001',
     '27050000-0000-4000-8000-000000000002',
-    'Compatibility proof'
+    repeat('R', 1000)
   );
   if not exists (select 1 from public.program_assignments where id = '27052000-0000-4000-8000-000000000001' and status = 'archived')
     or not exists (select 1 from public.program_assignments where crop_assignment_id = '27030000-0000-4000-8000-000000000001' and program_id = '27050000-0000-4000-8000-000000000002' and status = 'active') then
     raise exception 'legacy reassign path did not preserve a working server-owned replacement';
+  end if;
+
+  perform public.unassign_program(
+    '27010000-0000-4000-8000-000000000001',
+    '27059000-0000-4000-8000-000000000008',
+    '27052000-0000-4000-8000-000000000041',
+    repeat('U', 1000)
+  );
+  if (select count(*) from public.assigned_program_passes
+      where assignment_id = '27052000-0000-4000-8000-000000000001'
+        and status = 'cancelled' and cancel_reason = repeat('R', 1000)) <> 1
+    or (select count(*) from public.assigned_program_passes
+        where assignment_id = '27052000-0000-4000-8000-000000000041'
+          and status = 'cancelled' and cancel_reason = repeat('U', 1000)) <> 2
+    or (select count(*) from public.farm_tasks where program_cycle_key = 'long-reason' and status = 'done') <> 3 then
+    raise exception 'a 1000-character reason was lost or a cancelled pass left an open task';
   end if;
 end;
 $$;
