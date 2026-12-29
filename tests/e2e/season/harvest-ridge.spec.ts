@@ -74,7 +74,7 @@ declare global { interface Window { __hrSetId(id: string): void } }
 async function signIn(page: Page) {
   const password = process.env.FARMRX_SEASON_OWNER_PASSWORD
   if (!password) throw new Error('Missing synthetic local Harvest Ridge password.')
-  await page.goto('/login')
+  await page.goto('/fields')
   await page.getByLabel('Email address').fill('harvest.owner@farmrx.local.test')
   await page.getByLabel('Password').fill(password)
   await page.getByRole('button', { name: 'Sign in' }).click()

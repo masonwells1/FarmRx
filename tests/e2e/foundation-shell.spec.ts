@@ -1870,13 +1870,15 @@ test('A changed crop year can be detached without deleting the field', async ({ 
   expect(unexpected).toEqual([])
 })
 
-test('A missing cost never overwrites a saved amount or adds a free line', async ({ page, context }) => {
+test('Budget costs reject missing amounts and protect adjacent edits during a save', async ({ page, context }) => {
   await seedSession(context)
   const rows = populatedBudgetRows()
   const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, rows)
   await mockMatrixCapabilityProbe(page)
   const line = rows.budget_cost_lines[0]
   const writes: number[] = []
+  let release!: () => void
+  const saving = new Promise<void>((resolve) => { release = resolve })
   await page.route('**/rest/v1/budget_cost_lines?**', async (route) => {
     const url = new URL(route.request().url())
     if (!url.searchParams.has('id')) return route.fallback()
@@ -1887,6 +1889,8 @@ test('A missing cost never overwrites a saved amount or adds a free line', async
     expect(url.searchParams.get('updated_at')).toBe('eq.' + now)
     line.amount_per_acre = route.request().postDataJSON().amount_per_acre
     writes.push(line.amount_per_acre)
+    if (writes.length === 1) await saving
+    line.label = route.request().postDataJSON().label
     await fulfillJson(route, line)
   })
   await page.goto('/profitability/budgets')
@@ -1901,10 +1905,20 @@ test('A missing cost never overwrites a saved amount or adds a free line', async
   await page.getByLabel('New cost dollars per acre').fill('   ')
   await page.getByRole('button', { name: 'Add cost', exact: true }).click()
   await expect(page.getByText('Enter a cost name and dollars per acre with up to 4 decimal places.')).toBeVisible()
+  const name = page.getByLabel('Seed name', { exact: true })
   await amount.fill('0')
   await amount.blur()
+  try {
+    await expect.poll(() => writes.length).toBe(1)
+    await expect(name).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Add cost', exact: true })).toBeDisabled()
+  } finally { release() }
   await expect(page.locator('.allocation-card .total-bar')).toContainText('$0.00')
-  expect(writes).toEqual([0])
+  await expect(name).toBeEnabled()
+  await name.fill('Corn seed')
+  await name.blur()
+  await expect(page.getByLabel('Corn seed dollars per acre')).toHaveValue('0')
+  expect(writes).toEqual([0, 0])
   expect(unexpected).toEqual([])
 })
 

@@ -803,6 +803,7 @@ tbody tr:nth-child(even) td { background: var(--cream); }
 .profit-matrix .breakeven-cell { border-color: var(--charcoal); box-shadow: inset 0 0 0 2px var(--surface); }
 .profit-matrix .active-cell { outline: 4px solid var(--chrome-green); outline-offset: 1px; }
 .matrix-answer { margin: 0; padding: 16px 20px 20px; border-top: 1px solid var(--hairline); color: var(--charcoal); font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.budget-edits { display: contents; min-width: 0; margin: 0; padding: 0; border: 0; }
 .costs-card .table-scroll { margin: 0; }
 .costs-card table { min-width: 720px; }
 .costs-card td { padding: 8px 12px; }

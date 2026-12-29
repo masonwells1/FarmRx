@@ -1,8 +1,8 @@
 import { expect, test, type Page, type Request } from '@playwright/test'
+import { signInMapleOwner } from './maple-shared'
 import { createSeasonRequestClassifier } from './season-request-classifier'
 import { seasonLoopbackPort } from './season-loopback-port'
 
-const owner = 'maple.owner@farmrx.local.test'
 const ids = { task: '27061000-0000-4000-8000-000000000001', crop: '27030000-0000-4000-8000-000000000001', estimate: '27070000-0000-4000-8000-000000000001', bin: '27073000-0000-4000-8000-000000000001', inbound: '27074000-0000-4000-8000-000000000000', contract: '27071000-0000-4000-8000-000000000001', outbound: '27074000-0000-4000-8000-000000000001', delivery: '27072000-0000-4000-8000-000000000001' }
 type Captured = { url: string; method: string; body: string; headers: Record<string, string>; response?: { status: number; body: string } }
 declare global { interface Window { __mapleSetId(value: string): void } }
@@ -62,14 +62,8 @@ async function fence(page: Page, requests: ReturnType<typeof createSeasonRequest
   return { external, writes }
 }
 async function signIn(page: Page) {
-  const password = process.env.FARMRX_SEASON_OWNER_PASSWORD
-  if (!password) throw new Error('Missing local synthetic Maple owner password.')
-  await page.goto('/login')
-  await page.getByLabel('Email address').fill(owner)
-  await page.getByLabel('Password').fill(password)
-  await page.getByRole('button', { name: 'Sign in' }).click()
-  await expect(page).toHaveURL(/\/fields/)
-  const ready = page.getByRole('link', { name: 'Fields' })
+  await signInMapleOwner(page)
+  const ready = page.getByRole('heading', { name: 'Fields', exact: true })
   const retry = page.getByRole('button', { name: 'Try again' })
   await expect(ready.or(retry)).toBeVisible()
   if (await retry.isVisible()) await retry.click()

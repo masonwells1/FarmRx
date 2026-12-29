@@ -532,7 +532,7 @@ export function ProfitabilityPage() {
         </p>
       )}
       {tabPath === "budgets" && (
-        <>
+        <fieldset className="budget-edits" disabled={receipt === "saving"}>
           <BudgetControls
             workspace={workspace}
             budget={budget}
@@ -566,7 +566,7 @@ export function ProfitabilityPage() {
             draftContext={insuranceDraftContext}
             onSave={(next) => save(budget.id, () => profitabilityRepository.saveBudgetInsurance(budget.id, next, budget.updated_at))}
           />
-        </>
+        </fieldset>
       )}
       {tabPath === "" && (
         <>
@@ -745,7 +745,7 @@ export function ProfitabilityPage() {
         </section>
       )}
       {tabPath === "budgets" && (
-        <>
+        <fieldset className="budget-edits" disabled={receipt === "saving"}>
           <section
             className="profitability-card costs-card"
             aria-labelledby="cost-title"
@@ -896,7 +896,7 @@ export function ProfitabilityPage() {
               save(budget.id, () => profitabilityRepository.deleteAllocation(id))
             }
           />
-        </>
+        </fieldset>
       )}
     </section>
   );

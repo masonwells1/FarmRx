@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
+import { signInMapleOwner } from './maple-shared'
 import { createSeasonRequestClassifier } from './season-request-classifier'
 import { seasonLoopbackPort } from './season-loopback-port'
 
-const ownerEmail = 'maple.owner@farmrx.local.test'
 const fixedInstant = new Date('2027-06-18T08:20:00-05:00')
 const applicationProductId = '27044000-0000-4000-8000-000000000000'
 const applicationId = '27043000-0000-4000-8000-000000000000'
@@ -73,16 +73,9 @@ async function installDeterminismAndFence(page: Page, requests: ReturnType<typeo
   return { external }
 }
 
-async function signIn(page: Page) {
-  const password = process.env.FARMRX_SEASON_OWNER_PASSWORD
-  if (!password) throw new Error('FARMRX_SEASON_OWNER_PASSWORD is required for the local synthetic owner.')
-  await page.goto('/fields'); await page.getByLabel('Email address').fill(ownerEmail); await page.getByLabel('Password').fill(password)
-  await page.getByRole('button', { name: 'Sign in' }).click(); await expect(page).toHaveURL(/\/fields(?:$|\/)/)
-}
-
 test('@june-write records one exact manual Maple application after a read-only Weather check', async ({ page }) => {
   const requests = createSeasonRequestClassifier({ targetMutationRpcs: ['save_inventory_application_bundle'], blockUnexpectedNonReadRequests: true })
-  const network = await installDeterminismAndFence(page, requests); await signIn(page)
+  const network = await installDeterminismAndFence(page, requests); await signInMapleOwner(page)
   await page.getByRole('link', { name: /Weather/ }).click()
   const maple = page.locator('section.weather-card').filter({ hasText: 'Maple East 160' })
   await expect(maple.getByText('Set location to see weather.')).toBeVisible()
@@ -129,7 +122,7 @@ test('@june-write records one exact manual Maple application after a read-only W
 })
 
 test('@june-write-phone shows 90 gallons and completed compliance without writing', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 }); const requests = createSeasonRequestClassifier({ blockUnexpectedNonReadRequests: true }); const network = await installDeterminismAndFence(page, requests); await signIn(page)
+  await page.setViewportSize({ width: 390, height: 844 }); const requests = createSeasonRequestClassifier({ blockUnexpectedNonReadRequests: true }); const network = await installDeterminismAndFence(page, requests); await signInMapleOwner(page)
   await page.getByRole('navigation').getByRole('button', { name: 'More' }).click(); await page.getByRole('link', { name: 'Inventory' }).click(); await page.getByRole('button', { name: 'On hand', exact: true }).click(); await expect(page.getByText('90 gal', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Compliance' }).click(); const record = page.locator('article').filter({ hasText: 'Maple East 160 · 2027-06-18' })
   await expect(record.getByText('Synthetic Herbicide 41 — Maple · 160 acres')).toBeVisible()
