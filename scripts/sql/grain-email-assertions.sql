@@ -79,6 +79,19 @@ begin
     then raise exception 'service role cannot claim email leases'; end if;
   if (select relrowsecurity from pg_catalog.pg_class where oid='public.grain_email_deliveries'::regclass) is not true
     then raise exception 'email delivery ledger does not have RLS enabled'; end if;
+  -- The cutover is migration time, not function deployment. The previous
+  -- scheduler already records fired_at. A later sweep can read that transition.
+  update public.alert_rule_states set fired_at='2030-09-30 23:59:59+00'
+    where rule_id='00000000-0000-4000-8000-00000000ea21';
+  if exists(select 1 from public.grain_email_candidates(null,'marketing_price_target',null,v_now))
+    then raise exception 'pre-migration marketing activity was replayed'; end if;
+  update public.alert_rule_states set fired_at='2030-10-01 00:00:01+00'
+    where rule_id='00000000-0000-4000-8000-00000000ea21';
+  if not exists(select 1 from public.grain_email_candidates(null,'marketing_price_target',null,v_now)
+    where source_id='00000000-0000-4000-8000-00000000ea21')
+    then raise exception 'a transition after migration but before function deployment was lost'; end if;
+  update public.alert_rule_states set fired_at=v_now
+    where rule_id='00000000-0000-4000-8000-00000000ea21';
   if not exists(select 1 from public.grain_email_candidates('00000000-0000-4000-8000-00000000ea10',null,null,v_now)
     where kind='target_deadline' and source_id='00000000-0000-4000-8000-00000000ea20'
       and event_key='deadline:00000000-0000-4000-8000-00000000ea20:'||v_today::text||':due')
