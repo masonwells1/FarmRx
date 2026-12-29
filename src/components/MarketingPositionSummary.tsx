@@ -1,14 +1,14 @@
-import type { CurrentMarketingPosition } from '../data/currentMarketingPosition'
-import '../currentMarketingPosition.css'
+import { useState } from 'react'
+import { profitAtBid, type CurrentMarketingPosition } from '../data/currentMarketingPosition'
 
 const whole = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const dollarsPerBu = (value: number | null) => value === null ? '—' : money.format(value) + '/bu'
 
-/** A compact position summary shared by the saved marketing budget and plan builder. */
-export function MarketingPositionSummary({ position, compact = false }: { position: CurrentMarketingPosition | null; compact?: boolean }) {
-  if (!position) return <aside className="marketing-position-summary" aria-label="Current marketing position"><p>Choose a costed budget and add the current production estimate in Grain to see the remaining price targets.</p></aside>
-
+export function MarketingPositionSummary({ position }: { position: CurrentMarketingPosition }) {
+  const [bidText, setBidText] = useState('')
+  const bid = /^(?:\d+\.?\d*|\.\d+)$/.test(bidText) && (bidText.split('.')[1]?.length ?? 0) <= 4 && Number(bidText) <= 999999 ? Number(bidText) : null
+  const example = bid === null || !position.unpricedBushels ? null : profitAtBid(position, bid)
   const mismatch = Math.abs(position.estimatedYieldPerAcre - position.budgetYieldPerAcre) >= 0.005
   return <aside className="marketing-position-summary" aria-label="Current marketing position">
     <p className="marketing-position-summary-heading">{position.actual ? 'Actual crop' : 'Current crop estimate'} · {whole.format(position.productionBushels)} bu on {whole.format(position.acres)} acres</p>
@@ -18,8 +18,19 @@ export function MarketingPositionSummary({ position, compact = false }: { positi
       <div><dt>Unpriced</dt><dd>{whole.format(position.unpricedBushels)} bu</dd></div>
     </dl>
     {mismatch && <p className="marketing-position-warning">Budget yield is {whole.format(position.budgetYieldPerAcre)} bu/ac. Grain currently uses {whole.format(position.estimatedYieldPerAcre)} bu/ac. The remaining targets use current production.</p>}
-    {!mismatch && <p className="marketing-position-note">Budget goal bid at {whole.format(position.budgetYieldPerAcre)} bu/ac · {dollarsPerBu(position.budgetGoalBid)}</p>}
+    {(mismatch || position.pricedBushels > 0) && <p className="marketing-position-note">Budget goal bid at {whole.format(position.budgetYieldPerAcre)} bu/ac · {dollarsPerBu(position.budgetGoalBid)}</p>}
     {position.shortfallBushels > 0 && <p role="alert">Commitments are {whole.format(position.shortfallBushels)} bu over production. Review the sales before using these prices.</p>}
-    {!compact && !position.shortfallBushels && position.projectedProfitPerAcre !== null && <p className="marketing-position-note">At the budget's {money.format(position.expectedBudgetPrice)}/bu net price, estimated profit is {money.format(position.projectedProfitPerAcre)}/ac ({money.format(position.projectedProfitTotal ?? 0)} total). Includes priced sales, recorded fees and settlement deductions.</p>}
+    {!position.shortfallBushels && position.projectedProfitPerAcre !== null && position.projectedProfitTotal !== null && <>
+      {position.unpricedBushels > 0 && <label className="position-bid">Local bid for unpriced grain ($/bu)
+        <input inputMode="decimal" value={bidText} placeholder={position.budgetBid.toFixed(2)}
+          onChange={e => setBidText(e.target.value)} />
+      </label>}
+      {position.unpricedBushels > 0 && bidText && bid === null ? <p role="alert">Enter a bid from $0 to $999,999 with up to four decimals.</p> :
+        <p className="marketing-position-note" aria-live="polite">
+          {!position.unpricedBushels ? 'All grain priced' : example ? 'At your ' + money.format(Number(bidText)) + '/bu bid' : 'At the budget’s ' + money.format(position.expectedBudgetPrice) + '/bu net price'}
+          {' · '}<strong>{money.format(example?.perAcre ?? position.projectedProfitPerAcre)}/ac ({money.format(example?.total ?? position.projectedProfitTotal)} total)</strong>.
+          {' '}Includes priced sales, fees and settlement deductions.
+        </p>}
+    </>}
   </aside>
 }

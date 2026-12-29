@@ -84,7 +84,7 @@ export interface GrainSettlementPayment { id: string; farm_id: string; grain_set
 export interface GrainContractDelivery { id: string; farm_id: string; grain_contract_id: string; bushels: number; delivered_on: string; note: string | null; created_at: string; allow_overdelivery?: boolean; /** LD-2: set when a saved load recorded this delivery as a confirmed effect. */ grain_load_id?: string | null }
 export type GrainContractAttachmentState = 'uploading' | 'ready' | 'removing'
 export interface GrainContractAttachment { id: string; farm_id: string; grain_contract_id: string; object_path: string; file_name: string; content_type: 'application/pdf' | 'image/jpeg' | 'image/png'; size_bytes: number; upload_state: GrainContractAttachmentState; created_at: string }
-export interface GrainCapabilities { grain_email?: boolean; grain_email_owner_id?: string | null; bin_movements: boolean; contract_price_finalization: boolean; contract_deliveries: boolean; /** False until the slice-3 tables exist on the live database; the screens then keep their session-only behavior. */ persisted_settings?: boolean;
+export interface GrainCapabilities { grain_email?: boolean; grain_email_owner_id?: string | null; bin_movements: boolean; contract_price_finalization: boolean; contract_deliveries: boolean; /** False until the slice-3 tables exist on the live database; the screens then keep their session-only behavior. */ persisted_settings?: boolean; marketing_plan_settings?: boolean;
   /** GL-2: false until the live database carries the crop-year eligibility rule. A merge deploys this
    * client to production on its own, while applying the migration is a separate owner action, so the
    * two are guaranteed to be out of step for a while. In that window the browser and the sweep judge a
@@ -243,6 +243,7 @@ export interface GrainAlertSettings {
 }
 /** The farmer's own planning limit for one crop-year position; null means no limit set. Never an insurance guarantee. */
 export interface GrainSaleLimit extends PositionScope { id: string; sale_limit_bushels: number | null; created_at: string; updated_at: string }
+export interface MarketingPlanSettings extends PositionScope { id: string; harvest_month: number | null; pre_harvest_limit_pct: number | null; storage_capacity_bushels: number | null; cash_needed_by: string | null; cash_need_amount: number | null; timing_by_month: Record<string, { delivery_month: string; payment_date: string | null }>; created_at: string; updated_at: string }
 export type GrainCarryMode = 'monthly' | 'flat'
 export interface GrainCarrySettings { farm_id: string; mode: GrainCarryMode; monthly_rate_cents_per_bu_month: number; flat_rate_per_bu: number; interest_rate_pct: number; trucking_per_bu: number; updated_at: string }
 export interface GrainCarryGridRow { market_price: number | null; basis: number | null }
@@ -815,7 +816,7 @@ export function loadHarvestComparison(
   }
 }
 
-export interface GrainData { production_estimates: ProductionEstimate[]; grain_contracts: GrainContract[]; grain_contract_attachments?: GrainContractAttachment[]; grain_contract_deliveries: GrainContractDelivery[]; grain_loads: GrainLoad[]; grain_settlements?: GrainSettlement[]; grain_settlement_payments?: GrainSettlementPayment[]; marketing_plan_targets: MarketingPlanTarget[]; insurance_units: InsuranceUnit[]; grain_bins: GrainBin[]; bin_inventory: BinInventory[]; bin_transactions: BinTransaction[]; cash_bids: CashBid[]; usda_report_dates: UsdaReportDate[]; usda_market_reports: UsdaMarketReport[]; marketing_alert_rules: MarketingAlertRule[]; firm_offers: FirmOffer[]; grain_alert_settings: GrainAlertSettings | null; grain_sale_limits: GrainSaleLimit[]; grain_carry_settings: GrainCarrySettings | null; grain_carry_grids: GrainCarryGrid[]; capabilities?: GrainCapabilities }
+export interface GrainData { production_estimates: ProductionEstimate[]; grain_contracts: GrainContract[]; grain_contract_attachments?: GrainContractAttachment[]; grain_contract_deliveries: GrainContractDelivery[]; grain_loads: GrainLoad[]; grain_settlements?: GrainSettlement[]; grain_settlement_payments?: GrainSettlementPayment[]; marketing_plan_targets: MarketingPlanTarget[]; marketing_plan_settings?: MarketingPlanSettings[]; insurance_units: InsuranceUnit[]; grain_bins: GrainBin[]; bin_inventory: BinInventory[]; bin_transactions: BinTransaction[]; cash_bids: CashBid[]; usda_report_dates: UsdaReportDate[]; usda_market_reports: UsdaMarketReport[]; marketing_alert_rules: MarketingAlertRule[]; firm_offers: FirmOffer[]; grain_alert_settings: GrainAlertSettings | null; grain_sale_limits: GrainSaleLimit[]; grain_carry_settings: GrainCarrySettings | null; grain_carry_grids: GrainCarryGrid[]; capabilities?: GrainCapabilities }
 export interface GrainWorkspace extends GrainData { fields: FieldsData }
 export interface GrainRepository {
   getData(): Promise<GrainWorkspace>
@@ -876,6 +877,7 @@ export interface GrainRepository {
   saveGrainAlertSettings(settings: GrainAlertSettings): Promise<void>
   /** These three return the saved row so the screen can adopt the server's updated_at without a full workspace reload. */
   saveGrainSaleLimit(limit: GrainSaleLimit): Promise<GrainSaleLimit>
+  saveMarketingPlanSettings(scope: PositionScope, settings: Omit<MarketingPlanSettings, keyof PositionScope | 'id' | 'created_at' | 'updated_at'>, expectedUpdatedAt: string | null): Promise<MarketingPlanSettings>
   saveGrainCarrySettings(settings: GrainCarrySettings): Promise<GrainCarrySettings>
   saveGrainCarryGrid(grid: GrainCarryGrid): Promise<GrainCarryGrid>
 }

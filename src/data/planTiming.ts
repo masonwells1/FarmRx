@@ -1,0 +1,57 @@
+import type { GrainWorkspace, MarketingPlanSettings, PositionScope } from './grain'
+import { planShare } from './cropTargets'
+import { settlementSummary } from './settlementSummary'
+
+import type { MarketingPlanSettingValues as PlanChecks } from './marketingPlanSettings'
+
+export function planChecks(row?: MarketingPlanSettings): PlanChecks {
+  return {
+    harvest_month: row?.harvest_month ?? null,
+    pre_harvest_limit_pct: row?.pre_harvest_limit_pct ?? null,
+    storage_capacity_bushels: row?.storage_capacity_bushels ?? null,
+    cash_needed_by: row?.cash_needed_by ?? null,
+    cash_need_amount: row?.cash_need_amount ?? null,
+    timing_by_month: row?.timing_by_month ?? {},
+  }
+}
+
+export function earliestDelivery(pricingMonth: string, harvest: string) {
+  return harvest > pricingMonth ? harvest : pricingMonth
+}
+
+export function timingError(checks: PlanChecks, harvest: string) {
+  for (const [month, timing] of Object.entries(checks.timing_by_month)) {
+    if (!timing.delivery_month || timing.delivery_month < earliestDelivery(month, harvest)) {
+      return 'For ' + month.slice(0, 7) + ', choose delivery in or after both pricing and harvest.'
+    }
+    if (timing.payment_date && timing.payment_date < timing.delivery_month) {
+      return 'For ' + month.slice(0, 7) + ', choose a payment date in or after the delivery month.'
+    }
+  }
+  return ''
+}
+
+type Scheduled = { targetMonth: string; percent: number; price: number | null }
+
+export function forecastTiming(checks: PlanChecks, harvest: string, months: Scheduled[], bushels: number, delivery: number) {
+  const by = checks.cash_needed_by
+  const timing = checks.timing_by_month
+  const byHarvest = months.filter(m => timing[m.targetMonth]?.delivery_month && timing[m.targetMonth].delivery_month <= harvest)
+  const deliveredPercent = byHarvest.reduce((n, row) => n + row.percent, 0)
+  const due = months.filter(m => {
+    const date = timing[m.targetMonth]?.payment_date
+    return date && by && date <= by
+  })
+  // A pricing target alone is neither a delivery nor a receipt. Never add these
+  // scenarios to payments received, which can already relate to the same crop.
+  return {
+    storage: harvest && bushels > 0 ? Math.max(0, bushels * (100 - deliveredPercent) / 100) : null,
+    potential: harvest && by && bushels > 0 ? planShare(bushels, 1, 0, delivery, due)?.netProceeds ?? null : null,
+  }
+}
+
+export function receivedBy(workspace: GrainWorkspace, scope: PositionScope, by: string) {
+  if (!by || !workspace.capabilities?.grain_settlements) return null
+  const payments = workspace.grain_settlement_payments?.filter(payment => payment.paid_on <= by)
+  return settlementSummary({ ...workspace, grain_settlement_payments: payments }, scope, by).paidCents
+}

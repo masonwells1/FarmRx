@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import type { GrainWorkspace, PositionScope } from './grain'
 import type { BudgetCostLine, CropBudget } from './profitability'
-import { calculateCurrentMarketingPosition } from './currentMarketingPosition'
+import { calculateCurrentMarketingPosition, profitAtBid } from './currentMarketingPosition'
 
 const scope: PositionScope = { farm_id: 'farm', crop_year: 2027, commodity_id: 'corn_yellow', operating_entity_id: null, enterprise_label: null }
 const budget = {
@@ -46,6 +46,9 @@ assert.equal(sold.committedBushels, 40_000)
 assert.equal(sold.unpricedBushels, 160_000)
 assert.equal(sold.breakevenBid, 4.77)
 assert.equal(sold.goalBid, 5.08)
+assert.deepEqual(profitAtBid(sold, 4.75), { perAcre: -2, total: -2000 })
+assert.deepEqual(profitAtBid(sold, 5.08), { perAcre: 50.8, total: 50800 })
+assert.equal(profitAtBid(sold, -4), null)
 assert.equal(sold.projectedProfitPerAcre, -2)
 assert.equal(sold.projectedProfitTotal, -2_000)
 

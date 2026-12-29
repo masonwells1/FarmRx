@@ -14,6 +14,8 @@
 .marketing-position-summary dt { color: var(--matte-gray); font-size: 13px; }
 .marketing-position-summary dd { margin: 0; font-size: clamp(20px, 2.4vw, 27px); font-weight: 750; overflow-wrap: anywhere; }
 .marketing-position-note { color: var(--matte-gray); font-size: 14px; }
+.marketing-position-summary .position-bid { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
+.marketing-position-summary .position-bid input { max-width: 8rem; border: 1px solid var(--border, #c3cfc9); border-radius: 8px; background: white; padding: 8px 10px; }
 .marketing-position-warning { font-weight: 650; }
 @media (max-width: 600px) {
   .marketing-position-summary dl { gap: 4px 8px; }

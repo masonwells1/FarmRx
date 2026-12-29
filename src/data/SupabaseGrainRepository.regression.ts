@@ -13,13 +13,15 @@ import { isMarsBid, knownCounterparties, latestBasis, marsBidLabel } from './bas
 import { farmerError } from '../lib/farmerErrors'
 import { isTransportFailure } from './QueuedFieldsRepository'
 import { PRE_BASELINE_BIN_MOVEMENT_MESSAGE } from './binLedger'
+import { sameScope } from './grain'
 import { deriveBinOnHand } from './binLedger'
 import { FILLED_OFFER_DELETE_MESSAGE } from './firmOffers'
 import { CONTRACT_REPAIR_PENDING, contractCorrectionDiff, contractIsCorrectable, LOAD_RECORD_PENDING, validateContractCorrectionReason } from './grain'
 import { readFileSync } from 'node:fs'
 import type { FieldsRepository } from './fields'
 import type { FarmOperationContext } from './farmOperationContext'
-import type { BinTransaction, CashBid, FirmOffer, GrainAlertSettings, GrainBin, GrainCarryGrid, GrainCarrySettings, GrainContract, GrainContractDelivery, GrainLoadDraft, GrainSaleLimit, GrainWorkspace, MarketingAlertRule, MarketingPlanTarget, ProductionEstimate } from './grain'
+import type { BinTransaction, CashBid, FirmOffer, GrainAlertSettings, GrainBin, GrainCarryGrid, GrainCarrySettings, GrainContract, GrainContractDelivery, GrainLoadDraft, GrainSaleLimit, GrainWorkspace, MarketingAlertRule, MarketingPlanSettings, MarketingPlanTarget, PositionScope, ProductionEstimate } from './grain'
+import { validateMarketingPlanSettings, type MarketingPlanSettingValues } from './marketingPlanSettings'
 import type { StorageLike } from './writeQueue'
 import { resetFarmGrantFromLive } from './farmRevocationFence'
 
@@ -71,6 +73,14 @@ class FakeGateway implements GrainDataGateway {
   async updateProductionActual(farmId: string, id: string, actualBushels: number, expectedUpdatedAt: string) { this.guard(); this.productionActualInputs.push({ farmId, id, actualBushels, expectedUpdatedAt }); await this.beforeProductionActual?.(); const current = this.state.bundle.production_estimates.find((item) => item && typeof item === 'object' && (item as { id?: unknown }).id === id) as ProductionEstimate | undefined; if (!current) throw new Error('missing production estimate'); const saved = { ...current, actual_bushels: actualBushels, drives_math: 'actual' as const, updated_at: stamp }; this.state.bundle.production_estimates = this.state.bundle.production_estimates.map((item) => item && typeof item === 'object' && (item as { id?: unknown }).id === id ? saved : item); this.afterOnlineMutation?.(); return structuredClone(saved) }
   async upsertContract(_farm: string, row: GrainContract) { this.guard(); this.contractInputs.push(structuredClone(row)); await this.beforeContract?.(); this.state.bundle.grain_contracts = this.state.bundle.grain_contracts.some((item) => item && typeof item === 'object' && (item as { id?: unknown }).id === row.id) ? this.state.bundle.grain_contracts.map((item) => item && typeof item === 'object' && (item as { id?: unknown }).id === row.id ? structuredClone(row) : item) : [...this.state.bundle.grain_contracts, structuredClone(row)]; if (this.throwAfterContractPersist) { this.afterContractPersist?.(); throw new TypeError('lost contract response') }; const response = structuredClone(row); return this.mutate.contract ? this.mutate.contract(response) : response }
   async replaceMarketingPlan(input: ReplaceMarketingPlanInput) { this.guard(); this.planInputs.push(structuredClone(input)); const response = structuredClone(input.targets); return this.mutate.plan ? this.mutate.plan(response) : response }
+  async saveMarketingPlanSettings(input: { farmId: string; scope: PositionScope; settings: MarketingPlanSettingValues; expectedUpdatedAt: string | null }) {
+    this.guard()
+    const current = (this.state.bundle.marketing_plan_settings ?? []).find(item => item && typeof item === 'object' && sameScope(item as PositionScope, { ...input.scope, farm_id: input.farmId })) as MarketingPlanSettings | undefined
+    if ((current?.updated_at ?? null) !== input.expectedUpdatedAt) throw new Error('MARKETING_PLAN_SETTINGS_CHANGED')
+    const saved: MarketingPlanSettings = { ...input.scope, farm_id: input.farmId, ...structuredClone(input.settings), id: current?.id ?? uid(900), created_at: current?.created_at ?? stamp, updated_at: '2026-07-11T00:00:01.000Z' }
+    this.state.bundle.marketing_plan_settings = [...(this.state.bundle.marketing_plan_settings ?? []).filter(item => !item || typeof item !== 'object' || !sameScope(item as PositionScope, saved)), saved]
+    return structuredClone(saved)
+  }
   async appendMarketingPlan(input: ReplaceMarketingPlanInput) { this.guard(); this.planInputs.push(structuredClone(input)); const response = structuredClone(input.targets); return this.mutate.plan ? this.mutate.plan(response) : response }
   async upsertCashBid(_farm: string, row: CashBid) { this.guard(); this.bidInputs.push(structuredClone(row)); const response = structuredClone(row); return this.mutate.bid ? this.mutate.bid(response) : response }
   async upsertMarketingAlertRule(_farm: string, row: MarketingAlertRule) { this.guard(); return structuredClone(row) }
@@ -133,6 +143,23 @@ async function run() {
   await rejects(() => repo.saveContract({ ...data.grain_contracts[0], cash_price: null }), 'Invalid contract shape was accepted.')
   { const sent = gateway.contractInputs.length; await rejects(() => repo.saveContract({ ...data.grain_contracts[0], enterprise_label: 'x'.repeat(161) }), 'An over-long enterprise label was accepted.'); await rejects(() => repo.saveContract({ ...data.grain_contracts[0], enterprise_label: '   ' }), 'A blank enterprise label was accepted.'); assert(gateway.contractInputs.length === sent, 'An enterprise label the column refuses reached the server.') }
   const changed: MarketingPlanTarget = { ...data.marketing_plan_targets[0], target_pct_of_production: 25 }; await repo.saveMarketingPlanTarget(changed); assert(gateway.planInputs.at(-1)?.targets.length === 1 && gateway.planInputs.at(-1)?.targets[0].id === changed.id, 'Single target edit did not become a complete scoped plan.')
+  {
+    const values: MarketingPlanSettingValues = { harvest_month: 10, pre_harvest_limit_pct: 20, storage_capacity_bushels: 10.12, cash_needed_by: '2027-03-15', cash_need_amount: null, timing_by_month: { '2025-06-01': { delivery_month: '2026-10-01', payment_date: null } } }
+    assert(validateMarketingPlanSettings(values, 2026).length === 0, 'A valid cash cutoff without amount and delivery without a payment date must pass.')
+    assert(validateMarketingPlanSettings({ ...values, cash_needed_by: null, cash_need_amount: 100 }, 2026).length > 0, 'A cash amount without a date must fail.')
+    assert(validateMarketingPlanSettings({ ...values, timing_by_month: { '2027-06-01': { delivery_month: '2026-10-01', payment_date: null } } }, 2026).length > 0, 'Delivery before the pricing month must fail.')
+    assert(validateMarketingPlanSettings({ ...values, timing_by_month: { '2026-06-01': { delivery_month: '2026-09-01', payment_date: '2026-08-31' } } }, 2026).length > 0, 'Payment before delivery must fail.')
+    const saved = await repo.saveMarketingPlanSettings(data.marketing_plan_targets[0], values, null)
+    assert(saved.harvest_month === 10 && saved.storage_capacity_bushels === 10.12 && saved.timing_by_month['2025-06-01']?.delivery_month === '2026-10-01', 'Scoped marketing settings must round-trip through the repository.')
+    const reloaded = await repo.getData()
+    assert(reloaded.marketing_plan_settings?.length === 1 && reloaded.marketing_plan_settings[0].id === saved.id, 'Marketing settings must survive workspace reload.')
+    await rejects(() => repo.saveMarketingPlanSettings(data.marketing_plan_targets[0], values, null), 'A stale insert must not overwrite existing marketing settings.')
+    await rejects(() => repo.saveMarketingPlanSettings({ ...saved, farm_id: uid(999) }, values, saved.updated_at), 'Another farm must not have its plan rebound to this one.')
+    const persistedSettings = gateway.state.bundle.marketing_plan_settings!
+    gateway.state.bundle.marketing_plan_settings = [{ ...saved, farm_id: uid(999) }]
+    await rejects(() => repo.getData(), 'Cross-farm marketing settings must be rejected.')
+    gateway.state.bundle.marketing_plan_settings = persistedSettings
+  }
   const appended: MarketingPlanTarget = { ...data.marketing_plan_targets[0], id: uid(666), target_month: '2026-11-01', target_pct_of_production: 10 }; await repo.appendMarketingPlanTargets(data.marketing_plan_targets[0], [appended]); assert(gateway.planInputs.at(-1)?.targets[0].id === appended.id, 'Append marketing targets must send only new rows through the additive gateway.')
   const beforeMismatch = gateway.planInputs.length
   await rejects(() => repo.appendMarketingPlanTargets(changed, [{ ...appended, crop_year: changed.crop_year + 1 }]), 'A target for another crop year was accepted.')

@@ -2,10 +2,11 @@ import { settlementGross } from './settlementSummary'
 import { amendPreview, type Amendment } from './grainAmendments'
 import type { FieldsRepository } from './fields'
 import { isLotMovementSuperseded } from './committedFree'
-import type { BinTransaction, BinTransactionDirection, CashBid, FirmOffer, GrainAlertSettings, GrainBin, GrainCarryGrid, GrainCarrySettings, GrainContract, GrainContractAttachment, GrainContractCorrection, GrainContractDelivery, GrainData, GrainLoad, GrainLoadDraft, GrainRepository, GrainSaleLimit, GrainWorkspace, LoadVoidBlocker, LoadVoidResult, MarketingAlertRule, MarketingPlanTarget, PositionScope, ProductionEstimate, UsdaMarketReport, UsdaReportDate } from './grain'
+import type { BinTransaction, BinTransactionDirection, CashBid, FirmOffer, GrainAlertSettings, GrainBin, GrainCarryGrid, GrainCarrySettings, GrainContract, GrainContractAttachment, GrainContractCorrection, GrainContractDelivery, GrainData, GrainLoad, GrainLoadDraft, GrainRepository, GrainSaleLimit, GrainWorkspace, LoadVoidBlocker, LoadVoidResult, MarketingAlertRule, MarketingPlanSettings, MarketingPlanTarget, PositionScope, ProductionEstimate, UsdaMarketReport, UsdaReportDate } from './grain'
 import { normalizeGrainCarryGrid, normalizeGrainCarrySettings, normalizeGrainSaleLimit, validateGrainCarryGrid, validateGrainCarrySettings, validateGrainSaleLimit } from './grainSettings'
 import { contractIsCorrectable, typedAmount, contractIsDeletable, enterpriseLabelFits, isCalendarDate, MARKETING_PLAN_PERCENT_TOLERANCE, validateTarget, loadEffectsAvailable, loadLotFor, lotsSaveResolvesAgainst, recordedBinLots, sameScope, scopeOf, validateAssignedCropYear, validateContractCorrectionReason, validateGrainContract, validateGrainLoad, validateGrainLoadShape, validateLoadVoidReason } from './grain'
 import { validateAlertEmails, validateMarketingAlertRule } from './marketingAlerts'
+import { validateMarketingPlanSettings, type MarketingPlanSettingValues } from './marketingPlanSettings'
 import { farmCalendarDate } from './farmDates'
 import { FILLED_OFFER_DELETE_MESSAGE, validateFirmOffer } from './firmOffers'
 import { DELETE_PERMISSION_MESSAGE } from './saveDurability'
@@ -654,6 +655,16 @@ export class MockGrainRepository implements GrainRepository {
     const existing = workspace.grain_sale_limits.find((row) => row.id === limit.id)
     const saved = existing ? { ...limit, created_at: existing.created_at, updated_at: now() } : { ...limit, created_at: now(), updated_at: now() }
     persist({ ...grainSlice(workspace), grain_sale_limits: existing ? workspace.grain_sale_limits.map((row) => row.id === existing.id ? saved : row) : [...workspace.grain_sale_limits, saved] })
+    return saved
+  }
+  async saveMarketingPlanSettings(scope: PositionScope, settings: MarketingPlanSettingValues, expectedUpdatedAt: string | null): Promise<MarketingPlanSettings> {
+    const workspace = await load(this.fieldsRepository)
+    const bound = { ...scope, farm_id: workspace.fields.farm.id }
+    if (scope.farm_id !== bound.farm_id || !knownScope(workspace, bound) || validateMarketingPlanSettings(settings, bound.crop_year).length) throw new Error(INVALID_GRAIN_DATA)
+    const existing = (workspace.marketing_plan_settings ?? []).find(row => sameScope(row, bound))
+    if ((existing?.updated_at ?? null) !== expectedUpdatedAt) throw new Error('MARKETING_PLAN_SETTINGS_CHANGED')
+    const saved: MarketingPlanSettings = { ...bound, ...settings, id: existing?.id ?? createGrainId(), created_at: existing?.created_at ?? now(), updated_at: now() }
+    persist({ ...grainSlice(workspace), marketing_plan_settings: [...(workspace.marketing_plan_settings ?? []).filter(row => !sameScope(row, bound)), saved] })
     return saved
   }
   async saveGrainCarrySettings(value: GrainCarrySettings) { const settings = normalizeGrainCarrySettings(value); if (validateGrainCarrySettings(settings).length) throw new Error('Storage costs and rates must be zero or more.'); const workspace = await load(this.fieldsRepository); const saved = { ...settings, updated_at: now() }; persist({ ...grainSlice(workspace), grain_carry_settings: saved }); return saved }

@@ -107,6 +107,66 @@ begin
     raise exception 'An existing target changed or a rejected addition persisted';
   end if;
 end $append_test$;
+do $settings_test$
+declare
+  farm constant uuid := '00000000-0000-4000-8000-000000000010';
+  other_farm constant uuid := '00000000-0000-4000-8000-000000000020';
+  saved public.marketing_plan_settings%rowtype;
+  timing jsonb := '{"2027-05-01":{"delivery_month":"2027-10-01","payment_date":null}}'::jsonb;
+begin
+  select * into saved from public.save_marketing_plan_settings(
+    farm,2027,'corn_yellow',null,null,10,30,80000,'2027-03-01',null,timing,null);
+  if saved.harvest_month <> 10 or saved.pre_harvest_limit_pct <> 30
+    or saved.storage_capacity_bushels <> 80000 or saved.cash_needed_by <> '2027-03-01'
+    or saved.cash_need_amount is not null or saved.timing_by_month <> timing then
+    raise exception 'Marketing settings did not save as submitted';
+  end if;
+  select * into saved from public.save_marketing_plan_settings(
+    farm,2027,'corn_yellow',null,null,10,35,80000,'2027-03-01',25000,timing,saved.updated_at);
+  if saved.pre_harvest_limit_pct <> 35 or saved.cash_need_amount <> 25000 then
+    raise exception 'Marketing settings update did not persist';
+  end if;
+  begin
+    perform public.save_marketing_plan_settings(
+      farm,2027,'corn_yellow',null,null,10,35,80000,'2027-03-01',25000,timing,null);
+    raise exception 'Stale marketing settings insert was accepted';
+  exception when others then
+    if position('MARKETING_PLAN_SETTINGS_CHANGED' in sqlerrm)=0 then raise; end if;
+  end;
+  begin
+    perform public.save_marketing_plan_settings(
+      farm,2027,'corn_yellow',null,null,10,35,80000,null,25000,timing,saved.updated_at);
+    raise exception 'Cash amount without a date was accepted';
+  exception when others then
+    if position('marketing plan settings are invalid' in sqlerrm)=0 then raise; end if;
+  end;
+  begin
+    perform public.save_marketing_plan_settings(
+      farm,2027,'corn_yellow',null,null,10,35,80000,'2027-03-01',null,
+      '{"2027-05-01":{"delivery_month":"2027-09-01","payment_date":null}}'::jsonb,saved.updated_at);
+    raise exception 'Delivery before harvest was accepted';
+  exception when others then
+    if position('delivery must be on or after pricing and harvest' in sqlerrm)=0 then raise; end if;
+  end;
+  begin
+    perform public.save_marketing_plan_settings(
+      farm,2027,'corn_yellow',null,null,10,35,80000,'2027-03-01',null,
+      '{"2027-05-01":{"delivery_month":"2027-10-01","payment_date":"2027-09-30"}}'::jsonb,saved.updated_at);
+    raise exception 'Payment before delivery was accepted';
+  exception when others then
+    if position('payment must be on or after delivery' in sqlerrm)=0 then raise; end if;
+  end;
+  begin
+    perform public.save_marketing_plan_settings(
+      other_farm,2027,'corn_yellow',null,null,10,35,80000,'2027-03-01',null,timing,null);
+    raise exception 'Another farm marketing settings write was accepted';
+  exception when others then
+    if position('do not have permission' in sqlerrm)=0 then raise; end if;
+  end;
+  if (select count(*) from public.marketing_plan_settings where farm_id=farm) <> 1 then
+    raise exception 'Rejected marketing settings created extra rows';
+  end if;
+end $settings_test$;
 reset role;
 do $$ begin if (select marketing_active from public.crop_budgets where id='00000000-0000-4000-8000-000000000200') then raise exception 'cross-farm request modified another farmer budget'; end if; end $$;
 '@ | docker exec -i $name psql -q -v ON_ERROR_STOP=1 -U postgres -d farmrx_disposable

@@ -66,6 +66,7 @@ import {
   dollarsFromCents,
   fertilizerCostPerAcreCents,
   isIncompleteBudget,
+  hasBundledNonLandCosts,
   missingPresetCostLines,
   pendingPresetLines,
   seedCostPerAcreCents,
@@ -514,6 +515,7 @@ export function ProfitabilityPage() {
   const costs = workspace.cost_lines.filter(
     (line) => line.budget_id === budget.id,
   ).map((line) => line.university_default_amount == null && browserBadges[line.id] !== undefined ? { ...line, university_default_amount: browserBadges[line.id] } : line);
+  const bundled = hasBundledNonLandCosts(costs);
   const hasPurdueStartingLines = costs.some((line) => line.name.includes("[Purdue 2027]"));
   const hasIllinoisStartingLines = costs.some((line) => line.name.includes("[U of I 2027]"));
   const costsPerAcre = totalCostPerAcre(costs);
@@ -884,6 +886,7 @@ export function ProfitabilityPage() {
                 />
               </table>
             </div>
+            {bundled && <p className="university-note">The published non-land total already covers inputs and equipment. Keep it for a quick budget, or remove the published line above to enter your own costs. Keep rent separate.</p>}
             <div className="cost-add-row" onInput={() => setInvalidNewCost(false)}>
               <input
                 aria-label="New cost name"
@@ -921,6 +924,7 @@ export function ProfitabilityPage() {
               <button
                 className="secondary-action"
                 type="button"
+                disabled={bundled && newCost.category !== "land"}
                 onClick={() => {
                   const amount = budgetDecimal(newCost.amount, 14, 4);
                   if (!newCost.name.trim() || !Number.isFinite(amount)) {
@@ -951,7 +955,7 @@ export function ProfitabilityPage() {
                 </p>
               )}
             </div>
-            <BudgetInputCostBuilder
+            {!bundled && <><BudgetInputCostBuilder
               key={budget.id}
               budgetId={budget.id}
               onAdd={(line) => save(budget.id, () => profitabilityRepository.saveCostLine(line))}
@@ -963,7 +967,7 @@ export function ProfitabilityPage() {
               budgetAcres={selectedAcres}
               onSaved={refresh}
               onError={setError}
-            />
+            /></>}
             <div className="total-bar">
               <span>Total cost / acre</span>
               <strong>{money.format(costsPerAcre)}</strong>
@@ -975,7 +979,7 @@ export function ProfitabilityPage() {
                 {hasPurdueStartingLines ? <>{PURDUE_2027_SOURCE_NOTE} <a href={PURDUE_2027_SOURCE_URL} target="_blank" rel="noreferrer">Read Purdue source</a></> : hasIllinoisStartingLines ? <>{ILLINOIS_2027_SOURCE_NOTE} <a href={ILLINOIS_2027_SOURCE_URL} target="_blank" rel="noreferrer">Read U of I source</a></> : FARMDOC_SOURCE_NOTE}
               </p>
             )}
-            <CoachNudge
+            {!bundled && <CoachNudge
               budget={budget}
               costs={costs}
               cropKind={cropKind}
@@ -986,7 +990,7 @@ export function ProfitabilityPage() {
                     await profitabilityRepository.saveCostLine(line);
                 })
               }
-            />
+            />}
           </section>
           <FieldAllocation
             key={budget.id}
@@ -3051,7 +3055,6 @@ function CoachNudge({
         .map((category) => farmdocTypicalLine(cropKind, category))
         .filter((line): line is NonNullable<typeof line> => line !== null)
     : [];
-  const bundled = costs.some(line => /published non-land costs/i.test(line.name));
   const dismiss = () => {
     const next = [...dismissed, budget.id];
     setDismissed(next);
@@ -3064,8 +3067,8 @@ function CoachNudge({
   return (
     <div className="allocation-nudge coach-nudge">
       <p>
-        {bundled ? 'This estimate already includes non-land costs. Remove the bundled line and enter your own itemized costs before adding more cost lines.' : 'What am I forgetting? Full budgets usually also have:'}{" "}
-        {!bundled && suggestions.length > 0
+        What am I forgetting? Full budgets usually also have:{" "}
+        {suggestions.length > 0
           ? suggestions
               .map((line) => `${line.name} (~$${line.amount_per_acre}/ac)`)
               .join(", ")
@@ -3079,7 +3082,7 @@ function CoachNudge({
         . Skipping them makes your break-even look better than it is.
       </p>
       <div className="coach-actions">
-        {!bundled && suggestions.length > 0 && (
+        {suggestions.length > 0 && (
           <button
             className="secondary-action"
             type="button"

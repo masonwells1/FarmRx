@@ -36,6 +36,7 @@ insert into public.production_estimates(id,farm_id,crop_year,commodity_id,aph_yi
 -- The FD-2 grain line's other sources: a signed contract, one plan month, one farmer-entered cash bid.
 insert into public.grain_contracts(farm_id,crop_year,commodity_id,contract_type,buyer,bushels,cash_price) values (:FT,2026,'corn_yellow','forward_cash','Cargill Olney',35000,4.20);
 insert into public.marketing_plan_targets(farm_id,crop_year,commodity_id,target_month,target_pct_of_production) values (:FT,2026,'corn_yellow',date_trunc('month',current_date)::date,40);
+insert into public.marketing_plan_settings(farm_id,crop_year,commodity_id,harvest_month) values (:FT,2026,'corn_yellow',10);
 insert into public.cash_bids(farm_id,elevator,commodity_id,bid_date,basis,cash_price) values (:FT,'Cargill Olney','corn_yellow',current_date,-0.30,4.12);
 insert into public.farm_memberships(farm_id,user_id,role,status,can_view_financials) values (:FT,:W,'worker','active',false);
 insert into public.equipment(id,farm_id,name,category,meter_unit,created_by) values (:EQ,:FT,'John Deere 8R 340','tractor','hours',:O);
@@ -71,6 +72,7 @@ begin
   if (select count(*) from public.grain_contracts) <> 0 then raise exception 'worker without financials can read grain contracts'; end if;
   if (select count(*) from public.grain_contract_deliveries) <> 0 then raise exception 'worker without financials can read grain deliveries'; end if;
   if (select count(*) from public.marketing_plan_targets) <> 0 then raise exception 'worker without financials can read marketing targets'; end if;
+  if (select count(*) from public.marketing_plan_settings) <> 0 then raise exception 'worker without financials can read cash needs'; end if;
   if (select count(*) from public.grain_bins) <> 0 then raise exception 'worker without financials can read grain bins'; end if;
   if (select count(*) from public.grain_sale_limits) <> 0 then raise exception 'worker without financials can read sale limits'; end if;
   if (select count(*) from public.cash_bids) <> 0 then raise exception 'worker without financials can read cash bids'; end if;
@@ -94,6 +96,7 @@ begin
   -- The grain line's sources (FD-2).
   if (select count(*) from public.grain_contracts where farm_id = '00000000-0000-4000-8000-000000000040') <> 1 then raise exception 'owner cannot read grain contracts'; end if;
   if (select count(*) from public.marketing_plan_targets where farm_id = '00000000-0000-4000-8000-000000000040') <> 1 then raise exception 'owner cannot read marketing plan targets'; end if;
+  if (select count(*) from public.marketing_plan_settings where farm_id = '00000000-0000-4000-8000-000000000040') <> 1 then raise exception 'owner cannot read marketing plan settings'; end if;
   if (select count(*) from public.cash_bids where farm_id = '00000000-0000-4000-8000-000000000040') <> 1 then raise exception 'owner cannot read cash bids'; end if;
 end $$;
 reset role;

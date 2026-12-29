@@ -1,7 +1,7 @@
 import { hasBundledNonLandCosts, isIncompleteBudget } from './budgetInputCosts'
-import { missingCoachCategories } from './planningTools'
+import { COACH_CATEGORIES } from './planningTools'
 import type { PositionScope } from './grain'
-import type { CropBudget, ProfitabilityData } from './profitability'
+import type { BudgetCostLine, CropBudget, ProfitabilityData } from './profitability'
 
 export function marketingSettings(budget?: CropBudget) {
   return {
@@ -13,19 +13,23 @@ export function marketingSettings(budget?: CropBudget) {
 
 export const inactiveMarketingSettings = marketingSettings()
 
+export function missingMarketingCosts(lines: BudgetCostLine[]) {
+  const required = hasBundledNonLandCosts(lines) ? ['land'] : ['land', 'seed', 'fertilizer', 'chemical', ...COACH_CATEGORIES]
+  return required.filter(category => !lines.some(line => line.category === category))
+}
+
 export function marketingBudget(data: ProfitabilityData, scope: PositionScope): CropBudget | null {
   const budgets = data.budgets.filter((budget) => budget.farm_id === scope.farm_id && budget.crop_year === scope.crop_year && budget.commodity_id === scope.commodity_id && budget.operating_entity_id === scope.operating_entity_id && budget.enterprise_label === scope.enterprise_label)
   const active = budgets.filter((budget) => budget.marketing_active === true)
   const sole = active.length === 0 && budgets.length === 1 ? budgets[0] : null
   const lines = sole ? data.cost_lines.filter(line => line.budget_id === sole.id) : []
-  const allIn = lines.length === 1 && /all(?:-in)?(?: crop and land)? costs?|total(?: crop| farm| production)? costs?/i.test(lines[0]!.name)
-  const selected = active.length === 1 ? active[0] : sole && lines.length > 0 && !hasBundledNonLandCosts(lines) && (missingCoachCategories(lines).length === 0 || allIn) ? sole : null
+  const allIn = lines.length === 1 && /^(?:all(?:-in)?(?: crop and land| production)?|total(?: crop| farm| production)?) costs?$/i.test(lines[0]!.name.trim())
+  const selected = active.length === 1 ? active[0] : sole && lines.length > 0 && !hasBundledNonLandCosts(lines) && (missingMarketingCosts(lines).length === 0 || allIn) ? sole : null
   return selected && !isIncompleteBudget(selected) ? selected : null
 }
 
 export function marketingBreakeven(data: ProfitabilityData, scope: PositionScope, production?: { bushels: number; acres: number | null }): number | null {
-  const candidates = data.budgets.filter(item => item.farm_id === scope.farm_id && item.crop_year === scope.crop_year && item.commodity_id === scope.commodity_id && item.operating_entity_id === scope.operating_entity_id && item.enterprise_label === scope.enterprise_label)
-  const budget = marketingBudget(data, scope) ?? (candidates.length === 1 && !isIncompleteBudget(candidates[0]!) ? candidates[0]! : null)
+  const budget = marketingBudget(data, scope)
   if (!budget) return null
   const lines = data.cost_lines.filter((line) => line.budget_id === budget.id)
   if (lines.length === 0) return null

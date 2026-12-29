@@ -13,7 +13,7 @@ assert(marketingBudget(data, scope)?.id === 'base', 'A single unmarked legacy bu
 assert(marketingBreakeven(data, scope) === 4.5, 'Default breakeven must use the selected budget full cost.')
 const partial: ProfitabilityData = { ...data, cost_lines: [{ ...lines[0]!, name: 'Seed', category: 'seed', amount_per_acre: 150 }] }
 assert(marketingBudget(partial, scope) === null, 'A seed-only budget must not be selected automatically for Grain planning before the farmer reviews it.')
-assert(marketingBreakeven(partial, scope) === 0.75, 'The mathematical breakeven remains available while an unreviewed partial budget waits for an explicit selection.')
+assert(marketingBreakeven(partial, scope) === null, 'Grain must not display a seed-only breakeven before an explicit selection.')
 assert(marketingBudget({ ...data, cost_lines: [{ ...lines[0]!, name: 'Published non-land costs — replace before itemizing', category: 'custom' }] }, scope) === null, 'A bundled university estimate must not be promoted automatically as a reviewed budget.')
 assert(marketingBreakeven(data, scope, { bushels: 180_000, acres: 1_000 }) === 5, 'An actual 10% crop shortfall must keep the same total crop costs and divide by actual production.')
 assert(marketingBudget({ ...data, budgets: [{ ...budget('base'), name: 'SETUP INCOMPLETE — Corn' }] }, scope)?.id === 'base', 'A farmer-entered name cannot block a budget.')
