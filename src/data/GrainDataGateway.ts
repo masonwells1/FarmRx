@@ -29,6 +29,7 @@ export interface GrainRowBundle {
 }
 
 export interface ReplaceMarketingPlanInput { farmId: string; scope: PositionScope; targets: MarketingPlanTarget[]; context: FarmOperationContext }
+export interface SaveMarketingPlanInput { farmId: string; scope: PositionScope; settings: Omit<MarketingPlanSettings, keyof PositionScope | 'id' | 'created_at' | 'updated_at'>; expectedUpdatedAt: string | null; expectedTargets: MarketingPlanTarget[]; newTargets: MarketingPlanTarget[]; context: FarmOperationContext }
 export interface GrainDataGateway {
   amendContractRpc?(farmId: string, contractId: string, expected: string, request: import('./grainAmendments').Amendment, context: FarmOperationContext): Promise<unknown>
   loadWorkspace(farmId: string): Promise<GrainRowBundle>
@@ -42,6 +43,7 @@ export interface GrainDataGateway {
   replaceMarketingPlan(input: ReplaceMarketingPlanInput): Promise<unknown[]>
   appendMarketingPlan(input: ReplaceMarketingPlanInput): Promise<unknown[]>
   saveMarketingPlanSettings(input: { farmId: string; scope: PositionScope; settings: Omit<MarketingPlanSettings, keyof PositionScope | 'id' | 'created_at' | 'updated_at'>; expectedUpdatedAt: string | null; context: FarmOperationContext }): Promise<unknown>
+  saveMarketingPlanAndTargets(input: SaveMarketingPlanInput): Promise<unknown>
   upsertCashBid(farmId: string, row: CashBid, context: FarmOperationContext): Promise<unknown>
   upsertMarketingAlertRule(farmId: string, row: MarketingAlertRule, context: FarmOperationContext): Promise<unknown>
   deleteMarketingAlertRule(farmId: string, id: string, context: FarmOperationContext): Promise<void>

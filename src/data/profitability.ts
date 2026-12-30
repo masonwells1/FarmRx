@@ -1,4 +1,5 @@
-import type { FieldsData } from './fields'
+import type { FieldsData, ReadOnlySnapshot } from './fields'
+import type { FarmOperationContext } from './farmOperationContext'
 import type { PositionScope } from './grain'
 
 export type CostCategory = 'seed' | 'chemical' | 'fertilizer' | 'fuel' | 'repairs' | 'labor' | 'land' | 'crop_insurance' | 'equipment_depreciation' | 'interest' | 'custom'
@@ -131,6 +132,7 @@ export type ProfitabilitySaveDisposition = 'saved' | 'queued offline'
 
 export interface ProfitabilityRepository {
   getWorkspace(): Promise<ProfitabilityWorkspace>
+  getSnapshot?(context: FarmOperationContext): Promise<ReadOnlySnapshot<ProfitabilityWorkspace>>
   /** Exact device queue for the current signed-in farm; never a prefix scan. */
   getNeedsAttentionQueueKey?(): Promise<string>
   getInsuranceDraftContext?(): Promise<{ projectRef: string; userId: string; farmId: string }>

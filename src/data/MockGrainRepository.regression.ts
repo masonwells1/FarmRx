@@ -50,6 +50,24 @@ assert(!mockFirmOfferIsExpired({ expires_on: '2026-07-13' } as FirmOffer, new Da
     assert(reloadedChecks.capabilities?.marketing_plan_settings && reloadedChecks.marketing_plan_settings?.[0].id === settings.id &&
       reloadedChecks.marketing_plan_settings[0].pre_harvest_limit_pct === 40, 'Mock plan checks must survive a workspace reload.')
     const sameScopeRows = before.marketing_plan_targets.filter((row) => row.farm_id === scope.farm_id && row.crop_year === scope.crop_year && row.commodity_id === scope.commodity_id && row.operating_entity_id === scope.operating_entity_id && row.enterprise_label === scope.enterprise_label)
+    const freshSettings = reloadedChecks.marketing_plan_settings!.find(row => row.id === settings.id)!
+    const keptTargets = await repo.saveMarketingPlan(scope, { harvest_month: 10, pre_harvest_limit_pct: 40, cash_needed_by: null, cash_need_amount: null, storage_capacity_bushels: 120000, timing_by_month: {} }, freshSettings.updated_at,
+      sameScopeRows, [])
+    const targetsOnlySaved = await repo.getData()
+    assert(keptTargets.targets.length === 0 && keptTargets.settings.storage_capacity_bushels === 120000 && sameScopeRows.every(row => targetsOnlySaved.marketing_plan_targets.some(item => item.id === row.id)), 'An atomic settings-only save must leave existing month targets intact.')
+    const beforeConflict = keptTargets.settings
+    const duplicateTargets = sameScopeRows.map(() => sameScopeRows[0])
+    let duplicateRejected = false
+    try {
+      await repo.saveMarketingPlan(scope, { harvest_month: 10, pre_harvest_limit_pct: 40, cash_needed_by: null, cash_need_amount: null, storage_capacity_bushels: 150000, timing_by_month: {} }, beforeConflict.updated_at, duplicateTargets, [])
+    } catch (error) { duplicateRejected = error instanceof Error && error.message === 'MARKETING_PLAN_TARGETS_CHANGED' }
+    assert(duplicateRejected && (await repo.getData()).marketing_plan_settings?.find(row => row.id === beforeConflict.id)?.storage_capacity_bushels === 120000, 'Duplicate target IDs must not hide a missing month or overwrite settings.')
+    const staleTargets = sameScopeRows
+    await repo.replaceMarketingPlanTargets(scope, sameScopeRows.map(row => row.id === sameScopeRows[0].id ? { ...row, notes: 'Updated in another view' } : row))
+    let staleRejected = false
+    try { await repo.saveMarketingPlan(scope, { harvest_month: 10, pre_harvest_limit_pct: 40, cash_needed_by: null, cash_need_amount: null, storage_capacity_bushels: 150000, timing_by_month: {} }, beforeConflict.updated_at, staleTargets, []) } catch { staleRejected = true }
+    assert(staleRejected && (await repo.getData()).marketing_plan_settings?.find(row => row.id === beforeConflict.id)?.storage_capacity_bushels === 120000, 'A concurrent target edit must refuse the settings write completely.')
+    await repo.replaceMarketingPlanTargets(scope, sameScopeRows)
     const removed = sameScopeRows[0]
     await repo.replaceMarketingPlanTargets(scope, sameScopeRows.filter((row) => row.id !== removed.id))
     const after = await repo.getData()

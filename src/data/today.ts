@@ -4,7 +4,7 @@ import type { InventoryUnit, InventoryWorkspace } from './inventory'
 import type { Field } from './fields'
 import type { Notification } from './notifications'
 import type { PendingPassOutcome } from './programs'
-import { deliveryDefaultEstimate, marketedPercent, plannedPercentThroughDate, sameScope, scopeOf, type CashBid, type GrainWorkspace, type PositionScope } from './grain'
+import { deliveryDefaultEstimate, grainBidFormat, marketedPercent, plannedPercentThroughDate, sameScope, scopeOf, type CashBid, type GrainWorkspace, type PositionScope } from './grain'
 import { cropYearBids } from './basisMath'
 import type { ForecastBundle, SprayLevel } from './weather'
 import { bestWindowToday, compassLabel, daylight, evaluateSprayWindow, fieldWallClockDate, formatHour, formatMph, isActionablyFresh } from './weatherService'
@@ -197,27 +197,26 @@ export function todayNextUp(input: { profile: FarmAccessProfile; today: string; 
 export type TodaySprayCard = { level: SprayLevel; headline: string; details: string[]; conditions: string; fieldName: string }
 
 export type TodayGrainLine = { headline: string; detail: string; to: string; state: unknown; estimateId: string }
-const price = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const bidDay = (date: string) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(`${date}T00:00:00.000Z`))
 const centsChange = (delta: number) => { const cents = Math.round(Math.abs(delta) * 100); return cents === 0 ? 'unchanged' : `${delta > 0 ? 'up' : 'down'} ${cents}¢` }
 /** The latest farmer-entered cash bid for the position's crop year and the one before it at the same elevator. A 2027 position
  * is never paired with today's 2026 spot bid; USDA feed rows never appear here (the same rules the position math follows). */
-function latestLocalBids(workspace: GrainWorkspace, scope: PositionScope): { latest: CashBid; previous: CashBid | null } | null {
-  const bids = cropYearBids(workspace, scope)
+function latestLocalBids(workspace: GrainWorkspace, scope: PositionScope, today: string): { latest: CashBid; previous: CashBid | null } | null {
+  const bids = cropYearBids(workspace, scope).filter(bid => bid.bid_date <= today)
   const latest = bids[0]
   if (!latest) return null
   return { latest, previous: bids.find((bid) => bid !== latest && bid.elevator === latest.elevator) ?? null }
 }
-/** One plain-English grain line for members who may open Grain (GOAL.md, FD-2): the newest crop year's position, the same estimate
- * the Grain delivery tile lands on. Percent sold is the shared marketed-percent rule (signed contract bushels over active
+/** One plain-English grain line for members who may open Grain (GOAL.md, FD-2): the selected marketing crop or, by default,
+ * the newest crop year's position used by the Grain delivery tile. Percent sold is the shared marketed-percent rule (signed contract bushels over active
  * production, the number the plan and the alert rules use); the plan figure is the marketing plan's cumulative percent through
  * the farm's current month by the Overview's own rule; the bid is the latest farmer-entered cash
  * bid for the commodity with its change since the previous bid at the same elevator. The line opens the Overview on that
  * estimate so the two screens agree. Absent data is said plainly; without a production estimate there is no line. */
-export function todayGrainLine(input: { profile: FarmAccessProfile; grain: GrainWorkspace | null; today: string }): TodayGrainLine | null {
+export function todayGrainLine(input: { profile: FarmAccessProfile; grain: GrainWorkspace | null; today: string; estimateId?: string }): TodayGrainLine | null {
   const { profile, grain, today } = input
   if (!grain || !canAccessFarmModule(profile, 'grain')) return null
-  const estimate = deliveryDefaultEstimate(grain.production_estimates)
+  const estimate = grain.production_estimates.find(row => row.id === input.estimateId) ?? deliveryDefaultEstimate(grain.production_estimates)
   if (!estimate) return null
   const scope = scopeOf(estimate)
   const commodity = grain.fields.commodities.find((item) => item.id === scope.commodity_id)?.name ?? scope.commodity_id
@@ -230,16 +229,16 @@ export function todayGrainLine(input: { profile: FarmAccessProfile; grain: Grain
   // is the one the farmer sees after tapping through.
   const planThrough = plannedPercentThroughDate(targets, today)
   const plan = targets.length === 0 ? 'No plan yet' : `Plan says ${Math.round(planThrough)}% by now`
-  const bids = latestLocalBids(grain, scope)
+  const bids = latestLocalBids(grain, scope, today)
   let bid = `No ${scope.crop_year}-crop local bid yet`
   if (bids) {
     const { latest, previous } = bids
     if (latest.cash_price !== null) {
       const change = previous?.cash_price != null ? `, ${centsChange(latest.cash_price - previous.cash_price)} since ${bidDay(previous.bid_date)}` : ''
-      bid = `${latest.elevator} ${price.format(latest.cash_price)}${change}`
+      bid = `${latest.elevator} ${grainBidFormat.format(latest.cash_price)}${change}`
     } else {
       const change = previous ? `, ${centsChange(latest.basis - previous.basis)} since ${bidDay(previous.bid_date)}` : ''
-      bid = `${latest.elevator} basis ${latest.basis >= 0 ? '+' : '−'}${price.format(Math.abs(latest.basis))}${change}`
+      bid = `${latest.elevator} basis ${latest.basis >= 0 ? '+' : '−'}${grainBidFormat.format(Math.abs(latest.basis))}${change}`
     }
   }
   return { headline: `${commodity} ${scope.crop_year}${entity === null ? '' : ` (${entity})`}: ${sold}% sold`, detail: `${plan} · ${bid}`, to: '/grain', state: todayGrainLineIntent(estimate.id), estimateId: estimate.id }

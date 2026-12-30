@@ -12,6 +12,7 @@ import { farmCalendarDate } from './farmDates'
 import { FILLED_OFFER_DELETE_MESSAGE, validateFirmOffer } from './firmOffers'
 import { PRE_BASELINE_BIN_MOVEMENT_MESSAGE, validateBinTransaction, validateGrainBin } from './binLedger'
 import { functionMissing, HARVEST_LOAD_SUM_LIMIT } from './SupabaseGrainDataGateway'
+import { isTransportFailure } from './QueuedFieldsRepository'
 import type { FarmOperationContext } from './farmOperationContext'
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -203,6 +204,7 @@ function loadRecordError(error: unknown): Error {
 export interface GrainOperationWriter { editContractOperation(contractId: string, reason: string, changes: GrainContractCorrection, expectedUpdatedAt: string, operationId: string, context: FarmOperationContext): Promise<GrainContract>; deleteContractOperation(contractId: string, reason: string, expectedUpdatedAt: string, operationId: string, context: FarmOperationContext): Promise<ContractDeleteResult> }
 export interface GrainOperationWriter { saveProductionEstimateOperation(value: ProductionEstimate, context: FarmOperationContext): Promise<ProductionEstimate>; saveContractOperation(value: GrainContract, context: FarmOperationContext): Promise<GrainContract>; recordContractDeliveryOperation(value: GrainContractDelivery, context: FarmOperationContext): Promise<GrainContractDelivery>; finalizeContractPriceLegOperation(contractId: string, leg: 'futures_price' | 'basis', value: number, context: FarmOperationContext): Promise<GrainContract>; replaceMarketingPlanOperation(scope: PositionScope, targets: MarketingPlanTarget[], context: FarmOperationContext): Promise<MarketingPlanTarget[]>; saveMarketingPlanSettingsOperation(scope: PositionScope, settings: MarketingPlanSettingValues, expectedUpdatedAt: string | null, context: FarmOperationContext): Promise<MarketingPlanSettings>; saveCashBidOperation(value: CashBid, context: FarmOperationContext): Promise<CashBid>; saveMarketingAlertRuleOperation(value: MarketingAlertRule, context: FarmOperationContext): Promise<MarketingAlertRule>; deleteMarketingAlertRuleOperation(id: string, context: FarmOperationContext): Promise<void>; saveFirmOfferOperation(value: FirmOffer, context: FarmOperationContext): Promise<FirmOffer>; fillFirmOfferOperation(value: FirmOffer, proposedContract: GrainContract, context: FarmOperationContext): Promise<{ contract: GrainContract; offer: FirmOffer }>; deleteFirmOfferOperation(id: string, context: FarmOperationContext): Promise<void>; upsertGrainBinOperation(value: GrainBin, context: FarmOperationContext): Promise<GrainBin>; appendBinTransactionOperation(value: BinTransaction, context: FarmOperationContext): Promise<BinTransaction>; getBinTransactionOperation(id: string, context: FarmOperationContext): Promise<BinTransaction | null>; saveGrainAlertSettingsOperation(value: GrainAlertSettings, context: FarmOperationContext): Promise<GrainAlertSettings>; saveGrainSaleLimitOperation(value: GrainSaleLimit, context: FarmOperationContext): Promise<GrainSaleLimit>; saveGrainCarrySettingsOperation(value: GrainCarrySettings, context: FarmOperationContext): Promise<GrainCarrySettings>; saveGrainCarryGridOperation(value: GrainCarryGrid, context: FarmOperationContext): Promise<GrainCarryGrid> }
 export interface GrainOperationWriter { reconcileHarvestActualOperation(value: ProductionEstimate, harvestActual: number, context: FarmOperationContext): Promise<ProductionEstimate> }
+export interface GrainOperationWriter { saveMarketingPlanOperation(scope: PositionScope, settings: MarketingPlanSettingValues, expectedUpdatedAt: string | null, expectedTargets: MarketingPlanTarget[], newTargets: MarketingPlanTarget[], context: FarmOperationContext): Promise<{ settings: MarketingPlanSettings; targets: MarketingPlanTarget[] }> }
 export interface GrainOperationWriter {
   saveSettlementOperation?(value: GrainSettlement, context: FarmOperationContext): Promise<GrainSettlement>
   saveSettlementPaymentOperation?(value: GrainSettlementPayment, context: FarmOperationContext): Promise<GrainSettlementPayment>
@@ -500,6 +502,72 @@ export class SupabaseGrainRepository implements GrainRepository, GrainOperationW
   async saveContractOperation(value: GrainContract, context: FarmOperationContext): Promise<GrainContract> { const farmId = await this.operationFarmId(context); const fields = await this.operationFields(context); const normalized = { ...value, farm_id: farmId }; this.validateScope(normalized, farmId, fields); if (!uuid.test(normalized.id) || validateGrainContract(normalized, new Set(fields.commodities.map((item) => item.id))).length) fail('Farm Rx could not save this grain contract.'); const saved = contract(await this.dependencies.gateway.upsertContract(farmId, normalized, context)); privateRow(saved, farmId, fields); if (saved.id !== normalized.id || !sameScope(saved, normalized) || validateGrainContract(saved, new Set(fields.commodities.map((item) => item.id))).length) fail('Farm Rx could not confirm the grain contract saved.'); return saved }
   async saveMarketingPlanTarget(value: MarketingPlanTarget) { const context = await this.dependencies.getOperationContext(); const workspace = await this.getData(); const farmId = await this.operationFarmId(context); const normalized = { ...value, farm_id: farmId }; this.validateScope(normalized, farmId, workspace.fields); validateTarget(normalized); const rows = workspace.marketing_plan_targets.filter((row) => !sameScope(row, normalized) || row.id !== normalized.id).concat(normalized); await this.replaceMarketingPlanOperation(normalized, rows.filter((row) => sameScope(row, normalized)), context) }
   async saveMarketingPlanSettings(scopeValue: PositionScope, settings: MarketingPlanSettingValues, expectedUpdatedAt: string | null): Promise<MarketingPlanSettings> { return this.saveMarketingPlanSettingsOperation(scopeValue, settings, expectedUpdatedAt, await this.dependencies.getOperationContext()) }
+  async saveMarketingPlan(scope: PositionScope, settings: MarketingPlanSettingValues, expectedUpdatedAt: string | null, expectedTargets: MarketingPlanTarget[], newTargets: MarketingPlanTarget[]): Promise<{ settings: MarketingPlanSettings; targets: MarketingPlanTarget[] }> { return this.saveMarketingPlanOperation(scope, settings, expectedUpdatedAt, expectedTargets, newTargets, await this.dependencies.getOperationContext()) }
+  async saveMarketingPlanOperation(scope: PositionScope, settings: MarketingPlanSettingValues, expectedUpdatedAt: string | null, expectedTargets: MarketingPlanTarget[], newTargets: MarketingPlanTarget[], context: FarmOperationContext): Promise<{ settings: MarketingPlanSettings; targets: MarketingPlanTarget[] }> {
+    const farmId = await this.operationFarmId(context)
+    const fields = await this.operationFields(context)
+    if (scope.farm_id !== farmId) fail('Reopen the marketing plan for the selected farm.')
+    this.validateScope(scope, farmId, fields)
+    if (expectedUpdatedAt !== null && (typeof expectedUpdatedAt !== 'string' || Number.isNaN(Date.parse(expectedUpdatedAt)))) fail('Reload the marketing plan before saving.')
+    if (validateMarketingPlanSettings(settings, scope.crop_year).length) fail('Check the harvest, storage, cash need, and monthly delivery settings.')
+    const expectedIds = new Set<string>()
+    for (const item of expectedTargets) {
+      if (!sameScope(item, scope) || !uuid.test(item.id) || expectedIds.has(item.id) || typeof item.updated_at !== 'string' || Number.isNaN(Date.parse(item.updated_at))) fail('Reload the marketing plan before saving.')
+      expectedIds.add(item.id)
+    }
+    const ids = new Set<string>()
+    const months = new Set<string>()
+    for (const item of newTargets) {
+      if (!sameScope(item, scope) || !uuid.test(item.id) || ids.has(item.id) || expectedIds.has(item.id) || months.has(item.target_month)) fail('Farm Rx could not add these marketing targets.')
+      ids.add(item.id)
+      months.add(item.target_month)
+      validateTarget(item)
+    }
+    const sameTarget = (left: MarketingPlanTarget, right: MarketingPlanTarget) =>
+      left.id === right.id && left.target_month === right.target_month &&
+      left.target_pct_of_production === right.target_pct_of_production && left.target_price === right.target_price &&
+      left.breakeven_relative_pct === right.breakeven_relative_pct && left.deadline === right.deadline && left.notes === right.notes
+    const matches = (row: MarketingPlanSettings) =>
+      sameScope(row, scope) && row.updated_at !== expectedUpdatedAt &&
+      row.harvest_month === settings.harvest_month && row.pre_harvest_limit_pct === settings.pre_harvest_limit_pct &&
+      row.storage_capacity_bushels === settings.storage_capacity_bushels && row.cash_needed_by === settings.cash_needed_by &&
+      row.cash_need_amount === settings.cash_need_amount &&
+      Object.keys(row.timing_by_month).length === Object.keys(settings.timing_by_month).length &&
+      Object.entries(settings.timing_by_month).every(([month, value]) =>
+        row.timing_by_month[month]?.delivery_month === value.delivery_month && row.timing_by_month[month]?.payment_date === value.payment_date)
+
+    let saved: { settings: MarketingPlanSettings; targets: MarketingPlanTarget[] }
+    try {
+      const raw = object(await this.dependencies.gateway.saveMarketingPlanAndTargets({
+        farmId, scope, settings, expectedUpdatedAt, expectedTargets, newTargets, context,
+      }))
+      const targetRows = required(raw, 'targets')
+      if (!Array.isArray(targetRows)) return fail('Farm Rx could not confirm the marketing targets were saved.')
+      saved = { settings: marketingPlanSettings(required(raw, 'settings'), farmId), targets: targetRows.map(target) }
+    } catch (error) {
+      if (functionMissing(error as { code?: string })) throw new Error('A combined marketing-plan save needs the latest Farm Rx update. Your plan was not saved.')
+      if (!isTransportFailure(error, false)) throw error
+      // A reply can be lost after commit. Verify the exact plan without repeating the write.
+      await this.dependencies.verifyOperationContext(context)
+      const current = await this.loadWorkspace(farmId, fields).catch(() => null)
+      await this.dependencies.verifyOperationContext(context)
+      const row = current?.marketing_plan_settings?.find(item => sameScope(item, scope))
+      const actual = current?.marketing_plan_targets.filter(item => sameScope(item, scope)) ?? []
+      const planned = [...expectedTargets, ...newTargets]
+      if (!row || !matches(row) || actual.length !== planned.length ||
+          !planned.every(item => actual.some(target => sameTarget(target, item)))) throw error
+      saved = { settings: row, targets: actual.filter(item => ids.has(item.id)) }
+    }
+    await this.dependencies.verifyOperationContext(context)
+    privateRow(saved.settings, farmId, fields)
+    if (!matches(saved.settings)) fail('Farm Rx could not confirm the marketing plan settings saved.')
+    for (const item of saved.targets) {
+      privateRow(item, farmId, fields)
+      if (!sameScope(item, scope)) fail('Farm Rx could not confirm the marketing targets were saved.')
+    }
+    if (saved.targets.length !== newTargets.length || newTargets.some(item => !saved.targets.some(row => sameTarget(row, item)))) fail('Farm Rx could not confirm the marketing targets were saved.')
+    return saved
+  }
   async saveMarketingPlanSettingsOperation(scopeValue: PositionScope, settings: MarketingPlanSettingValues, expectedUpdatedAt: string | null, context: FarmOperationContext): Promise<MarketingPlanSettings> {
     const farmId = await this.operationFarmId(context)
     const fields = await this.operationFields(context)

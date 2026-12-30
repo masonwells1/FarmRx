@@ -490,7 +490,10 @@ async function mockSupabase(page: Page, accessible = farms, notifications: unkno
     if (rest && Object.hasOwn(grainReadQueries, rest)) { const farm = requestedFarm(url); const expected = grainReadQueries[rest]!(farm); const shapes = Array.isArray(expected) ? expected : [expected]; if (route.request().method() !== 'GET' || !shapes.some((shape) => exactQuery(url, shape))) { await rejectShape(`${rest} query`); return }; await fulfillJson(route, moduleRows[rest] ?? grainRows(rest, farm)); return }
     // The profitability workspace load probes for the U of I badge column when the farm has no cost lines (an undefined column answers 42703 live); the mock's schema has it.
     if (emptyUnknownReads && rest === 'budget_cost_lines' && route.request().method() === 'GET' && exactQuery(url, { select: 'university_default_amount', farm_id: `eq.${requestedFarm(url).id}`, limit: '1' })) { await fulfillJson(route, []); return }
-    if (emptyUnknownReads && rest && Object.hasOwn(profitabilityReadQueries, rest)) { const farm = requestedFarm(url); if (route.request().method() !== 'GET' || !exactQuery(url, profitabilityReadQueries[rest]!(farm))) { await rejectShape(`${rest} query`); return }; await fulfillJson(route, moduleRows[rest] ?? []); return }
+    // Today can request an owner's two budget tables even in the strict sign-in and farm-switch fixtures.
+    const todayBudget = (rest === 'crop_budgets' || rest === 'budget_cost_lines') && profile.memberRole === 'owner'
+      && accessible.some(farm => farm.id === requestedFarm(url).id) && ['/', '/today'].includes(new URL(page.url()).pathname)
+    if ((emptyUnknownReads || todayBudget) && rest && Object.hasOwn(profitabilityReadQueries, rest)) { const farm = requestedFarm(url); if (route.request().method() !== 'GET' || !exactQuery(url, profitabilityReadQueries[rest]!(farm))) { await rejectShape(`${rest} query`); return }; await fulfillJson(route, moduleRows[rest] ?? []); return }
     unexpected.push(`${route.request().method()} ${url.pathname}`)
     await route.abort('blockedbyclient')
   })
@@ -1959,19 +1962,28 @@ test('A populated budget fits a small phone and keeps field columns for printing
   expect(unexpected).toEqual([])
 })
 
-async function mockPlanChecks(page: Page, settings: Record<string, unknown>[]) {
+async function mockPlanSave(page: Page, settings: Record<string, unknown>[], targets: unknown[], loseReceipt = false) {
   let revision = 0
-  await page.route('**/rest/v1/rpc/save_marketing_plan_settings', async route => {
-    const { p_expected_updated_at, ...params } = route.request().postDataJSON()
-    expect(p_expected_updated_at).toBe(settings[0]?.updated_at ?? null)
+  await page.route('**/rest/v1/rpc/save_marketing_plan_and_targets', async route => {
+    const { p_expected_settings_updated_at, p_expected_targets, p_new_targets, ...params } = route.request().postDataJSON()
+    expect(p_expected_settings_updated_at).toBe(settings[0]?.updated_at ?? null)
     expect(params).toMatchObject({ p_farm_id: farmA, p_commodity_id: commodityId })
+    expect(p_expected_targets).toEqual(targets.map(row => {
+      const { id, updated_at } = row as Record<string, unknown>
+      return { id, updated_at }
+    }))
+    const updated_at = new Date(Date.parse(now) + ++revision * 1000).toISOString()
     settings[0] = { ...Object.fromEntries(Object.entries(params).map(([name, value]) => [name.slice(2), value])),
-      id: '00000000-0000-4000-8000-000000007256', created_at: now, updated_at: new Date(Date.parse(now) + ++revision * 1000).toISOString() }
-    await fulfillJson(route, settings[0])
+      id: '00000000-0000-4000-8000-000000007256', created_at: now, updated_at }
+    const saved = p_new_targets.map((item: object) => ({ ...item, created_at: now, updated_at }))
+    targets.push(...saved)
+    if (loseReceipt) return route.fulfill({ status: 502, json: { message: 'Saved, but the confirmation was lost' } })
+    await fulfillJson(route, { settings: settings[0], targets: saved })
   })
+  return () => revision
 }
 
-test('2027 corn follows current production, preserves bids and separates pricing from payment', async ({ page, context }) => {
+async function cornPlanFixture(page: Page, context: BrowserContext) {
   await seedSession(context)
   const farm = farms[0]
   const id = '00000000-0000-4000-8000-000000007240'
@@ -1988,18 +2000,127 @@ test('2027 corn follows current production, preserves bids and separates pricing
   const settings: Record<string, unknown>[] = []
   const targets: Record<string, unknown>[] = []
   const estimates = [estimate]
+  const cashBids: Record<string, unknown>[] = []
   const unexpected = await mockSupabase(page,[farm],[],true,1,ownerProfile,userId,{},{
     fields: [{ ...rowsFor('fields', farm)[0], total_acres: 1000 }],
     crop_assignments: [{ ...rowsFor('crop_assignments', farm)[0], crop_year: 2027, planted_acres: 1000, expected_yield_per_acre: 200 }],
-    production_estimates:estimates, grain_contracts:contracts, marketing_plan_targets: targets, marketing_plan_settings: settings, crop_budgets:[budget], budget_cost_lines:[cost],
+    production_estimates:estimates, cash_bids:cashBids, grain_contracts:contracts, marketing_plan_targets: targets, marketing_plan_settings: settings, crop_budgets:[budget], budget_cost_lines:[cost],
   })
-  await mockPlanChecks(page, settings)
-  await page.route('**/rest/v1/rpc/append_marketing_plan_targets', async route => {
-    const { p_crop_year, p_targets } = route.request().postDataJSON()
-    expect(p_crop_year).toBe(2027)
-    for (const item of p_targets) targets.push({ ...item, created_at: now, updated_at: now })
-    await fulfillJson(route, targets)
+  const planWrites = await mockPlanSave(page, settings, targets)
+  return { farm, estimate, estimates, contracts, settings, targets, planWrites, unexpected, budget, cashBids }
+}
+
+test('Today shows only a matching 2027 cash bid, recalculates profit and opens that exact marketing budget', async ({ page, context }) => {
+  const { farm, cashBids, budget, planWrites, unexpected } = await cornPlanFixture(page, context)
+  const marketing = page.locator('.today-marketing-summary')
+  const extraReads: string[] = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (/profitability_matrix_steps|budget_field_allocations/.test(url.pathname) ||
+        (url.pathname.endsWith('/equipment') && url.searchParams.get('select') === 'id,farm_id,name,status')) extraReads.push(url.pathname)
   })
+  const wrongYear = todayRows(farm).cash_bids![0] as Record<string, unknown>
+  cashBids.push(wrongYear)
+  await page.goto('/today')
+  await expect(marketing).toContainText('Budget bid')
+  await expect(marketing).toContainText('$4.75')
+  await expect(marketing).toContainText('72,000')
+  await expect(marketing).toContainText('$5.15')
+  await expect(marketing).toContainText('$5.43')
+  await expect(marketing).toContainText('180,000')
+  await expect(marketing).not.toContainText('$4.07')
+  cashBids.push({ ...wrongYear, id: '00000000-0000-4000-8000-000000007249', cash_price: 5.250125,
+    elevator: 'Home elevator', delivery_start: '2027-10-01', delivery_end: '2027-10-31' })
+  await page.reload()
+  await expect(marketing).toContainText('Home elevator')
+  await expect(marketing).toContainText('$5.250125/bu')
+  await expect(page.locator('.today-grain-line')).toContainText('$5.250125')
+  await expect(marketing).toContainText('$18,022.50')
+  await expect(marketing).not.toContainText('72,000')
+  expect(extraReads).toEqual([])
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1)
+  await marketing.getByRole('link', { name: 'Review marketing plan' }).click()
+  await expect(page.locator('.marketing-plan-builder')).toContainText(budget.name)
+  const summary = page.locator('.marketing-plan-builder .marketing-position-summary')
+  await expect(summary).toContainText('Home elevator')
+  const trial = summary.getByLabel('Local bid for unpriced grain')
+  await expect(trial).toHaveValue('5.250125')
+  await expect(summary).toContainText('At your $5.250125/bu bid')
+  await expect(summary).toContainText('$18,022.50 total')
+  await trial.fill('5.2501251')
+  await expect(summary.getByRole('alert')).toContainText('six decimals')
+  await trial.fill('5.25001')
+  await expect(summary).toContainText('$18,001.80 total')
+  await trial.fill('5.25')
+  await expect(summary).toContainText('$18,000.00 total')
+  await trial.fill('')
+  await expect(summary).toContainText('-$72,000.00 total')
+  await expect(page.locator('.template-bar')).toHaveCount(0)
+  await expect(page.getByLabel('Crop and year').first().locator('option:checked')).toContainText('2027')
+  expect(planWrites()).toBe(0)
+  expect(unexpected).toEqual([])
+})
+
+test('2027 corn can save limits first, compare storage options and move one delivery without pricing grain', async ({ page, context }) => {
+  const { settings, targets, planWrites, unexpected } = await cornPlanFixture(page, context)
+  await page.goto('/grain/plan')
+  const plan = page.locator('.marketing-plan-builder')
+  const save = plan.getByRole('button', { name: 'Save marketing plan' })
+  const confirm = page.getByRole('dialog').getByRole('button', { name: 'Confirm plan' })
+  const pattern = plan.getByLabel('Monthly pattern')
+  const storage = plan.getByRole('region', { name: 'Storage options' })
+  await pattern.selectOption('')
+  await plan.getByLabel('Expected harvest month').selectOption('10')
+  await plan.getByText('Storage, cash and delivery dates').click()
+  await plan.getByLabel('Maximum storage capacity').fill('100000')
+  await expect(storage).toContainText('80,000 bu')
+  await expect(storage.getByRole('button')).toHaveCount(0)
+  await save.click()
+  await expect(page.getByRole('dialog')).toContainText('Total planned 0%')
+  await page.getByRole('button', { name: 'Go back' }).click()
+  expect(planWrites()).toBe(0)
+  await save.click()
+  await confirm.click()
+  await expect(plan).toContainText('Marketing plan saved')
+  expect([planWrites(), targets.length]).toEqual([1, 0])
+  await page.reload()
+  await expect(pattern).toHaveValue('')
+  await expect(save).toBeDisabled()
+  await pattern.selectOption('balanced')
+  await plan.getByText('Storage, cash and delivery dates').click()
+  const march = plan.getByLabel('Expected delivery for 2027-03-01')
+  await march.fill('2027-12')
+  await plan.getByLabel('Expected payment for 2027-03-01').fill('2028-01-05')
+  await storage.getByLabel(/commercial storage rate/i).fill('0.25')
+  await expect(storage).toContainText('$20,000.00')
+  await storage.getByLabel(/additional harvest delivery/i).fill('80000')
+  await expect(storage).toContainText(/\b0 bu/)
+  expect(planWrites()).toBe(1)
+  const move = storage.getByLabel('Planned target for harvest delivery')
+  await expect(move.locator('option')).toHaveCount(4)
+  await move.selectOption('2027-03-01')
+  await storage.getByRole('button', { name: /delivery at harvest/i }).click()
+  await expect(march).toHaveValue('2027-10')
+  await expect(plan.getByLabel('Expected payment for 2027-03-01')).toHaveValue('2028-01-05')
+  await expect(storage).toContainText('62,000 bu')
+  await expect(storage).toContainText('$15,500.00')
+  await expect(move.locator('option')).toHaveCount(3)
+  await expect(move).not.toHaveValue('2027-03-01')
+  expect(settings[0].timing_by_month).toEqual({})
+  await save.click()
+  await confirm.click()
+  await expect(plan).toContainText('Your saved targets')
+  expect(settings[0].timing_by_month).toEqual({ '2027-03-01': { delivery_month: '2027-10-01', payment_date: '2028-01-05' } })
+  expect([planWrites(), targets.length]).toEqual([2, 5])
+  await page.reload()
+  await expect(storage).toContainText('62,000 bu')
+  await expect(storage.getByLabel(/commercial storage rate/i)).toHaveValue('')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1)
+  expect(unexpected).toEqual([])
+})
+
+test('2027 corn follows current production, preserves bids and separates pricing from payment', async ({ page, context }) => {
+  const { farm, estimate, estimates, contracts, settings, targets, planWrites, unexpected } = await cornPlanFixture(page, context)
   await page.goto('/grain/plan')
   const plan = page.locator('.marketing-plan-builder')
   await expect(plan.locator('.marketing-position-summary')).toContainText('$5.43/bu')
@@ -2017,12 +2138,13 @@ test('2027 corn follows current production, preserves bids and separates pricing
   for (const price of await prices.all()) await price.fill('4.90')
   await plan.getByLabel('Expected harvest month').selectOption('10')
   const limit = plan.getByLabel('Maximum sold before harvest')
-  const add = plan.getByRole('button', { name: 'Add 5 monthly targets' })
+  const add = plan.getByRole('button', { name: 'Save marketing plan' })
   await limit.fill('40')
   await expect(add).toBeDisabled()
+  await expect(plan).toContainText('Move 5% of the crop (9,000 bu) to harvest or later')
   await plan.getByLabel('Target amount for 2027-09-01').fill('10')
   await plan.getByLabel('Target amount for 2027-11-01').fill('20')
-  await plan.getByText('More checks and optional details').click()
+  await plan.getByText('Storage, cash and delivery dates').click()
   const cutoff = plan.getByLabel('Cash needed by')
   await cutoff.fill('2027-06-30')
   await plan.getByLabel('Cash amount needed').fill('185000')
@@ -2039,19 +2161,33 @@ test('2027 corn follows current production, preserves bids and separates pricing
   await expect(plan).toContainText('Potential target proceeds: $85,500.00')
   await expect(plan).toContainText('$185,000.00 still needed')
   await add.click()
-  await expect(page.getByRole('dialog')).toContainText('If the targets fail to save, the checks will still apply.')
+  await expect(page.getByRole('dialog')).toContainText('Settings and targets save together.')
+  await expect(page.getByRole('dialog')).toContainText('108,000 bu at $4.90/bu')
+  await expect(page.getByRole('dialog')).toContainText('short 62,000 bu')
+  await expect(page.getByRole('dialog')).toContainText('No sale or payment is recorded.')
+  expect(planWrites()).toBe(0)
   await expect(page.getByRole('dialog')).toContainText('Check that $900.00/ac covers all costs')
   contracts.push({ ...todayRows(farm).grain_contracts![0] as object, crop_year: 2027, bushels: 40000, delivery_start: '2027-10-01', delivery_end: '2027-11-30' })
-  await page.getByRole('dialog').getByRole('button', { name: 'Add new targets' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Confirm plan' }).click()
   await expect(plan).toContainText('Reopen your plan')
   expect(targets).toHaveLength(0)
   expect(settings).toHaveLength(0)
   contracts.length = 0
+  // No separate settings write is allowed when the combined transaction is unavailable.
+  await page.route('**/rest/v1/rpc/save_marketing_plan_and_targets', route => route.fulfill({
+    status: 404, json: { code: 'PGRST202', message: 'Missing function' },
+  }), { times: 1 })
   await add.click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Add new targets' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Confirm plan' }).click()
+  await expect(plan.getByRole('alert')).toContainText(/update/i)
+  expect([planWrites(), settings.length, targets.length]).toEqual([0, 0, 0])
+  await expect(cutoff).toHaveValue('2027-11-01')
+  await add.click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Confirm plan' }).click()
   await expect(plan).toContainText('Your saved targets')
   await expect(plan).toContainText('-$27.00/ac')
   expect(targets).toHaveLength(5)
+  expect(planWrites()).toBe(1)
   expect(settings[0]).toMatchObject({ cash_need_amount: 185000, storage_capacity_bushels: 100000, pre_harvest_limit_pct: 40, harvest_month: 10 })
   const previousId = '00000000-0000-4000-8000-000000007242'
   estimates.push({ ...estimate, id: previousId, crop_year: 2026 })
@@ -2059,25 +2195,32 @@ test('2027 corn follows current production, preserves bids and separates pricing
   await page.reload()
   await expect(plan).toContainText('$4.90/bu')
   await expect(limit).toHaveValue('40')
-  await plan.getByText('More checks and optional details').click()
+  await plan.getByText('Storage, cash and delivery dates').click()
   await expect(payment).toHaveValue('2027-11-01')
   await expect(plan).toContainText('Potential target proceeds: $95,000.00')
   await cutoff.fill('2027-06-30')
-  await plan.getByRole('button', { name: 'Save checks only' }).click()
-  await expect(plan).toContainText('Plan checks saved')
+  await add.click()
+  await expect(page.getByRole('dialog')).toContainText('Monthly targets stay the same.')
+  await page.getByRole('dialog').getByRole('button', { name: 'Confirm plan' }).click()
+  await expect(plan).toContainText('Marketing plan saved. Monthly targets are unchanged.')
+  await expect(add).toBeDisabled()
   const crop = page.getByLabel('Crop and year').first()
   await crop.selectOption(previousId)
   await expect(plan).toContainText('Choose one active crop budget')
   await crop.selectOption(estimate.id)
-  await plan.getByText('More checks and optional details').click()
+  await plan.getByText('Storage, cash and delivery dates').click()
   await expect(cutoff).toHaveValue('2027-06-30')
   await limit.fill('42')
-  await plan.getByRole('button', { name: 'Save checks only' }).click()
-  await expect(plan).toContainText('Plan checks saved')
+  await add.click()
+  await expect(page.getByRole('dialog')).toContainText('Monthly targets stay the same.')
+  await page.getByRole('dialog').getByRole('button', { name: 'Confirm plan' }).click()
+  await expect(plan).toContainText('Marketing plan saved. Monthly targets are unchanged.')
+  await expect(add).toBeDisabled()
+  expect(planWrites()).toBe(3)
   expect(settings[0].pre_harvest_limit_pct).toBe(42)
   await page.reload()
   await expect(limit).toHaveValue('42')
-  await plan.getByText('More checks and optional details').click()
+  await plan.getByText('Storage, cash and delivery dates').click()
   await expect(cutoff).toHaveValue('2027-06-30')
   await expect(plan).toContainText('Potential target proceeds: $0.00')
   expect(targets).toHaveLength(5)
@@ -2280,22 +2423,7 @@ test('Preplant targets use the chosen budget and preserve sales while exploring 
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1)
   expect(writes).toBe(1)
   const planBefore = structuredClone(rows.marketing_plan_targets!)
-  let planWrites = 0
-  await mockPlanChecks(page, settings)
-  await page.route('**/rest/v1/rpc/append_marketing_plan_targets', async route => {
-    const { p_farm_id, p_crop_year, p_commodity_id, p_targets } = route.request().postDataJSON()
-    expect([p_farm_id, p_crop_year, p_commodity_id]).toEqual([farmA, 2026, commodityId])
-    expect(p_targets.map((item: { target_month: string }) => item.target_month)).toEqual(['2026-05-01','2026-07-01','2026-09-01','2026-11-01'])
-    expect(p_targets[0]).toMatchObject({target_price: 5.05, target_pct_of_production: 9})
-    expect(p_targets[1]).toMatchObject({target_price: 5.67})
-    planWrites++
-    for (const item of p_targets) rows.marketing_plan_targets!.push({ ...item, created_at: now, updated_at: now })
-    if (testInfo.project.name === 'chromium-phone') {
-      await route.fulfill({ status: 502, json: { message: 'Saved, but the confirmation was lost' } })
-      return
-    }
-    await fulfillJson(route, rows.marketing_plan_targets)
-  })
+  const planWrites = await mockPlanSave(page, settings, rows.marketing_plan_targets!, testInfo.project.name === 'chromium-phone')
   await target.getByRole('link', { name: 'Build my marketing plan' }).click()
   const plan = page.locator('.marketing-plan-builder')
   await expect(plan).toContainText('Preplant corn')
@@ -2303,13 +2431,13 @@ test('Preplant targets use the chosen budget and preserve sales while exploring 
   await plan.getByRole('button',{name:'Add months from a pattern'}).click()
   await plan.getByLabel('Expected harvest month').selectOption('10')
   const limit = plan.getByLabel('Maximum sold before harvest')
-  const add = plan.getByRole('button', { name: 'Add 4 monthly targets' })
+  const add = plan.getByRole('button', { name: 'Save marketing plan' })
   await limit.fill('10')
   await expect(add).toBeDisabled()
   await limit.fill('80')
   const may = plan.getByLabel('Cash target for 2026-05-01')
   await expect(may).toHaveValue('5.67')
-  await plan.getByText('More checks and optional details').click()
+  await plan.getByText('Storage, cash and delivery dates').click()
   await plan.getByLabel('Cash needed by').fill('2026-06-30')
   await expect(plan).toContainText('Cash through 2026-06-30')
   const november = plan.getByLabel('Cash target for 2026-11-01')
@@ -2347,18 +2475,23 @@ test('Preplant targets use the chosen budget and preserve sales while exploring 
     await expect(plan.getByLabel('Planned delivery location')).toBeDisabled()
   } finally { resumeCheck() }
   const dialog = page.getByRole('dialog')
-  await expect(dialog).toContainText('Add monthly targets')
-  expect(planWrites).toBe(0)
+  await expect(dialog).toContainText('Add 4 monthly targets')
+  expect(planWrites()).toBe(0)
   await dialog.getByRole('button', { name: 'Go back' }).click()
   await expect(may).toBeEnabled()
   await expect(amount).toBeEnabled()
   await add.click()
-  await dialog.getByRole('button', { name: 'Add new targets' }).click()
+  await dialog.getByRole('button', { name: 'Confirm plan' }).click()
   await expect(page.locator('.month-cell').filter({ hasText: '$5.05' })).toHaveCount(1)
   await page.reload()
   await expect(page.locator('.month-cell.planned')).toHaveCount(7)
   expect(rows.marketing_plan_targets!.slice(0,3)).toEqual(planBefore)
-  expect(planWrites).toBe(1)
+  const added = rows.marketing_plan_targets!.slice(3) as { target_month: string }[]
+  expect(added.map(item => item.target_month)).toEqual(['2026-05-01','2026-07-01','2026-09-01','2026-11-01'])
+  expect(added[0]).toMatchObject({target_price: 5.05, target_pct_of_production: 9})
+  expect(added[1]).toMatchObject({target_price: 5.67})
+  expect(settings[0]).toMatchObject({ farm_id: farmA, crop_year: 2026, commodity_id: commodityId })
+  expect(planWrites()).toBe(1)
   expect(errors).toEqual([])
   expect(unexpected).toEqual([])
 })
@@ -3891,6 +4024,7 @@ test('Today shows a worker without financial access no grain tile and no grain l
   await expect(page.getByRole('heading', { name: 'What are you recording?' })).toBeVisible()
   await expect(page.getByRole('list', { name: 'Record' }).getByRole('button')).toHaveText(['Rain', 'Scouting note', 'Spray record', 'Task', 'Harvest', 'Pass due today'])
   await expect(page.getByRole('link', { name: /^Grain:/ })).toHaveCount(0)
+  await expect(page.locator('.today-marketing-summary')).toHaveCount(0)
   const nextUp = page.getByRole('region', { name: 'Next up' })
   await expect(nextUp.getByRole('link')).toHaveCount(4)
   await expect(nextUp.getByText('Service overdue')).toBeVisible()

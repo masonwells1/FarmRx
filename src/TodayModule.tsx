@@ -8,7 +8,10 @@ import type { Field, FieldsRepository } from './data/fields'
 import type { InventoryRepository, InventoryWorkspace } from './data/inventory'
 import type { Notification, NotificationsRepository } from './data/notifications'
 import type { PendingPassOutcome, ProgramsRepository } from './data/programs'
-import type { GrainRepository, GrainWorkspace } from './data/grain'
+import { deliveryDefaultEstimate, grainBidFormat, type GrainRepository, type GrainWorkspace } from './data/grain'
+import type { ProfitabilityRepository, ProfitabilityWorkspace } from './data/profitability'
+import { calculateCurrentMarketingPosition, profitAtBid } from './data/currentMarketingPosition'
+import { todayCashBid, todayMarketingChoices } from './data/todayMarketing'
 import { todayGrainLine, todayNextUp, todayRecordTiles, todaySprayWindow, type TodayGrainLine, type TodayNextUpItem, type TodaySprayCard } from './data/today'
 import { readCachedForecast } from './data/weatherService'
 import { glyph, tileGlyphs } from './components/RecordGlyphs'
@@ -23,6 +26,8 @@ import { farmerError } from './lib/farmerErrors'
 
 type Section<T> = { status: 'loading' } | { status: 'ready'; data: T } | { status: 'failed'; message: string }
 type TodaySnapshots = { fields: Section<Field[]>; equipment: Section<EquipmentTasksWorkspace | null>; notifications: Section<Notification[] | null>; inventory: Section<InventoryWorkspace | null>; programs: Section<ReadonlyMap<string, PendingPassOutcome> | null>; grain: Section<GrainWorkspace | null> }
+const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
+const pricePerBu = (price: number | null) => price === null ? '—' : grainBidFormat.format(price) + '/bu'
 const loading = { status: 'loading' } as const
 const ready = <T,>(data: T): Section<T> => ({ status: 'ready', data })
 const failed = <T,>(error: unknown, action: string): Section<T> => ({ status: 'failed', message: farmerError(error, action) })
@@ -66,9 +71,20 @@ export async function loadTodaySnapshots(profile: LoadedFarmAccessProfile, repos
   return { fields: fieldsSection, equipment: equipmentSection, notifications: notificationsSection, inventory: inventorySection, programs: programsSection, grain: grainSection }
 }
 
-export function TodayPage({ fieldsRepository, equipmentTasksRepository, notificationsRepository, inventoryRepository, programsRepository, grainRepository }: { fieldsRepository: FieldsRepository; equipmentTasksRepository: EquipmentTasksRepository; notificationsRepository: NotificationsRepository; inventoryRepository: InventoryRepository; programsRepository: ProgramsRepository; grainRepository: GrainRepository }) {
+export async function loadTodayMarketingSnapshot(profile: LoadedFarmAccessProfile, repository: ProfitabilityRepository): Promise<Section<ProfitabilityWorkspace | null>> {
+  if (!canAccessFarmModule(profile, 'grain') || !canAccessFarmModule(profile, 'profitability')) return ready(null)
+  if (!repository.getSnapshot) return failed(new Error('Profitability does not expose a side-effect-free snapshot.'), 'check the marketing budget')
+  try {
+    const snapshot = await repository.getSnapshot(profile.operationContext)
+    if (snapshot.source !== 'live' || snapshot.data.fields.farm.id !== profile.farmId) throw new Error('The selected crop budget is unavailable.')
+    return ready(snapshot.data)
+  } catch (error) { return failed(error, 'check the marketing budget') }
+}
+
+export function TodayPage({ fieldsRepository, equipmentTasksRepository, notificationsRepository, inventoryRepository, programsRepository, grainRepository, profitabilityRepository }: { fieldsRepository: FieldsRepository; equipmentTasksRepository: EquipmentTasksRepository; notificationsRepository: NotificationsRepository; inventoryRepository: InventoryRepository; programsRepository: ProgramsRepository; grainRepository: GrainRepository; profitabilityRepository?: ProfitabilityRepository }) {
   const { profile, activeFarm } = useFarmAccess()
   const [snapshots, setSnapshots] = useState<TodaySnapshots>({ fields: loading, equipment: loading, notifications: loading, inventory: loading, programs: loading, grain: loading })
+  const [marketingSnapshot, setMarketingSnapshot] = useState<Section<ProfitabilityWorkspace | null>>(loading)
   const [nowMs, setNowMs] = useState(() => Date.now())
   // The spray card's freshness gate is judged against the clock, not the load time: a phone left open on Today past the two-hour
   // ceiling must drop a stale verdict on its own, so the clock ticks every minute and whenever the app comes back into view.
@@ -88,10 +104,17 @@ export function TodayPage({ fieldsRepository, equipmentTasksRepository, notifica
   useEffect(() => { if (loadedDay.current !== today) { loadedDay.current = today; setReloadKey((key) => key + 1) } }, [today])
   useEffect(() => {
     let cancelled = false
-    if (reloadKey === 0) setSnapshots({ fields: loading, equipment: loading, notifications: loading, inventory: loading, programs: loading, grain: loading })
-    void loadTodaySnapshots(profile, { fieldsRepository, equipmentTasksRepository, notificationsRepository, inventoryRepository, programsRepository, grainRepository }).then((next) => { if (!cancelled) { setSnapshots(next); setNowMs(Date.now()) } })
+    setSnapshots({ fields: loading, equipment: loading, notifications: loading, inventory: loading, programs: loading, grain: loading })
+    setMarketingSnapshot(loading)
+    void loadTodaySnapshots(profile, { fieldsRepository, equipmentTasksRepository, notificationsRepository, inventoryRepository, programsRepository, grainRepository }).then((next) => {
+      if (cancelled) return
+      setSnapshots(next); setNowMs(Date.now())
+      if (next.grain.status !== 'ready' || !next.grain.data?.production_estimates.length) { setMarketingSnapshot(ready(null)); return }
+      if (!canAccessFarmModule(profile, 'profitability') || !profitabilityRepository) { setMarketingSnapshot(ready(null)); return }
+      void loadTodayMarketingSnapshot(profile, profitabilityRepository).then(result => { if (!cancelled) setMarketingSnapshot(result) })
+    })
     return () => { cancelled = true }
-  }, [profile, fieldsRepository, equipmentTasksRepository, notificationsRepository, inventoryRepository, programsRepository, grainRepository, reloadKey])
+  }, [profile, fieldsRepository, equipmentTasksRepository, notificationsRepository, inventoryRepository, programsRepository, grainRepository, profitabilityRepository, reloadKey])
 
   const canEdit = profile.capabilities.canEditOperational
   const showWeather = canAccessFarmModule(profile, 'weather')
@@ -101,7 +124,18 @@ export function TodayPage({ fieldsRepository, equipmentTasksRepository, notifica
   const nextUp = todayNextUp({ profile, today, equipment: dataOf(snapshots.equipment), notifications: dataOf(snapshots.notifications), inventory: dataOf(snapshots.inventory), pendingPasses: dataOf(snapshots.programs) })
   const [priority, changePriority] = useTodayPreference('priority', '')
   if (priority) nextUp.sort((a, b) => Number(b.kind === priority) - Number(a.kind === priority))
-  const grainLine = todayGrainLine({ profile, grain: dataOf(snapshots.grain), today })
+  const grain = dataOf(snapshots.grain)
+  const budgetWorkspace = dataOf(marketingSnapshot)
+  const canShowMarketing = canAccessFarmModule(profile, 'grain') && canAccessFarmModule(profile, 'profitability') && !!profitabilityRepository
+  const current = grain && deliveryDefaultEstimate(grain.production_estimates)
+  const marketingChoices = canShowMarketing && grain && budgetWorkspace && current ? todayMarketingChoices(grain, budgetWorkspace, current.id) : []
+  const [marketingBudgetId, setMarketingBudgetId] = useState('')
+  const marketingChoice = marketingChoices.find(choice => choice.budget.id === marketingBudgetId) ?? marketingChoices[0] ?? null
+  const marketingPosition = grain && budgetWorkspace && marketingChoice ? calculateCurrentMarketingPosition({ workspace: grain, scope: marketingChoice.scope, budget: marketingChoice.budget, costLines: budgetWorkspace.cost_lines }) : null
+  const localBid = grain && marketingChoice ? todayCashBid(grain, marketingChoice.scope, today) : null
+  const trialBid = localBid?.cash_price ?? marketingPosition?.budgetBid ?? null
+  const bidProfit = trialBid !== null && marketingPosition ? profitAtBid(marketingPosition, trialBid) : null
+  const grainLine = todayGrainLine({ profile, grain, today, estimateId: marketingChoice?.estimate.id })
   const tiles = todayRecordTiles(profile, nextUp)
   const stillLoading = snapshots.equipment.status === 'loading' || snapshots.notifications.status === 'loading' || snapshots.fields.status === 'loading' || snapshots.inventory.status === 'loading'
   const sectionErrors = [snapshots.fields, snapshots.equipment, snapshots.notifications, snapshots.inventory, snapshots.programs, snapshots.grain].flatMap((section) => section.status === 'failed' ? [section.message] : [])
@@ -116,9 +150,29 @@ export function TodayPage({ fieldsRepository, equipmentTasksRepository, notifica
         {!canEdit && <p>You can view records. Ask the farm owner if you need to add them.</p>}
       </header>
       {canEdit && tiles.length > 0 && <RecordTiles tiles={tiles} label="Record" />}
-      {(showWeather || grainLine) && <div className="today-brief">
+      {(showWeather || grainLine || (canShowMarketing && snapshots.grain.status === 'ready' && !grainLine)) && <div className="today-brief">
         {showWeather && <SprayCard card={sprayCard} fieldsLoaded={fields !== null} />}
         {grainLine && <GrainLine line={grainLine} />}
+        {canShowMarketing && snapshots.grain.status === 'ready' && !grainLine && <Link className="today-marketing-start" to="/profitability">Start a crop budget</Link>}
+        {marketingChoice && <div className="today-marketing-summary">
+          {marketingChoices.length > 1 && <label>Marketing crop
+            <select value={marketingChoice.budget.id} onChange={event => setMarketingBudgetId(event.target.value)}>
+              {marketingChoices.map(choice => <option key={choice.budget.id} value={choice.budget.id}>{choice.label}</option>)}
+            </select>
+          </label>}
+          {marketingPosition && trialBid !== null ? <>
+            <strong>{marketingChoice.label} · {marketingPosition.acres.toLocaleString()} ac · {marketingPosition.productionBushels.toLocaleString()} bu</strong>
+            <dl className="today-marketing-numbers">
+              <div><dt>Breakeven</dt><dd>{pricePerBu(marketingPosition.breakevenBid)}</dd></div>
+              <div><dt>Goal bid</dt><dd>{pricePerBu(marketingPosition.goalBid)}</dd></div>
+              <div><dt>{localBid ? 'Cash bid' : 'Budget bid'}</dt><dd>{pricePerBu(trialBid)}</dd></div>
+            </dl>
+            {localBid && <p>{localBid.elevator} · {formatFarmDate(localBid.bid_date)}</p>}
+            <p>{marketingPosition.unpricedBushels.toLocaleString()} bu unpriced · Goal {money.format(marketingPosition.profitGoalPerAcre)}/ac</p>
+            <p>{bidProfit ? <>Projected profit <strong>{money.format(bidProfit.perAcre)}/ac · {money.format(bidProfit.total)} total</strong></> : 'Sales exceed production. Review your commitments.'}</p>
+            <Link className="secondary-action" to="/grain/plan" state={{ kind: 'budget-plan', budgetId: marketingChoice.budget.id, fromToday: true }}>Review marketing plan</Link>
+          </> : <Link to="/profitability">Check crop costs and production for {marketingChoice.label}</Link>}
+        </div>}
       </div>}
     </div>
     <section className="today-next-up" aria-labelledby="today-next-up-title">
@@ -127,6 +181,10 @@ export function TodayPage({ fieldsRepository, equipmentTasksRepository, notifica
       {sectionErrors.length > 0 && <button type="button" className="secondary-action" onClick={() => setReloadKey((key) => key + 1)}>Check again</button>}
       {stillLoading && nextUp.length === 0 ? <p className="loading-state today-loading">Checking today…</p> : nextUp.length ? <ul className="today-next-up-list">{nextUp.map((item) => <NextUpRow key={item.id} item={item} />)}</ul> : !sectionErrors.length && <p className="today-all-clear">Nothing is overdue or due today.</p>}
     </section>
+    {canShowMarketing && grainLine && marketingSnapshot.status !== 'loading' && !marketingChoice &&
+      <Link className="today-marketing-start" to="/profitability">
+        {marketingSnapshot.status === 'failed' ? 'Budget unavailable · Check crop budgets' : 'Review crop budgets and set your marketing prices'}
+      </Link>}
   </section>
 }
 

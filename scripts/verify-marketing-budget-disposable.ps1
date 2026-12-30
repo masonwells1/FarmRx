@@ -167,6 +167,35 @@ begin
     raise exception 'Rejected marketing settings created extra rows';
   end if;
 end $settings_test$;
+do $atomic_test$
+declare
+  farm constant uuid := '00000000-0000-4000-8000-000000000010'; saved public.marketing_plan_settings%rowtype;
+  expected jsonb; fresh jsonb; added jsonb; result jsonb; added_id uuid := gen_random_uuid(); original_notes text;
+begin
+  select * into saved from public.marketing_plan_settings where farm_id=farm and crop_year=2027;
+  select coalesce(jsonb_agg(jsonb_build_object('id',id,'updated_at',updated_at) order by id),'[]'::jsonb) into expected from public.marketing_plan_targets where farm_id=farm and crop_year=2027 and commodity_id='corn_yellow';
+  result := public.save_marketing_plan_and_targets(farm,2027,'corn_yellow',null,null,saved.harvest_month,saved.pre_harvest_limit_pct,90000,saved.cash_needed_by,saved.cash_need_amount,saved.timing_by_month,saved.updated_at,expected,'[]'::jsonb);
+  if (result->'settings'->>'storage_capacity_bushels')::numeric <> 90000 or jsonb_array_length(result->'targets') <> 0 or (select count(*) from public.marketing_plan_targets where farm_id=farm and crop_year=2027 and commodity_id='corn_yellow') <> 2 then raise exception 'Settings-only save differs. storage %, returned %, stored %', result->'settings'->>'storage_capacity_bushels',jsonb_array_length(result->'targets'),(select count(*) from public.marketing_plan_targets where farm_id=farm and crop_year=2027 and commodity_id='corn_yellow'); end if;
+  select * into saved from public.marketing_plan_settings where farm_id=farm and crop_year=2027;
+  select coalesce(jsonb_agg(jsonb_build_object('id',id,'updated_at',updated_at) order by id),'[]'::jsonb) into expected from public.marketing_plan_targets where farm_id=farm and crop_year=2027 and commodity_id='corn_yellow';
+  added := jsonb_build_object('id',added_id,'farm_id',farm,'crop_year',2027,'commodity_id','corn_yellow','operating_entity_id',null,'enterprise_label',null,'target_month','2027-07-01','target_pct_of_production',10,'target_price',5.05,'breakeven_relative_pct',null,'deadline',null,'notes','Added with checks');
+  result := public.save_marketing_plan_and_targets(farm,2027,'corn_yellow',null,null,saved.harvest_month,saved.pre_harvest_limit_pct,90000,saved.cash_needed_by,saved.cash_need_amount,saved.timing_by_month,saved.updated_at,expected,jsonb_build_array(added));
+  if jsonb_array_length(result->'targets') <> 1 or result->'targets'->0->>'id' <> added_id::text or (select count(*) from public.marketing_plan_targets where farm_id=farm and crop_year=2027 and commodity_id='corn_yellow') <> 3 then raise exception 'Atomic save did not return exactly the newly added target and keep earlier months'; end if;
+  select * into saved from public.marketing_plan_settings where farm_id=farm and crop_year=2027;
+  select coalesce(jsonb_agg(jsonb_build_object('id',id,'updated_at',updated_at) order by id),'[]'::jsonb) into expected from public.marketing_plan_targets where farm_id=farm and crop_year=2027 and commodity_id='corn_yellow';
+  select notes into original_notes from public.marketing_plan_targets where id=(expected->0->>'id')::uuid;
+  update public.marketing_plan_targets set notes=coalesce(notes,'') || ' touched',updated_at=clock_timestamp() where id=(expected->0->>'id')::uuid;
+  -- set_updated_at uses transaction_timestamp(); this probe runs in one
+  -- transaction, so represent the concurrent writer with a stale version token.
+  expected := pg_catalog.jsonb_set(expected,'{0,updated_at}',pg_catalog.to_jsonb((expected->0->>'updated_at')::timestamptz - interval '1 second'));
+  begin perform public.save_marketing_plan_and_targets(farm,2027,'corn_yellow',null,null,saved.harvest_month,saved.pre_harvest_limit_pct,91000,saved.cash_needed_by,saved.cash_need_amount,saved.timing_by_month,saved.updated_at,expected,'[]'::jsonb); raise exception 'Concurrent target edit accepted'; exception when others then if position('MARKETING_PLAN_TARGETS_CHANGED' in sqlerrm)=0 then raise; end if; end;
+  if (select storage_capacity_bushels from public.marketing_plan_settings where farm_id=farm and crop_year=2027) <> 90000 or (select notes from public.marketing_plan_targets where id=(expected->0->>'id')::uuid) = original_notes then raise exception 'Stale target refusal changed plan checks or overwrote the concurrent target'; end if;
+  select * into saved from public.marketing_plan_settings where farm_id=farm and crop_year=2027;
+  select coalesce(jsonb_agg(jsonb_build_object('id',id,'updated_at',updated_at) order by id),'[]'::jsonb) into fresh from public.marketing_plan_targets where farm_id=farm and crop_year=2027 and commodity_id='corn_yellow';
+  begin perform public.save_marketing_plan_and_targets(farm,2027,'corn_yellow',null,null,saved.harvest_month,saved.pre_harvest_limit_pct,91000,saved.cash_needed_by,saved.cash_need_amount,saved.timing_by_month,saved.updated_at,fresh,jsonb_build_array(added || jsonb_build_object('id',gen_random_uuid(),'target_month','2027-08-01','target_pct_of_production',70))); raise exception 'Over-capacity plan save succeeded'; exception when others then if position('cannot exceed 100' in sqlerrm)=0 then raise; end if; end;
+  if (select storage_capacity_bushels from public.marketing_plan_settings where farm_id=farm and crop_year=2027) <> 90000 or (select count(*) from public.marketing_plan_targets where farm_id=farm and crop_year=2027 and commodity_id='corn_yellow') <> 3 then raise exception 'Rejected targets left settings or target rows partly saved'; end if;
+  begin perform public.save_marketing_plan_and_targets('00000000-0000-4000-8000-000000000020',2027,'corn_yellow',null,null,10,35,90000,'2027-03-01',25000,'{}'::jsonb,null,'[]'::jsonb,'[]'::jsonb); raise exception 'Second farm write succeeded'; exception when others then if position('do not have permission' in sqlerrm)=0 then raise; end if; end;
+end $atomic_test$;
 reset role;
 do $$ begin if (select marketing_active from public.crop_budgets where id='00000000-0000-4000-8000-000000000200') then raise exception 'cross-farm request modified another farmer budget'; end if; end $$;
 '@ | docker exec -i $name psql -q -v ON_ERROR_STOP=1 -U postgres -d farmrx_disposable

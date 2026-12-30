@@ -878,6 +878,7 @@ export interface GrainRepository {
   /** These three return the saved row so the screen can adopt the server's updated_at without a full workspace reload. */
   saveGrainSaleLimit(limit: GrainSaleLimit): Promise<GrainSaleLimit>
   saveMarketingPlanSettings(scope: PositionScope, settings: Omit<MarketingPlanSettings, keyof PositionScope | 'id' | 'created_at' | 'updated_at'>, expectedUpdatedAt: string | null): Promise<MarketingPlanSettings>
+  saveMarketingPlan(scope: PositionScope, settings: Omit<MarketingPlanSettings, keyof PositionScope | 'id' | 'created_at' | 'updated_at'>, expectedUpdatedAt: string | null, expectedTargets: MarketingPlanTarget[], newTargets: MarketingPlanTarget[]): Promise<{ settings: MarketingPlanSettings; targets: MarketingPlanTarget[] }>
   saveGrainCarrySettings(settings: GrainCarrySettings): Promise<GrainCarrySettings>
   saveGrainCarryGrid(grid: GrainCarryGrid): Promise<GrainCarryGrid>
 }
@@ -929,6 +930,9 @@ export const BASIS_CENTS_LIMIT = 2
 export function basisLooksLikeCents(value: number): boolean {
   return Number.isFinite(value) && Math.abs(value) >= BASIS_CENTS_LIMIT
 }
+
+/** Stored cash bids use up to six decimals. Keep the displayed price consistent with the profit calculation. */
+export const grainBidFormat = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 6 })
 
 /** The basis columns keep six decimals, so the question shows every one of them: "Keep this basis" saves exactly the figure asked about. */
 const basisAsTyped = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6, useGrouping: false })

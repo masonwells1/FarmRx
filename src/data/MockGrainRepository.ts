@@ -671,6 +671,24 @@ export class MockGrainRepository implements GrainRepository {
     persist({ ...grainSlice(workspace), marketing_plan_settings: [...(workspace.marketing_plan_settings ?? []).filter(row => !sameScope(row, bound)), saved] })
     return saved
   }
+  async saveMarketingPlan(scope: PositionScope, settings: MarketingPlanSettingValues, expectedUpdatedAt: string | null, expectedTargets: MarketingPlanTarget[], newTargets: MarketingPlanTarget[]) {
+    const workspace = await load(this.fieldsRepository)
+    const bound = { ...scope, farm_id: workspace.fields.farm.id }
+    const existingSettings = (workspace.marketing_plan_settings ?? []).find(row => sameScope(row, bound))
+    const existingTargets = workspace.marketing_plan_targets.filter(row => sameScope(row, bound))
+    if (scope.farm_id !== bound.farm_id || !knownScope(workspace, bound) || validateMarketingPlanSettings(settings, bound.crop_year).length) throw new Error(INVALID_GRAIN_DATA)
+    if ((existingSettings?.updated_at ?? null) !== expectedUpdatedAt) throw new Error('MARKETING_PLAN_SETTINGS_CHANGED')
+    if (new Set(expectedTargets.map(row => row.id)).size !== expectedTargets.length) throw new Error('MARKETING_PLAN_TARGETS_CHANGED')
+    if (existingTargets.length !== expectedTargets.length || expectedTargets.some(item => !sameScope(item, bound) || !existingTargets.some(row => row.id === item.id && row.updated_at === item.updated_at && row.target_month === item.target_month && row.target_pct_of_production === item.target_pct_of_production && row.target_price === item.target_price && row.breakeven_relative_pct === item.breakeven_relative_pct && row.deadline === item.deadline && row.notes === item.notes))) throw new Error('MARKETING_PLAN_TARGETS_CHANGED')
+    if (newTargets.some(row => !sameScope(row, bound)) || new Set(newTargets.map(row => row.id)).size !== newTargets.length || newTargets.some(row => existingTargets.some(current => current.id === row.id))) throw new Error(INVALID_GRAIN_DATA)
+    const savedTargets = newTargets.map(row => ({ ...row, updated_at: now() }))
+    const fullPlan = [...existingTargets, ...savedTargets]
+    if (fullPlan.reduce((sum, row) => sum + row.target_pct_of_production, 0) > MARKETING_PLAN_PERCENT_TOLERANCE || new Set(fullPlan.map(row => row.target_month)).size !== fullPlan.length) throw new Error(INVALID_GRAIN_DATA)
+    for (const row of savedTargets) validateTarget(row)
+    const saved: MarketingPlanSettings = { ...bound, ...settings, id: existingSettings?.id ?? createGrainId(), created_at: existingSettings?.created_at ?? now(), updated_at: now() }
+    persist({ ...grainSlice(workspace), marketing_plan_settings: [...(workspace.marketing_plan_settings ?? []).filter(row => !sameScope(row, bound)), saved], marketing_plan_targets: [...workspace.marketing_plan_targets.filter(row => !sameScope(row, bound)), ...fullPlan] })
+    return { settings: saved, targets: savedTargets }
+  }
   async saveGrainCarrySettings(value: GrainCarrySettings) { const settings = normalizeGrainCarrySettings(value); if (validateGrainCarrySettings(settings).length) throw new Error('Storage costs and rates must be zero or more.'); const workspace = await load(this.fieldsRepository); const saved = { ...settings, updated_at: now() }; persist({ ...grainSlice(workspace), grain_carry_settings: saved }); return saved }
   async saveGrainCarryGrid(value: GrainCarryGrid) {
     const grid = normalizeGrainCarryGrid(value)
