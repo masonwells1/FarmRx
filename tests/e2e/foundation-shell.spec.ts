@@ -4884,3 +4884,46 @@ test('Seed bag and planting population calculate an auditable per-acre budget li
   await expect(page.locator('#targets')).toContainText('$148.75')
   expect(unexpected).toEqual([])
 })
+
+test("Marketing this week gives a first plan step when the 2027 crop has no targets and flags its stale bid", async ({ page, context }) => {
+  await page.clock.install({ time: new Date("2027-02-25T18:00:00.000Z") })
+  const { cashBids, planWrites, unexpected } = await cornPlanFixture(page, context)
+  cashBids.push({ id: "00000000-0000-4000-8000-000000007280", farm_id: farmA, elevator: "Old quote", commodity_id: commodityId,
+    bid_date: "2026-07-15", basis: -0.3, cash_price: 5.25, delivery_start: "2027-10-01", delivery_end: "2027-10-31", notes: null, created_at: now, updated_at: now })
+  await page.goto("/today")
+  const actions = page.getByRole("region", { name: "Marketing this week" })
+  await expect(actions).toBeVisible()
+  await expect(actions).toContainText("Set your first monthly target")
+  await expect(actions).toContainText("Check a fresh cash bid")
+  await expect(actions).not.toContainText("Old quote")
+  expect(planWrites()).toBe(0)
+  expect(unexpected).toEqual([])
+})
+
+test("Marketing this week shows an upcoming 2027 target against a fresh local bid and carries the same crop into its plan", async ({ page, context }) => {
+  await page.clock.install({ time: new Date("2027-02-25T18:00:00.000Z") })
+  const { cashBids, targets, budget, planWrites, unexpected } = await cornPlanFixture(page, context)
+  cashBids.push({ id: "00000000-0000-4000-8000-000000007281", farm_id: farmA, elevator: "Home elevator", commodity_id: commodityId,
+    bid_date: "2027-02-25", basis: -0.2, cash_price: 5.25, delivery_start: "2027-10-01", delivery_end: "2027-10-31", notes: null, created_at: now, updated_at: now })
+  targets.push({ id: "00000000-0000-4000-8000-000000007282", farm_id: farmA, crop_year: 2027, commodity_id: commodityId,
+    operating_entity_id: null, enterprise_label: null, target_month: "2027-03-01", target_pct_of_production: 10, target_price: 4.90,
+    breakeven_relative_pct: null, deadline: "2027-03-01", notes: null, created_at: now, updated_at: now })
+  await page.goto("/today")
+  const actions = page.getByRole("region", { name: "Marketing this week" })
+  await expect(actions).toBeVisible()
+  await expect(actions).toContainText("Review the March target")
+  await expect(actions).toContainText("18,000 bu")
+  await expect(actions).toContainText("$4.90")
+  await expect(actions).toContainText(/meets/i)
+  await expect(actions).toContainText("$5.25")
+  await expect(actions).toContainText("Home elevator")
+  await actions.getByRole("link", { name: /review marketing plan/i }).click()
+  const plan = page.locator(".marketing-plan-builder")
+  await expect(plan).toContainText(budget.name)
+  const planActions = plan.getByRole("region", { name: "Marketing this week" })
+  await expect(planActions).toContainText("18,000 bu")
+  await expect(planActions).toContainText("$4.90")
+  await expect(planActions).toContainText(/meets/i)
+  expect(planWrites()).toBe(0)
+  expect(unexpected).toEqual([])
+})
