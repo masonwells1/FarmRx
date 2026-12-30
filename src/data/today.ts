@@ -4,7 +4,7 @@ import type { InventoryUnit, InventoryWorkspace } from './inventory'
 import type { Field } from './fields'
 import type { Notification } from './notifications'
 import type { PendingPassOutcome } from './programs'
-import { deliveryDefaultEstimate, marketedPercent, plannedPercentThroughDate, sameScope, scopeOf, type CashBid, type GrainWorkspace, type PositionScope } from './grain'
+import { deliveryDefaultEstimate, grainBidFormat, marketedPercent, plannedPercentThroughDate, sameScope, scopeOf, type CashBid, type GrainWorkspace, type PositionScope } from './grain'
 import { cropYearBids } from './basisMath'
 import type { ForecastBundle, SprayLevel } from './weather'
 import { bestWindowToday, compassLabel, daylight, evaluateSprayWindow, fieldWallClockDate, formatHour, formatMph, isActionablyFresh } from './weatherService'
@@ -197,7 +197,6 @@ export function todayNextUp(input: { profile: FarmAccessProfile; today: string; 
 export type TodaySprayCard = { level: SprayLevel; headline: string; details: string[]; conditions: string; fieldName: string }
 
 export type TodayGrainLine = { headline: string; detail: string; to: string; state: unknown; estimateId: string }
-const price = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const bidDay = (date: string) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(`${date}T00:00:00.000Z`))
 const centsChange = (delta: number) => { const cents = Math.round(Math.abs(delta) * 100); return cents === 0 ? 'unchanged' : `${delta > 0 ? 'up' : 'down'} ${cents}¢` }
 /** The latest farmer-entered cash bid for the position's crop year and the one before it at the same elevator. A 2027 position
@@ -236,10 +235,10 @@ export function todayGrainLine(input: { profile: FarmAccessProfile; grain: Grain
     const { latest, previous } = bids
     if (latest.cash_price !== null) {
       const change = previous?.cash_price != null ? `, ${centsChange(latest.cash_price - previous.cash_price)} since ${bidDay(previous.bid_date)}` : ''
-      bid = `${latest.elevator} ${price.format(latest.cash_price)}${change}`
+      bid = `${latest.elevator} ${grainBidFormat.format(latest.cash_price)}${change}`
     } else {
       const change = previous ? `, ${centsChange(latest.basis - previous.basis)} since ${bidDay(previous.bid_date)}` : ''
-      bid = `${latest.elevator} basis ${latest.basis >= 0 ? '+' : '−'}${price.format(Math.abs(latest.basis))}${change}`
+      bid = `${latest.elevator} basis ${latest.basis >= 0 ? '+' : '−'}${grainBidFormat.format(Math.abs(latest.basis))}${change}`
     }
   }
   return { headline: `${commodity} ${scope.crop_year}${entity === null ? '' : ` (${entity})`}: ${sold}% sold`, detail: `${plan} · ${bid}`, to: '/grain', state: todayGrainLineIntent(estimate.id), estimateId: estimate.id }

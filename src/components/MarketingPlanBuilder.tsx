@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef } from 'react'
 import type { CropBudget, BudgetCostLine } from '../data/profitability'
 import type { GrainServices, GrainWorkspace, PositionScope } from '../data/grain'
-import { sameScope } from '../data/grain'
+import { grainBidFormat, sameScope } from '../data/grain'
 import type { MarketingPlanSettings, MarketingPlanTarget } from '../data/grain'
 import { marketingBudget, missingMarketingCosts } from '../data/marketingBudget'
 import { todayCashBid } from '../data/todayMarketing'
@@ -28,7 +28,6 @@ const strategies: Record<Strategy, { name: string; total: number; months: PlanMo
 
 type BudgetData = { budget: CropBudget; costLines: BudgetCostLine[] } | null
 
-const bid = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 6 })
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const whole = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
 
@@ -238,7 +237,7 @@ export function MarketingPlanBuilder({
     const prices = additions.map(item => item.stagePrice)
     const low = hasNewTargets ? Math.min(...prices) : 0
     const high = hasNewTargets ? Math.max(...prices) : 0
-    const bidRange = low === high ? bid.format(low) : bid.format(low) + '–' + bid.format(high)
+    const bidRange = low === high ? grainBidFormat.format(low) : grainBidFormat.format(low) + '–' + grainBidFormat.format(high)
     const savedTiming = savedChecks?.timing_by_month ?? {}
     const changedMonths = [...new Set([...Object.keys(savedTiming), ...Object.keys(activeTiming)])].filter(month =>
       savedTiming[month]?.delivery_month !== activeTiming[month]?.delivery_month ||

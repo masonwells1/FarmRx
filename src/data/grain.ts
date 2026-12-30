@@ -931,6 +931,9 @@ export function basisLooksLikeCents(value: number): boolean {
   return Number.isFinite(value) && Math.abs(value) >= BASIS_CENTS_LIMIT
 }
 
+/** Stored cash bids use up to six decimals. Keep the displayed price consistent with the profit calculation. */
+export const grainBidFormat = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 6 })
+
 /** The basis columns keep six decimals, so the question shows every one of them: "Keep this basis" saves exactly the figure asked about. */
 const basisAsTyped = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6, useGrouping: false })
 export function basisCentsPrompt(value: number): { title: string; body: string; confirmLabel: string } {

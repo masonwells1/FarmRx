@@ -8,7 +8,7 @@ import type { Field, FieldsRepository } from './data/fields'
 import type { InventoryRepository, InventoryWorkspace } from './data/inventory'
 import type { Notification, NotificationsRepository } from './data/notifications'
 import type { PendingPassOutcome, ProgramsRepository } from './data/programs'
-import { deliveryDefaultEstimate, type GrainRepository, type GrainWorkspace } from './data/grain'
+import { deliveryDefaultEstimate, grainBidFormat, type GrainRepository, type GrainWorkspace } from './data/grain'
 import type { ProfitabilityRepository, ProfitabilityWorkspace } from './data/profitability'
 import { calculateCurrentMarketingPosition, profitAtBid } from './data/currentMarketingPosition'
 import { todayCashBid, todayMarketingChoices } from './data/todayMarketing'
@@ -27,7 +27,7 @@ import { farmerError } from './lib/farmerErrors'
 type Section<T> = { status: 'loading' } | { status: 'ready'; data: T } | { status: 'failed'; message: string }
 type TodaySnapshots = { fields: Section<Field[]>; equipment: Section<EquipmentTasksWorkspace | null>; notifications: Section<Notification[] | null>; inventory: Section<InventoryWorkspace | null>; programs: Section<ReadonlyMap<string, PendingPassOutcome> | null>; grain: Section<GrainWorkspace | null> }
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
-const pricePerBu = (price: number | null) => price === null ? '—' : money.format(price) + '/bu'
+const pricePerBu = (price: number | null) => price === null ? '—' : grainBidFormat.format(price) + '/bu'
 const loading = { status: 'loading' } as const
 const ready = <T,>(data: T): Section<T> => ({ status: 'ready', data })
 const failed = <T,>(error: unknown, action: string): Section<T> => ({ status: 'failed', message: farmerError(error, action) })

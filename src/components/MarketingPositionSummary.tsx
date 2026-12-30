@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { CashBid } from '../data/grain'
+import { grainBidFormat, type CashBid } from '../data/grain'
 import { formatFarmDate } from '../lib/farmDate'
 import { profitAtBid, type CurrentMarketingPosition } from '../data/currentMarketingPosition'
 
@@ -10,7 +10,7 @@ const dollarsPerBu = (value: number | null) => value === null ? '—' : money.fo
 export function MarketingPositionSummary({ position, localBid }: { position: CurrentMarketingPosition; localBid?: CashBid | null }) {
   const [trial, setTrial] = useState<string | null>(null)
   const bidText = trial ?? String(localBid?.cash_price ?? '')
-  const bid = /^(?:\d+\.?\d*|\.\d+)$/.test(bidText) && (bidText.split('.')[1]?.length ?? 0) <= 4 && Number(bidText) <= 999999 ? Number(bidText) : null
+  const bid = /^(?:\d+\.?\d*|\.\d+)$/.test(bidText) && (bidText.split('.')[1]?.length ?? 0) <= 6 && Number(bidText) < 1_000_000 ? Number(bidText) : null
   const example = bid === null || !position.unpricedBushels ? null : profitAtBid(position, bid)
   const mismatch = Math.abs(position.estimatedYieldPerAcre - position.budgetYieldPerAcre) >= 0.005
   return <aside className="marketing-position-summary" aria-label="Current marketing position">
@@ -29,12 +29,12 @@ export function MarketingPositionSummary({ position, localBid }: { position: Cur
     {trial === null && localBid && position.unpricedBushels > 0 && <p className="marketing-position-note">{localBid.elevator} · {formatFarmDate(localBid.bid_date)}</p>}
     {!position.shortfallBushels && position.projectedProfitPerAcre !== null && position.projectedProfitTotal !== null && <>
       {position.unpricedBushels > 0 && <label className="position-bid">Local bid for unpriced grain ($/bu)
-        <input inputMode="decimal" value={bidText} placeholder={position.budgetBid.toFixed(2)}
+        <input inputMode="decimal" value={bidText} placeholder={String(position.budgetBid)}
           onChange={e => setTrial(e.target.value)} />
       </label>}
-      {position.unpricedBushels > 0 && bidText && bid === null ? <p role="alert">Enter a bid from $0 to $999,999 with up to four decimals.</p> :
+      {position.unpricedBushels > 0 && bidText && bid === null ? <p role="alert">Use up to six decimals for a bid from $0 to less than $1,000,000.</p> :
         <p className="marketing-position-note" aria-live="polite">
-          {!position.unpricedBushels ? 'All grain priced' : example ? 'At your ' + money.format(Number(bidText)) + '/bu bid' : 'At the budget’s ' + money.format(position.expectedBudgetPrice) + '/bu net price'}
+          {!position.unpricedBushels ? 'All grain priced' : example ? 'At your ' + grainBidFormat.format(Number(bidText)) + '/bu bid' : 'At the budget’s ' + grainBidFormat.format(position.expectedBudgetPrice) + '/bu net price'}
           {' · '}<strong>{money.format(example?.perAcre ?? position.projectedProfitPerAcre)}/ac ({money.format(example?.total ?? position.projectedProfitTotal)} total)</strong>.
           {' '}Includes priced sales, fees and settlement deductions.
         </p>}
