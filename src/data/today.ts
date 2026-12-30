@@ -214,10 +214,10 @@ function latestLocalBids(workspace: GrainWorkspace, scope: PositionScope): { lat
  * the farm's current month by the Overview's own rule; the bid is the latest farmer-entered cash
  * bid for the commodity with its change since the previous bid at the same elevator. The line opens the Overview on that
  * estimate so the two screens agree. Absent data is said plainly; without a production estimate there is no line. */
-export function todayGrainLine(input: { profile: FarmAccessProfile; grain: GrainWorkspace | null; today: string }): TodayGrainLine | null {
+export function todayGrainLine(input: { profile: FarmAccessProfile; grain: GrainWorkspace | null; today: string; estimateId?: string }): TodayGrainLine | null {
   const { profile, grain, today } = input
   if (!grain || !canAccessFarmModule(profile, 'grain')) return null
-  const estimate = deliveryDefaultEstimate(grain.production_estimates)
+  const estimate = grain.production_estimates.find(row => row.id === input.estimateId) ?? deliveryDefaultEstimate(grain.production_estimates)
   if (!estimate) return null
   const scope = scopeOf(estimate)
   const commodity = grain.fields.commodities.find((item) => item.id === scope.commodity_id)?.name ?? scope.commodity_id
