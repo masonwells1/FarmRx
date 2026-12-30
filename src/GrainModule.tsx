@@ -1245,10 +1245,12 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
               scope={selectedScope}
               budgetId={budgetPlanId}
               saleLimit={saleLimits[scopeKey(selectedScope)] ?? null}
-              onChecksSaved={saved => setWorkspace(current => {
+              onChecksSaved={(saved, added) => setWorkspace(current => {
                 if (!current || current.fields.farm.id !== saved.farm_id) return current;
                 const otherCrops = (current.marketing_plan_settings ?? []).filter(row => !sameScope(row, saved));
-                return { ...current, marketing_plan_settings: [...otherCrops, saved] };
+                const currentIds = new Set(current.marketing_plan_targets.map(row => row.id));
+                return { ...current, marketing_plan_settings: [...otherCrops, saved],
+                  marketing_plan_targets: [...current.marketing_plan_targets, ...added.filter(row => !currentIds.has(row.id))] };
               })}
               onSaved={refresh}
             />}
