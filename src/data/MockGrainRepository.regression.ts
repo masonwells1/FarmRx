@@ -56,6 +56,12 @@ assert(!mockFirmOfferIsExpired({ expires_on: '2026-07-13' } as FirmOffer, new Da
     const targetsOnlySaved = await repo.getData()
     assert(keptTargets.targets.length === 0 && keptTargets.settings.storage_capacity_bushels === 120000 && sameScopeRows.every(row => targetsOnlySaved.marketing_plan_targets.some(item => item.id === row.id)), 'An atomic settings-only save must leave existing month targets intact.')
     const beforeConflict = keptTargets.settings
+    const duplicateTargets = sameScopeRows.map(() => sameScopeRows[0])
+    let duplicateRejected = false
+    try {
+      await repo.saveMarketingPlan(scope, { harvest_month: 10, pre_harvest_limit_pct: 40, cash_needed_by: null, cash_need_amount: null, storage_capacity_bushels: 150000, timing_by_month: {} }, beforeConflict.updated_at, duplicateTargets, [])
+    } catch (error) { duplicateRejected = error instanceof Error && error.message === 'MARKETING_PLAN_TARGETS_CHANGED' }
+    assert(duplicateRejected && (await repo.getData()).marketing_plan_settings?.find(row => row.id === beforeConflict.id)?.storage_capacity_bushels === 120000, 'Duplicate target IDs must not hide a missing month or overwrite settings.')
     const staleTargets = sameScopeRows
     await repo.replaceMarketingPlanTargets(scope, sameScopeRows.map(row => row.id === sameScopeRows[0].id ? { ...row, notes: 'Updated in another view' } : row))
     let staleRejected = false
