@@ -1,3 +1,5 @@
+import { roundDecimalHalfUp } from './decimal'
+
 export interface StoragePlanTarget {
   targetMonth: string
   bushels: number
@@ -34,7 +36,9 @@ export function additionalHarvestDelivery(shortfallBushels: number, extraBushels
 }
 
 export function commercialStorageEstimate(shortfallBushels: number, dollarsPerBushel: number) {
-  if (!Number.isFinite(shortfallBushels) || shortfallBushels < 0 || !Number.isFinite(dollarsPerBushel) || dollarsPerBushel < 0 || dollarsPerBushel > 100) return null
-  const cents = Math.round(shortfallBushels * dollarsPerBushel * 100)
-  return Number.isSafeInteger(cents) ? cents / 100 : null
+  if (!Number.isFinite(shortfallBushels) || shortfallBushels < 0 || !Number.isFinite(dollarsPerBushel) || dollarsPerBushel < 0 || dollarsPerBushel !== roundDecimalHalfUp(dollarsPerBushel, 6)) return null
+  const total = shortfallBushels * dollarsPerBushel
+  if (!Number.isSafeInteger(Math.round(total * 100))) return null
+  // The gap comes from percentages. Round away floating-point noise before rounding to cents.
+  return roundDecimalHalfUp(roundDecimalHalfUp(total, 8), 2)
 }

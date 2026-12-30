@@ -1997,13 +1997,43 @@ async function cornPlanFixture(page: Page, context: BrowserContext) {
   const settings: Record<string, unknown>[] = []
   const targets: Record<string, unknown>[] = []
   const estimates = [estimate]
+  const cashBids: Record<string, unknown>[] = []
   const unexpected = await mockSupabase(page,[farm],[],true,1,ownerProfile,userId,{},{
     fields: [{ ...rowsFor('fields', farm)[0], total_acres: 1000 }],
     crop_assignments: [{ ...rowsFor('crop_assignments', farm)[0], crop_year: 2027, planted_acres: 1000, expected_yield_per_acre: 200 }],
-    production_estimates:estimates, grain_contracts:contracts, marketing_plan_targets: targets, marketing_plan_settings: settings, crop_budgets:[budget], budget_cost_lines:[cost],
+    production_estimates:estimates, cash_bids:cashBids, grain_contracts:contracts, marketing_plan_targets: targets, marketing_plan_settings: settings, crop_budgets:[budget], budget_cost_lines:[cost],
   })
   const planWrites = await mockPlanSave(page, settings, targets)
-  return { farm, estimate, estimates, contracts, settings, targets, planWrites, unexpected }
+  return { farm, estimate, estimates, contracts, settings, targets, planWrites, unexpected, budget, cashBids }
+}
+
+test('Today shows only a matching 2027 cash bid, recalculates profit and opens that exact marketing budget', async ({ page, context }) => {
+  const { farm, cashBids, budget, planWrites, unexpected } = await cornPlanFixture(page, context)
+  const marketing = page.locator('.today-marketing-summary')
+  const wrongYear = todayRows(farm).cash_bids![0] as Record<string, unknown>
+  cashBids.push(wrongYear)
+  await page.goto('/today')
+  await expect(marketing).toContainText('Budget bid')
+  await expect(marketing).toContainText('$4.75')
+  await expect(marketing).toContainText('72,000')
+  await expect(marketing).toContainText('$5.15')
+  await expect(marketing).toContainText('$5.43')
+  await expect(marketing).toContainText('180,000')
+  await expect(marketing).not.toContainText('$4.07')
+  cashBids.push({ ...wrongYear, id: '00000000-0000-4000-8000-000000007249', cash_price: 5.25,
+    elevator: 'Home elevator', delivery_start: '2027-10-01', delivery_end: '2027-10-31' })
+  await page.reload()
+  await expect(marketing).toContainText('Home elevator')
+  await expect(marketing).toContainText('$5.25')
+  await expect(marketing).toContainText('$18,000')
+  await expect(marketing).not.toContainText('72,000')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1)
+  await marketing.getByRole('link', { name: 'Review marketing plan' }).click()
+  await expect(page.locator('.marketing-plan-builder')).toContainText(budget.name)
+  await expect(page.locator('.template-bar')).toHaveCount(0)
+  await expect(page.getByLabel('Crop and year').first().locator('option:checked')).toContainText('2027')
+  expect(planWrites()).toBe(0)
+  expect(unexpected).toEqual([])
 }
 
 test('2027 corn can save limits first, compare storage options and move one delivery without pricing grain', async ({ page, context }) => {
@@ -3968,6 +3998,7 @@ test('Today shows a worker without financial access no grain tile and no grain l
   await expect(page.getByRole('heading', { name: 'What are you recording?' })).toBeVisible()
   await expect(page.getByRole('list', { name: 'Record' }).getByRole('button')).toHaveText(['Rain', 'Scouting note', 'Spray record', 'Task', 'Harvest', 'Pass due today'])
   await expect(page.getByRole('link', { name: /^Grain:/ })).toHaveCount(0)
+  await expect(page.locator('.today-marketing-summary')).toHaveCount(0)
   const nextUp = page.getByRole('region', { name: 'Next up' })
   await expect(nextUp.getByRole('link')).toHaveCount(4)
   await expect(nextUp.getByText('Service overdue')).toBeVisible()

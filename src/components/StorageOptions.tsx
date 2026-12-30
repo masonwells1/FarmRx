@@ -25,14 +25,29 @@ export function StorageOptions({
   const selected = options.find(option => option.targetMonth === selectedMonth) ?? options[0]
   const gap = Math.max(0, estimatedNeedBushels - capacityBushels)
   const extra = extraText.trim() === '' ? 0 : Number(extraText)
-  const scenario = extraText.trim() === '' ? { reducedBushels: 0, remainingBushels: gap } : additionalHarvestDelivery(gap, extra)
+  const scenario = additionalHarvestDelivery(gap, extra)
   const invalidExtra = !scenario || extra > estimatedNeedBushels
   const rate = storageRateText.trim() === '' ? null : Number(storageRateText)
-  const estimate = rate === null ? null : commercialStorageEstimate(gap, rate)
+  const storageCost = (bushels: number) => rate === null ? null : commercialStorageEstimate(bushels, rate)
+  const estimate = storageCost(gap)
   const invalidRate = rate !== null && estimate === null
+  const remainingCost = scenario && !invalidExtra ? storageCost(scenario.remainingBushels) : null
 
   return <section className="marketing-storage-options" aria-label="Storage options">
-    <p><strong>{whole.format(gap)} bu over entered storage capacity.</strong></p>
+    <p role="status"><strong>{whole.format(gap)} bu over storage capacity</strong></p>
+    <p>Compare options for {monthName(harvestMonth)}. Estimates do not change profit, sales or payments.</p>
+    <label>Commercial storage rate ($/bu for the full period)
+      <input type="number" min="0" step="any" inputMode="decimal" value={storageRateText}
+        onChange={event => setStorageRateText(event.target.value)} placeholder="Optional quote" />
+    </label>
+    {invalidRate && <p className="form-error" role="alert">Check your storage quote. Use a positive rate or zero, up to six decimal places.</p>}
+    {estimate !== null && <p>Store the full gap for <strong>{dollars.format(estimate)}</strong>.</p>}
+    <label>Additional harvest delivery to test (bu)
+      <input type="number" min="0" max={estimatedNeedBushels} step="any" inputMode="decimal" value={extraText}
+        onChange={event => setExtraText(event.target.value)} placeholder="Optional bushels" />
+    </label>
+    {invalidExtra && <p className="form-error" role="alert">Enter from 0 to {whole.format(estimatedNeedBushels)} bushels.</p>}
+    {!invalidExtra && extra > 0 && <p aria-live="polite">Delivering another {whole.format(extra)} bu would leave <strong>{whole.format(scenario.remainingBushels)} bu</strong> to store off farm{remainingCost !== null && !invalidRate ? ' for ' + dollars.format(remainingCost) : ''}.</p>}
     {options.length > 0 && <>
       <label>Planned target for harvest delivery
         <select value={selected?.targetMonth ?? ''} onChange={event => setSelectedMonth(event.target.value)}>
@@ -41,23 +56,10 @@ export function StorageOptions({
           </option>)}
         </select>
       </label>
-      {selected && <p>Scheduling this planned target at harvest would reduce the estimated storage gap by {whole.format(selected.shortfallReducedBushels)} bu. {whole.format(selected.remainingShortfallBushels)} bu would still need a storage plan.</p>}
+      {selected && <p>Moving this delivery to harvest leaves <strong>{whole.format(selected.remainingShortfallBushels)} bu</strong> over capacity. Only the draft delivery month changes.</p>}
       <button type="button" className="secondary-action" disabled={!selected} onClick={() => selected && onPlanHarvestDelivery(selected.targetMonth, harvestMonth)}>
         Plan selected delivery at harvest
       </button>
-      <p className="panel-note">This changes its expected delivery date in your draft plan. Save the plan to keep it. This does not schedule a truck or make a sale.</p>
     </>}
-    <label>Additional harvest delivery to test, not already in this plan (bu, optional)
-      <input type="number" min="0" max={estimatedNeedBushels} step="any" inputMode="decimal" value={extraText}
-        onChange={event => setExtraText(event.target.value)} placeholder="Test a bushel amount" />
-    </label>
-    {invalidExtra && <p className="form-error" role="alert">Enter from 0 to {whole.format(estimatedNeedBushels)} bushels.</p>}
-    {!invalidExtra && extra > 0 && <p>In this what-if, an extra {whole.format(extra)} bu delivered at harvest would reduce the estimated storage gap by {whole.format(scenario.reducedBushels)} bu, leaving {whole.format(scenario.remainingBushels)} bu to plan storage for. This does not add a target, sale or cash receipt.</p>}
-    <label>Estimated commercial storage rate ($/bu for the full storage period, optional)
-      <input type="number" min="0" max="100" step="0.001" inputMode="decimal" value={storageRateText}
-        onChange={event => setStorageRateText(event.target.value)} placeholder="Enter a quoted rate" />
-    </label>
-    {invalidRate && <p className="form-error" role="alert">Enter a commercial storage rate from $0 to $100 per bushel.</p>}
-    {estimate !== null && <p>At this rate, storing the {whole.format(gap)} bu gap costs {dollars.format(estimate)}. This estimate does not add planned sales or change projected profit or cash receipts.</p>}
   </section>
 }
