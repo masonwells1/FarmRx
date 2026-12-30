@@ -4906,7 +4906,7 @@ test('Marketing this week gives a first plan step when the 2027 crop has no targ
 
 test('Marketing this week shows an upcoming 2027 target against a fresh local bid and carries the same crop into its plan', async ({ page, context }) => {
   await page.clock.setFixedTime(new Date(now))
-  const { cashBids, targets, settings, budget, planWrites, unexpected } = await cornPlanFixture(page, context)
+  const { cashBids, targets, settings, budget, estimate, estimates, planWrites, unexpected } = await cornPlanFixture(page, context)
   cashBids.push({ id: '00000000-0000-4000-8000-000000007281', farm_id: farmA, elevator: 'Home elevator', commodity_id: commodityId,
     bid_date: '2026-07-15', basis: -0.2, cash_price: 5.25, delivery_start: '2027-10-01', delivery_end: '2027-10-31', notes: null, created_at: now, updated_at: now })
   targets.push({ id: '00000000-0000-4000-8000-000000007282', farm_id: farmA, crop_year: 2027, commodity_id: commodityId,
@@ -4938,6 +4938,7 @@ test('Marketing this week shows an upcoming 2027 target against a fresh local bi
   await expect.poll(() => alerts).toEqual([expect.objectContaining({
     kind: 'price_target', farmId: farmA, targetId: targets[0]!.id, observationId: cashBids[0]!.id,
   })])
+  estimates.push({ ...estimate, id: '00000000-0000-4000-8000-000000007284', crop_year: 2026 })
   settings.push({ id: '00000000-0000-4000-8000-000000007283', farm_id: farmA, crop_year: 2027, commodity_id: commodityId,
     operating_entity_id: null, enterprise_label: null, harvest_month: 10, pre_harvest_limit_pct: 40, storage_capacity_bushels: null,
     cash_needed_by: null, cash_need_amount: null, timing_by_month: { '2027-03-01': { delivery_month: '2027-11-01', payment_date: null } },
@@ -4946,7 +4947,12 @@ test('Marketing this week shows an upcoming 2027 target against a fresh local bi
   await expect(planActions).toContainText('November 2027 delivery')
   await expect(planActions).not.toContainText('meets')
   await planActions.getByRole('link', { name: 'Record bid' }).click()
-  await expect(page.locator('.basis-entry').getByLabel('Delivery month')).toHaveValue('2027-11')
+  const delivery = page.locator('.basis-entry').getByLabel('Delivery month')
+  await expect(delivery).toHaveValue('2027-11')
+  await page.locator('.grain-year select').selectOption('2026')
+  await expect(delivery).toHaveValue('')
+  await page.locator('.grain-year select').selectOption('2027')
+  await expect(delivery).toHaveValue('2027-11')
   expect(planWrites()).toBe(0)
   expect(unexpected).toEqual([])
 })
