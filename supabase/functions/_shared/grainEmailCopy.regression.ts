@@ -4,7 +4,6 @@ const base: GrainEmailDetails = { kind: 'price_target', crop_year: 2027, commodi
 const check = (kind: GrainEmailDetails['kind'], values: Partial<GrainEmailDetails>, patterns: RegExp[], url: string) => {
   const result = grainEmailCopy({ ...base, ...values, kind })
   if (patterns.some((pattern) => !pattern.test(result.subject + result.text)) || !result.text.includes(url) || result.subject.includes('$')) throw new Error(`Grower email copy failed for ${kind}: ${result.subject}\n${result.text}`)
-  return result
 }
 
 check('price_target', {}, [/Dec 28, 2026 cash bid/, /2027 Yellow Corn/, /\$4\.92\/bu/, /\$4\.80\/bu or higher/, /bids and plan/], 'https://farm-rx.vercel.app/grain/plan')
@@ -16,7 +15,9 @@ check('usda_report', { report_name: 'Grain Stocks', reminder_date: '2027-01-12' 
 check('marketing_pct_marketed_goal', { threshold: 35, marketed_pct: 28.5 }, [/contracted 28\.5%/, /goal is 35%/], 'https://farm-rx.vercel.app/grain/alerts')
 check('marketing_pct_marketed_goal', { threshold: 28.4500001, marketed_pct: 28.45 }, [/contracted just under 28\.45%/, /goal is 28\.45%/], 'https://farm-rx.vercel.app/grain/alerts')
 
-const guarded = grainEmailCopy({ ...base, commodity_name: '<img>\nY Corn', threshold: Number.NaN, bid_price: -1, reminder_date: '2027-02-31' })
-if (guarded.text.includes('<img>') || guarded.text.includes('NaN') || guarded.text.includes('$-1') || guarded.text.includes('Feb 31, 2027')) throw new Error('Grower email copy must guard invalid display values.')
+check('target_deadline', { reminder_date: '2027-02-31' }, [/target is coming up\. Review/], 'https://farm-rx.vercel.app/grain/plan')
+check('marketing_deadline', { reminder_date: '2026-12-28' }, [/target is past due \(Dec 28, 2026\)/], 'https://farm-rx.vercel.app/grain/alerts')
+const guarded = grainEmailCopy({ ...base, commodity_name: '<img>\nY Corn', threshold: Number.NaN, bid_price: -1 })
+if (guarded.text.includes('<img>') || guarded.text.includes('NaN') || guarded.text.includes('$-1') || !guarded.text.startsWith('A cash bid reached your saved target.')) throw new Error('Grower email copy must guard invalid display values.')
 
 console.log('Grain email copy regressions passed (all alert kinds, friendly dates, exact prices, safe percentages and wording).')

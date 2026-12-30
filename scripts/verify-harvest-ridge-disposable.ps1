@@ -50,23 +50,15 @@ function Invoke-HarvestRidgeSql([string]$Sql){
   $output=@($Sql|docker exec -i $db psql -X -q -At -v ON_ERROR_STOP=1 -U postgres -d postgres 2>&1);if($LASTEXITCODE-ne0){throw 'Harvest Ridge focused SQL assertion failed.'};return [string]::Join("`n",[string[]]$output)
 }
 
+. (Join-Path $root 'scripts/season-public-snapshot.ps1')
 function Get-HarvestRidgePhaseSnapshot {
   param([hashtable]$ExcludedRows=@{})
-  $tables=@((Invoke-HarvestRidgeSql "select tablename from pg_catalog.pg_tables where schemaname='public' order by tablename;")-split"`r?`n"|Where-Object{$_})
-  $lines=[Collections.Generic.List[string]]::new()
-  foreach($table in $tables){
-    if($table-notmatch'^[a-z][a-z0-9_]*$'){throw 'Harvest Ridge snapshot found an unsafe public table name.'}
-    $where='true'
-    if($ExcludedRows.ContainsKey($table)){
-      $clauses=foreach($entry in @($ExcludedRows[$table])){$parts=@([string]$entry-split':',2);if($parts.Count-ne2-or$parts[0]-cnotin@('id','operation_id')-or$parts[1]-notmatch'^[0-9a-f]{8}-[0-9a-f-]{27}$'){throw 'Harvest Ridge snapshot exclusion is invalid.'};"$($parts[0]) <> '$($parts[1])'::uuid"}
-      $where=$clauses-join' and '
-    }
-    $json=Invoke-HarvestRidgeSql "select coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text),'[]'::jsonb)::text from (select * from public.`"$table`" where $where) r;"
-    $lines.Add("$table|$json")
+  $overrides = @{}
+  foreach ($table in $ExcludedRows.Keys) {
+    $clauses=foreach($entry in @($ExcludedRows[$table])){$parts=@([string]$entry-split':',2);if($parts.Count-ne2-or$parts[0]-cnotin@('id','operation_id')-or$parts[1]-notmatch'^[0-9a-f]{8}-[0-9a-f-]{27}$'){throw 'Harvest Ridge snapshot exclusion is invalid.'};"$($parts[0]) <> '$($parts[1])'::uuid"}
+    $overrides[$table] = $clauses -join ' and '
   }
-  $sequenceJson=Invoke-HarvestRidgeSql "select coalesce(jsonb_agg(jsonb_build_object('name',sequencename,'last_value',last_value) order by sequencename),'[]'::jsonb)::text from pg_catalog.pg_sequences where schemaname='public';"
-  $lines.Add("__public_sequences|$sequenceJson")
-  return [string]::Join("`n",$lines)
+  Get-SeasonPublicSnapshot ${function:Invoke-HarvestRidgeSql} $overrides
 }
 
 function Invoke-HarvestRidgePhase {

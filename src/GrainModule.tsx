@@ -4062,6 +4062,7 @@ export function ContractEntry({
   // Controlled, so a problem with a field inside it (a delivery date, the premium) can open it to show
   // that field rather than reporting a box the farmer cannot see.
   const [detailsOpen, setDetailsOpen] = useState(!!initialOffer);
+  const pendingContract = useRef<GrainContract | null>(null);
   const submitLock = useRef(createSubmitLock());
   const contracted = directSaleBushels(workspace, scope) + scopeRows(workspace.grain_contracts, scope).reduce((sum, item) => sum + item.bushels, 0);
   const pending = pendingFirmOfferBushels(workspace, scope);
@@ -4085,7 +4086,8 @@ export function ContractEntry({
     event.preventDefault();
     if (isSaving || submitting || !submitLock.current.acquire()) return;
     try {
-      const timestamp = new Date().toISOString();
+      const previous = pendingContract.current;
+      const timestamp = previous?.created_at ?? new Date().toISOString();
       const draft: Omit<GrainContract, "id"> = {
       ...scope,
       contract_type: type,
@@ -4109,7 +4111,7 @@ export function ContractEntry({
       deferred_payment_date: detailsAvailable && marketingType === "deferred_payment" ? deferredPaymentDate || null : null,
       landlord_name: detailsAvailable ? landlordName.trim() || null : null,
       landlord_share_pct: detailsAvailable && landlordShare !== "" ? Number(landlordShare) : null,
-      notes: null,
+      notes: preset?.notes ?? null,
       created_at: timestamp,
       updated_at: timestamp,
       };
@@ -4137,21 +4139,28 @@ export function ContractEntry({
         const asCents = Number((draft.premium_cents_per_bu * 100).toFixed(4));
         if (!(await confirmDialog({ title: `Premium of ${draft.premium_cents_per_bu}¢ per bushel?`, body: `Premium is entered in cents, so ${draft.premium_cents_per_bu} is less than one cent. For ${asCents}¢, type ${asCents}.`, confirmLabel: "Keep this premium" }))) return;
       }
+      const keys = Object.keys(draft) as (keyof typeof draft)[];
+      const sameTerms = (row: GrainContract) => keys.every(key =>
+        key === "created_at" || key === "updated_at" || (row[key] ?? null) === (draft[key] ?? null));
+      if (previous && !sameTerms(previous)) {
+        setError("Check Contracts for the earlier sale before changing it. Retry with the original terms, or reload after checking.");
+        return;
+      }
+      if (!previous && !initialOffer && workspace.grain_contracts.some(sameTerms) && !(await confirmDialog({
+        title: "Record another matching sale?",
+        body: `You already have a matching contract for ${displayBushels(draft.bushels)} bu with ${buyer}. Record another only if this is a separate sale.`,
+        confirmLabel: "Record another",
+      }))) return;
       setSubmitting(true);
-      const contractId = services.createGrainId();
-      const contract: GrainContract = {
-        ...draft,
-        id: contractId,
-        notes: initialOffer
-          ? offerToContract(initialOffer, contractId, timestamp, workspace.fields.farm.time_zone).notes
-          : null,
-      };
+      const contract = previous ?? { ...draft, id: services.createGrainId() };
+      pendingContract.current = contract;
       onReceipt(contract.id);
       if (onFilled) await onFilled(contract);
       else {
         await services.grainRepository.saveContract(contract);
         await onSaved();
       }
+      pendingContract.current = null;
       // Buyer and type stay for the next sale to the same buyer; the delivery window does not, so it can never ride along hidden.
       if (!initialOffer) {
         setBushelCount("");
@@ -4580,7 +4589,8 @@ export function ContractActions({ contract, unpricedBushels, workspace, services
   const [deliveredOn, setDeliveredOn] = useState(farmToday); const [deliveryNote, setDeliveryNote] = useState("");
   const missingLeg = contract.contract_type === "basis" ? "futures_price" : contract.contract_type === "hta" ? "basis" : null;
   // A load ticket that names this contract records its own delivery row, so the same truck typed here would count twice.
-  const fromLoads = workspace.grain_contract_deliveries.filter((item) => item.grain_contract_id === contract.id && item.grain_load_id).reduce((sum, item) => sum + item.bushels, 0);
+  const deliveries = workspace.grain_contract_deliveries.filter(item => item.grain_contract_id === contract.id);
+  const fromLoads = deliveries.filter(item => item.grain_load_id).reduce((sum, item) => sum + item.bushels, 0);
   // The contract note lives in Correct or delete, which a delivered contract no longer offers, so the advice is given only where it can be followed.
   const noteAdvice = workspace.capabilities?.contract_edit_delete !== false && contractIsCorrectable(workspace, contract.id) ? " Add a contract note under Correct or delete for any correction." : "";
   const finalize = async () => { if (!missingLeg || !lock.current.acquire()) return; setSaving(true); try { const value = Number(price); if (price.trim() === "" || !Number.isFinite(value) || (missingLeg === "futures_price" && value <= 0)) { setPriceMessage(missingLeg === "basis" ? "Enter a valid basis." : "Enter a futures price above zero."); return } setPriceMessage(""); const centsNote = missingLeg === "basis" && basisLooksLikeCents(value) ? ` ${basisCentsPrompt(value).body}` : ""; if (!(await confirmDialog({ title: `Set ${missingLeg === "basis" ? "basis" : "futures price"} to ${pricePerBu.format(value)}/bu?`, body: `This cannot be changed afterward.${noteAdvice}${centsNote}`, confirmLabel: "Set price", destructive: true }))) return; await services.grainRepository.finalizeContractPriceLeg(contract.id, missingLeg, value); setPriceMessage(`Price leg set.${noteAdvice}`); await onSaved() } catch (error) { setPriceMessage(farmerError(error, "set this price")) } finally { lock.current.release(); setSaving(false) } };
@@ -4606,9 +4616,16 @@ export function ContractActions({ contract, unpricedBushels, workspace, services
         if (deliveredOn > today) { setMessage("The delivery date cannot be in the future."); return }
         // A manual delivery cannot be undone, so a year typo (2016 for 2026) is asked about before it becomes history.
         if (deliveredOn < `${contract.crop_year}-01-01` && !(await confirmDialog({ title: `Delivered on ${formatFarmDate(deliveredOn)}?`, body: `That is before the ${contract.crop_year} crop. Check the year before recording.`, confirmLabel: "Record delivery" }))) return;
+        const match = deliveries.some(item => !item.grain_load_id && item.delivered_on === deliveredOn &&
+          item.bushels === value && (item.note ?? "").trim() === deliveryNote.trim());
+        if (match && !(await confirmDialog({
+          title: "Record another matching delivery?",
+          body: `You already recorded ${displayBushels(value)} bu on ${formatFarmDate(deliveredOn)} for this contract. Record another only if this is a separate delivery.`,
+          confirmLabel: "Record another",
+        }))) return;
         if (fromLoads > 0 && !(await confirmDialog({ title: "Record this delivery by hand?", body: "Load tickets already count deliveries on this contract. Recording the same truck here would count it twice.", confirmLabel: "Record delivery" }))) return;
       }
-      const delivered = workspace.grain_contract_deliveries.filter((item) => item.grain_contract_id === contract.id).reduce((sum, item) => sum + item.bushels, 0);
+      const delivered = deliveries.reduce((sum, item) => sum + item.bushels, 0);
       // Rounded to the cent, as every bushel column keeps it, so float dust (0.01 + 2267.69 is a hair over 2267.7) never asks
       // about "0 bu more than the contract".
       const excess = Math.round((delivered + value - contract.bushels) * 100) / 100;

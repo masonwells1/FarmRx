@@ -51,13 +51,18 @@ $temp=Join-Path ([IO.Path]::GetTempPath()) ('maple-journal-'+[guid]::NewGuid().T
 [IO.Directory]::CreateDirectory($temp)|Out-Null
 try{
   $path=Join-Path $temp 'journal.json'
-  Assert-True ((Write-MapleSwapJournalAtomic $path captured stop $inventory $inventory)-eq$true) 'atomic write failed'
-  Assert-True ((Write-MapleSwapJournalAtomic $path stopped snapshot $inventory $inventory)-eq$true) 'atomic overwrite failed'
+  $isWindowsHost = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+  $systemName = $env:OS
+  try {
+    $env:OS = $null
+    Assert-True ((Write-MapleSwapJournalAtomic $path captured stop $inventory $inventory)-eq$true) 'atomic write failed'
+    Assert-True ((Write-MapleSwapJournalAtomic $path stopped snapshot $inventory $inventory)-eq$true) 'atomic overwrite failed'
+  } finally { $env:OS = $systemName }
   $j=Get-Content -Raw $path|ConvertFrom-Json
   Assert-True ($j.phase-ceq'stopped'-and$j.intended_next_action-ceq'snapshot') 'atomic overwrite content wrong'
-  if($env:OS-ceq'Windows_NT'){$acl=(& icacls $path)-join"`n";Assert-True($acl-match[regex]::Escape($env:USERNAME))'journal ACL was not preserved'}
+  if($isWindowsHost){$acl=(& icacls $path)-join"`n";Assert-True($acl-match[regex]::Escape($env:USERNAME))'journal ACL was not preserved'}
   Assert-True (@(Get-ChildItem $temp -Filter '*.tmp').Count-eq 0) 'temp journal leaked'
-  if($env:OS-ceq'Windows_NT'){$acl=Get-Acl $path;$unexpected=@($acl.Access|Where-Object{$_.IdentityReference.Value-notlike"*$env:USERNAME"});Assert-True($unexpected.Count-eq 0)'journal ACL grants an unexpected identity'}
+  if($isWindowsHost){$acl=Get-Acl $path;$unexpected=@($acl.Access|Where-Object{$_.IdentityReference.Value-notlike"*$env:USERNAME"});Assert-True($unexpected.Count-eq 0)'journal ACL grants an unexpected identity'}
 }finally{Remove-Item -LiteralPath $temp -Recurse -Force}
 $both=New-Mock;$both.Adapter.StopOriginal={throw 'PRIMARY_STOP'};$counter=@{n=0};$both.Adapter.InspectActualState={$counter.n++;if($counter.n-ge 2){throw 'RECOVERY_INSPECT'};[pscustomobject]$both.State}.GetNewClosure();try{Invoke-MapleSwapStateMachine $both.Adapter $inventory|Out-Null}catch{$aggregate=$_.Exception};$aggregateEvidence="$($aggregate.GetType().FullName)|$($aggregate.Message)|$($aggregate.InnerExceptions.Message-join'|')";Assert-True($aggregate-is[AggregateException]-and$aggregate.InnerExceptions.Count-eq 2-and$aggregateEvidence-match'PRIMARY_STOP'-and$aggregateEvidence-match'RECOVERY_INSPECT')"primary and recovery errors were not aggregated: $aggregateEvidence"
 Write-Output 'MAPLE_SEASON_DB_CLOCK_SWAP_ADAPTER_REGRESSION_PASS'

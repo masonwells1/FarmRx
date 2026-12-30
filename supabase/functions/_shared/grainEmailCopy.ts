@@ -31,7 +31,7 @@ export function grainEmailCopy(row: GrainEmailDetails): { subject: string; text:
   const reminder = dateLabel(reminderDate)
   const today = validDate(row.today)
   const dueIn = reminderDate && today ? Math.round((Date.parse(`${reminderDate}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000) : null
-  const due = dueIn === null ? 'coming up' : dueIn === 0 ? 'due today' : dueIn === 1 ? 'due tomorrow' : dueIn > 0 ? `due in ${dueIn} days` : `was due ${Math.abs(dueIn)} days ago`
+  const due = dueIn === null ? 'coming up' : dueIn === 0 ? 'due today' : dueIn === 1 ? 'due tomorrow' : dueIn > 0 ? `due in ${dueIn} days` : 'past due'
   const target = safeNumber(row.threshold)
   let subject = `Farm Rx ${commodity} grain alert`
   let detail = 'A saved grain alert needs your review.'
@@ -41,10 +41,10 @@ export function grainEmailCopy(row: GrainEmailDetails): { subject: string; text:
     const bidPrice = safeNumber(row.bid_price)
     const bidDate = dateLabel(row.bid_date)
     const direction = row.direction === 'at_or_below' ? 'or lower' : 'or higher'
-    const targetText = target === null ? 'your saved target' : `${price.format(target)}/bu`
-    const bidText = bidPrice === null ? `A cash bid reached your ${targetText} alert` : `The${bidDate ? ` ${bidDate}` : ''} cash bid for ${crop} was ${price.format(bidPrice)}/bu`
+    const targetText = target === null ? '' : ` Your alert was set for ${price.format(target)}/bu ${direction}.`
+    const bidText = bidPrice === null ? 'A cash bid reached your saved target' : `The${bidDate ? ` ${bidDate}` : ''} cash bid for ${crop} was ${price.format(bidPrice)}/bu`
     subject = `Farm Rx ${commodity} price alert`
-    detail = `${bidText}. Your alert was set for ${targetText}${target === null ? '' : ` ${direction}`}. Review your bids and plan.`
+    detail = `${bidText}.${targetText} Review your bids and plan.`
     if (row.kind === 'price_target') link = urls.plan
   } else if (row.kind === 'target_deadline' || row.kind === 'marketing_deadline') {
     subject = `Farm Rx ${commodity} marketing reminder`

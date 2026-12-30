@@ -1036,6 +1036,8 @@ test('the sidebar opens Grade Rx with the configured Farm Rx account', async ({ 
   await expect(page).toHaveURL(/\/login/)
   await expect(workspace).toHaveCount(0)
 
+  // Navigating during the initial claim can leave the next page without a controller.
+  await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated')
   await seedSession(context)
   const unexpected = await mockSupabase(page)
   await page.goto('/fields')
@@ -1044,10 +1046,7 @@ test('the sidebar opens Grade Rx with the configured Farm Rx account', async ({ 
   await page.goto('/fields')
   await expect(page.getByText('North Forty')).toBeVisible()
   await expect(page.locator('main').getByText(/Grade Rx/)).toHaveCount(0)
-  await page.evaluate(async () => {
-    await navigator.serviceWorker.ready
-    if (!navigator.serviceWorker.controller) await new Promise<void>((resolve) => navigator.serviceWorker.addEventListener('controllerchange', () => resolve(), { once: true }))
-  })
+  expect(await page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true)
   await launch()
   await expect(page).toHaveURL(/\/fields\/grade-rx$/)
   await expect(workspace).toHaveAttribute('data-grade-scope', `${userId}:${farmA}`)
@@ -2430,9 +2429,11 @@ test('Rent deals compare two offers on saved plans without changing a budget', a
   for (const bad of ['', '-5', '2,50', '2350', 'abc']) {
     await a.getByLabel('Cash rent ($/ac)').fill(bad)
     await expect(a).toContainText('Enter rent from $0 to $2,000.')
+    await expect(a.getByLabel('Cash rent ($/ac)')).toHaveAttribute('aria-invalid', 'true')
     await expect(answer).toHaveCount(0)
   }
   await a.getByLabel('Cash rent ($/ac)').fill('0')
+  await expect(a.getByLabel('Cash rent ($/ac)')).toHaveAttribute('aria-invalid', 'false')
   await expect(answer).toBeVisible()
   await b.getByLabel('Input plan').selectOption({ label: 'Not priced yet' })
   await expect(b.getByRole('alert')).toContainText('This plan has no costs yet.')
@@ -2970,6 +2971,49 @@ test('Back returns to the same spot after a long task list loads again', async (
   await page.goBack()
   await expect(page.locator('.task-card').first()).toBeVisible()
   await expect.poll(scrollTop).toBe(385)
+  expect(unexpected).toEqual([])
+})
+
+test('A saved service cannot be logged twice when its task fails to close', async ({ page, context }) => {
+  await seedSession(context)
+  const rows = todayRows(farms[0])
+  const unexpected = await mockSupabase(page, [farms[0]], [], true, 1, ownerProfile, userId, {}, rows)
+  const saved: string[] = []
+  let taskAttempts = 0
+  let logAttempts = 0
+  await page.route('**/rest/v1/rpc/save_service_log_entry', async route => {
+    if (++logAttempts === 1) return route.fulfill({ status: 409, json: { code: '23514', message: 'Service unavailable' } })
+    const { p_log: log } = route.request().postDataJSON()
+    saved.push(log.id)
+    await route.fulfill({ json: {
+      log: { ...log, farm_id: farmA, created_by: userId, created_at: now, updated_at: now },
+      interval: { ...rows.equipment_service_intervals![0] as object, last_done_on: log.service_date },
+      reading: null, interval_completion: { service_log_id: log.id, service_date: log.service_date },
+      interval_reading: { service_log_id: '00000000-0000-4000-8000-000000000902', meter_reading: 0 },
+    } })
+  })
+  await page.route('**/rest/v1/farm_tasks?*', route => {
+    const task = rows.farm_tasks![1] as { id: string }
+    if (new URL(route.request().url()).searchParams.get('id') !== 'eq.' + task.id) return route.fallback()
+    if (route.request().method() === 'GET') return route.fulfill({ json: [task] })
+    if (route.request().method() !== 'PATCH') return route.fallback()
+    taskAttempts++
+    return route.fulfill({ status: 409, json: { code: '23514', message: 'Task unavailable' } })
+  })
+  await page.goto('/equipment?machine=' + equipmentA)
+  await page.getByLabel('Work performed').fill('Oil change')
+  await page.locator('.service-log').getByLabel('Cost', { exact: true }).fill('140')
+  await page.getByLabel('Reset a reminder').selectOption(intervalA)
+  await page.getByRole('button', { name: 'Log service', exact: true }).click()
+  await expect(page.getByRole('alert').filter({ hasText: 'could not log this service' })).toBeVisible()
+  await expect(page.getByLabel('Work performed')).toHaveValue('Oil change')
+  expect(saved).toHaveLength(0)
+  expect(taskAttempts).toBe(0)
+  await page.getByRole('button', { name: 'Log service', exact: true }).click()
+  await expect(page.getByRole('alert').filter({ hasText: 'The service was logged' })).toBeVisible()
+  expect(taskAttempts).toBe(1)
+  await expect(page.getByRole('button', { name: 'Log service', exact: true })).toHaveCount(0)
+  expect(saved).toHaveLength(1)
   expect(unexpected).toEqual([])
 })
 

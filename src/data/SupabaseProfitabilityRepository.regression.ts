@@ -3,7 +3,7 @@ import type { BudgetCostLineWrite, CopyBudgetInput, ProfitabilityDataGateway, Pr
 import { ProfitabilityWriteQueue, type ProfitabilityQueueEntryV1, parseProfitabilityQueue, profitabilityWriteQueueKey } from './profitabilityWriteQueue'
 import { QueuedProfitabilityRepository } from './QueuedProfitabilityRepository'
 import { manualCostLineWrite, SupabaseProfitabilityRepository } from './SupabaseProfitabilityRepository'
-import { InvalidInsurancePatchError, SupabaseProfitabilityDataGateway, durabilityCapabilityFromProbe } from './SupabaseProfitabilityDataGateway'
+import { InvalidInsurancePatchError, SupabaseProfitabilityDataGateway } from './SupabaseProfitabilityDataGateway'
 import { grainWriteQueueKey } from './grainWriteQueue'
 import { writeQueueKey } from './writeQueue'
 import { moduleBackends } from './backends'
@@ -127,14 +127,21 @@ function repository(gateway: FakeGateway, verifyOperationContext: (context: impo
 function memoryStorage(): StorageLike & { values: Map<string, string> } { return { values: new Map(), getItem(key) { return this.values.get(key) ?? null }, setItem(key, value) { this.values.set(key, value) }, removeItem(key) { this.values.delete(key) } } }
 
 async function run() {
-  assert(durabilityCapabilityFromProbe(null) === true, 'A successful durability probe must enable the capability.')
-  assert(durabilityCapabilityFromProbe({ code: undefined, message: 'fetch failed' }) === false, 'An unknown/transport durability probe error must fail closed.')
-  assert(durabilityCapabilityFromProbe({ code: 'P0001', message: 'authentication is required' }) === true, 'The RPC authentication sentinel must prove the durability capability.')
-  assert(durabilityCapabilityFromProbe({ code: '42501', message: 'unexpected permission text' }) === false && durabilityCapabilityFromProbe({ code: 'P0001', message: 'unexpected permission text' }) === false, 'Non-sentinel 42501/P0001 durability probe messages must fail closed.')
-  assert(durabilityCapabilityFromProbe({ message: 'authentication is required' }) === false && durabilityCapabilityFromProbe({ code: 'unknown', message: 'permission to edit this farm' }) === false, 'Unknown or absent durability probe codes must fail closed.')
-  assert(durabilityCapabilityFromProbe({ code: '42501', message: 'Authentication is required.' }) === true && durabilityCapabilityFromProbe({ code: 'P0001', message: 'permission to edit this farm' }) === true, 'Both recognized durability probe codes must require and accept their matching sentinel messages.')
-  const probeClient = supabase as unknown as { rpc: (name: string, args: Record<string, unknown>) => Promise<{ error: { code?: unknown; message?: unknown } | null }> }; const originalRpc = probeClient.rpc; let probeCalls = 0
-  try { probeClient.rpc = async () => { probeCalls += 1; if (probeCalls === 1) throw new Error('network reset'); return { error: { code: '42501', message: 'authentication is required' } } }; const probeGateway = new SupabaseProfitabilityDataGateway(); assert(await probeGateway.getSaveDurabilityCapability() === false && await probeGateway.getSaveDurabilityCapability() === true && probeCalls === 2, 'A rejected durability probe must resolve false and clear its cache so the next call re-probes.') } finally { probeClient.rpc = originalRpc }
+  const probeClient = supabase as unknown as { rpc: () => Promise<{ status: number; error: { code: string; message: string } }> }
+  const originalRpc = probeClient.rpc
+  let calls = 0
+  try {
+    probeClient.rpc = async () => {
+      calls++
+      if (calls === 1) throw new Error('network reset')
+      if (calls === 2) return { status: 0, error: { code: '', message: 'TypeError: Failed to fetch' } }
+      return { status: 403, error: { code: '42501', message: 'authentication is required' } }
+    }
+    const gateway = new SupabaseProfitabilityDataGateway()
+    assert(!await gateway.getSaveDurabilityCapability(), 'A rejected probe must fail closed.')
+    assert(!await gateway.getSaveDurabilityCapability(), 'A resolved network failure must fail closed.')
+    assert(await gateway.getSaveDurabilityCapability() && await gateway.getSaveDurabilityCapability() && calls === 3, 'Retry after reconnection and cache only the confirmed response.')
+  } finally { probeClient.rpc = originalRpc }
   const gateway = new FakeGateway(); const repo = repository(gateway); const workspace = await repo.getWorkspace()
   const incompleteGateway = new FakeGateway(); (incompleteGateway.state.bundle.budgets[0] as Record<string, unknown>).notes = 'farmrx:setup:U of I 2027'
   const incompleteRepo = repository(incompleteGateway); const incompleteBudget = (await incompleteRepo.getWorkspace()).budgets[0]

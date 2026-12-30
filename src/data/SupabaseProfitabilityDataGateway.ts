@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabaseClient'
+import { cachedCapabilityProbe } from './operationalIntegrityCapability'
 import type { BudgetCostLineWrite, CopyBudgetInput, ProfitabilityDataGateway, ProfitabilityRowBundle, ReplaceMatrixStepsInput } from './ProfitabilityDataGateway'
 import type { BudgetFieldAllocation, CropBudget, EquipmentCostSnapshotRequest, InsuranceBudgetPatch } from './profitability'
 import { DELETE_PERMISSION_MESSAGE, SAVE_DURABILITY_UPDATE_MESSAGE } from './saveDurability'
@@ -26,11 +27,6 @@ function costLineColumns(value: BudgetCostLineWrite & { farm_id: string }) { con
 function allocationColumns(value: BudgetFieldAllocation & { farm_id: string }) { const { id, farm_id, budget_id, crop_assignment_id, allocated_acres, expected_yield_override, expected_price_override } = value; return { id, farm_id, budget_id, crop_assignment_id, allocated_acres, expected_yield_override, expected_price_override, notes: null } }
 const insuranceKeys = ['rp_coverage_pct', 'rp_aph_yield', 'rp_projected_price', 'rp_premium_per_acre'] as const
 export class InvalidInsurancePatchError extends Error { constructor() { super('Farm Rx rejected an invalid insurance-only save.'); this.name = 'InvalidInsurancePatchError' } }
-export function durabilityCapabilityFromProbe(error: { code?: unknown; message?: unknown } | null): boolean {
-  if (error === null) return true
-  const message = typeof error.message === 'string' ? error.message.toLowerCase() : ''
-  return (error.code === '42501' || error.code === 'P0001') && (message.includes('authentication is required') || message.includes('permission to edit this farm'))
-}
 export function insuranceColumns(patch: InsuranceBudgetPatch) {
   if (!patch || typeof patch !== 'object' || Object.keys(patch).some((key) => !insuranceKeys.includes(key as typeof insuranceKeys[number]))) throw new InvalidInsurancePatchError()
   const { rp_coverage_pct, rp_aph_yield, rp_projected_price, rp_premium_per_acre } = patch
@@ -44,16 +40,10 @@ async function confirmDelete(table: 'budget_cost_lines' | 'budget_field_allocati
 }
 
 export class SupabaseProfitabilityDataGateway implements ProfitabilityDataGateway {
-  private durabilityCapability: Promise<boolean> | null = null
-  getSaveDurabilityCapability() {
-    if (!this.durabilityCapability) this.durabilityCapability = (async () => {
-      // 0034 and 0013 both reject auth/permission before taking locks or writing.
-      // A random farm and empty desired state therefore prove only RPC availability.
-      const { error } = await supabase.rpc('replace_profitability_matrix_steps', { p_farm_id: crypto.randomUUID(), p_budget_id: crypto.randomUUID(), p_steps: [], p_expected_steps: [] })
-      return durabilityCapabilityFromProbe(error)
-    })().catch(() => { this.durabilityCapability = null; return false })
-    return this.durabilityCapability
-  }
+  // A random farm and empty desired state prove RPC availability before any write.
+  getSaveDurabilityCapability = cachedCapabilityProbe(() =>
+    supabase.rpc('replace_profitability_matrix_steps', { p_farm_id: crypto.randomUUID(), p_budget_id: crypto.randomUUID(), p_steps: [], p_expected_steps: [] }))
+
   async loadWorkspace(farmId: string): Promise<ProfitabilityRowBundle> {
     const [permission, budgets, cost_lines, matrix_steps, allocations, equipment] = await Promise.all([
       supabase.rpc('can_read_private_financials', { target_farm_id: farmId }),
