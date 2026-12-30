@@ -70,6 +70,7 @@ import {
 } from "./data/binLedger";
 import { cropYearBids, knownCounterparties, isMarsBid, latestBasis, marsBidLabel } from "./data/basisMath";
 import { GrainCostOfCarry } from "./GrainCostOfCarry";
+import { inputAmount } from "./data/decimal";
 import { scopeLabel } from "./data/grainScopeLabel";
 import {
   deliveryWindow,
@@ -923,6 +924,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
         onSaved={async () => { await refresh(true); whisper(); }}
       />
       <Basis
+        key={view?.section === "bid" ? selectedEstimate?.id : "basis"}
         bidEstimate={view?.section === "bid" ? selectedEstimate : undefined}
         bidMonth={view?.estimateId === selectedEstimate?.id ? view?.deliveryMonth : undefined}
         workspace={workspace}
@@ -5540,17 +5542,23 @@ export function Basis({
     ? workspace.marketing_plan_settings?.find(row => sameScope(row, bidEstimate)) : null;
   const deliveryMonth = monthChoice ?? (bidMonth && saved && Object.values(saved.timing_by_month).some(row => row.delivery_month === bidMonth + "-01") ? bidMonth : "");
   const [error, setError] = useState("");
-  const [savedMessage, setSavedMessage] = useState("");
+  const [receiptId, setReceiptId] = useState<string | null>(null);
+  const receipt = useSaveReceipt(receiptId);
   const selectedCrop = workspace.fields.commodities.find(item => item.id === commodity);
   const submitLock = useRef(createSubmitLock());
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const parsedCashPrice = cashPrice === "" ? null : Number(cashPrice);
-    if (
-      parsedCashPrice !== null &&
-      (!Number.isFinite(parsedCashPrice) || parsedCashPrice < 0)
-    ) {
-      setError("Cash price must be zero or more.");
+    const parsedCashPrice = inputAmount(cashPrice, 6, 999999.999999);
+    if (!elevator.trim()) {
+      setError("Enter the elevator name.");
+      return;
+    }
+    if ((bidEstimate || cashPrice) && parsedCashPrice === null) {
+      setError("Enter a cash price from zero to under $1,000,000 with up to six decimals.");
+      return;
+    }
+    if (inputAmount(basis.replace(/^-/, ""), 6, 999999.999999) === null) {
+      setError("Enter the elevator's basis in dollars per bushel with up to six decimals.");
       return;
     }
     if (!bidDate || bidDate > farmToday()) {
@@ -5573,8 +5581,10 @@ export function Basis({
       // and keep what was typed if the farmer goes back to fix it.
       const parsedBasis = Number(basis);
       if (basisLooksLikeCents(parsedBasis) && !(await confirmDialog(basisCentsPrompt(parsedBasis)))) return;
+      const id = services.createGrainId();
+      setReceiptId(id);
       await services.grainRepository.saveCashBid({
-        id: services.createGrainId(),
+        id,
         farm_id: workspace.fields.farm.id,
         elevator,
         commodity_id: commodity,
@@ -5594,12 +5604,11 @@ export function Basis({
       setCashPrice("");
       // Back to today, so the next bid is not quietly saved under the date of the last one.
       setBidDate(farmToday());
-      setDeliveryMonth("");
+      setDeliveryMonth(bidEstimate ? null : "");
       setError("");
-      setSavedMessage(bidEstimate ? "Cash bid saved. Your marketing plan is unchanged." : "Basis added.");
       await onSaved();
     } catch (exception) {
-      setSavedMessage("");
+      setReceiptId(null);
       setError(farmerError(exception, "save this cash bid"));
     } finally {
       submitLock.current.release();
@@ -5666,8 +5675,8 @@ export function Basis({
         <h3>Record a cash bid</h3>
         <p>{selectedCrop?.name ?? "Selected crop"} {bidEstimate.crop_year} · Enter the elevator's cash price and basis. If they only gave you a cash price, ask for the basis before saving. Farm Rx does not guess it.</p>
       </div></div>}
-      {savedMessage && <p className="save-receipt save-receipt-saved" role="status">{savedMessage}</p>}
-      <form className="basis-entry" aria-label={bidEstimate ? "Record a cash bid" : "Add basis history"} onSubmit={(event) => void submit(event)}>
+      <form className="basis-entry" aria-label={bidEstimate ? "Record a cash bid" : "Add basis history"}
+        onChange={() => { setReceiptId(null); setError(""); }} onSubmit={(event) => void submit(event)}>
         {/* GL-3: free text with suggestions, not a dropdown. A farm with no bids yet had an empty list
             and no way to record its first one. GL-004 still holds: knownCounterparties never offers a
             USDA market location as somewhere to save a manual bid. */}
@@ -5752,6 +5761,7 @@ export function Basis({
         <button className="secondary-action" type="submit">
           {bidEstimate ? "Save cash bid" : "Add basis"}
         </button>
+        {bidEstimate && receipt === "saved" ? <span className="save-receipt save-receipt-saved" role="status">Cash bid saved. Your marketing plan is unchanged.</span> : <SaveReceipt state={receipt} />}
         {bidEstimate && <Link className="secondary-action" to="/grain/plan" state={{ kind: "grain-view", estimateId: bidEstimate.id, year: bidEstimate.crop_year }}>Back to {bidEstimate.crop_year} marketing plan</Link>}
       </form>
       {error && (

@@ -26,18 +26,17 @@ export function proposedSale(position: CurrentMarketingPosition, bushels: number
   }
   const result = (display: 'ac' | 'total', goal: number) => cropResult(position.costPerAcre,
     { bushels: position.productionBushels }, laterBid, position.deliveryCostPerBushel, goal, position.acres, display, sales)
-  const profitTotal = result('total', position.profitGoalPerAcre)?.value
+  const total = result('total', position.profitGoalPerAcre)
   const profitPerAcre = result('ac', position.profitGoalPerAcre)?.value
-  const goalBid = result('total', position.profitGoalPerAcre)?.goalBid ?? null
   const breakevenBid = result('total', 0)?.goalBid ?? null
-  if (profitTotal === undefined || profitPerAcre === undefined) return null
+  if (!total || profitPerAcre === undefined) return null
   return {
     gross,
     committedBushels: sales.committed,
     unpricedBushels: Math.max(0, roundDecimalHalfUp(position.unpricedBushels - bushels, 2)),
-    goalBid,
+    goalBid: total.goalBid,
     breakevenBid,
-    profitTotal,
+    profitTotal: total.value,
     profitPerAcre,
   }
 }

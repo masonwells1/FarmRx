@@ -137,6 +137,8 @@ Use net prices in the budget and matrix ranges. The chart shows elevator bids in
 
 **Marketing this week** in Today and Grain → Plan uses the selected crop's saved numbers. The seven days start on the farm's calendar day. Check commitments, contract deadlines, offers, cash and storage first. For the next monthly target, compare cumulative planned bushels with committed bushels, including partial-price contracts and direct sales. Open offers count toward exposure only. Use the latest local cash bid for that crop year only when it passes the same freshness check as plan alerts and fits any saved delivery month. The list never changes targets, sends alerts or records a transaction.
 
+**What if I sell?** in Profitability and Grain → Plan previews a cash sale against the saved marketing budget. Enter elevator bids before hauling. The later bid values every bushel still unpriced, including open contract legs. Committed bushels and open offers are unavailable for the proposed sale. A preview never changes the plan, summary, or sales. Grain’s **Season summary** uses saved targets, dated commitments, scheduled proceeds and recorded payments. It projects profit at the budget bid. A weekly cash bid entry needs the elevator’s actual basis and a delivery month that matches the crop year for forward bids.
+
 #### 2.3 Market data *(see PART 4 for the vendor decision)*
 - **Futures:** delayed CBOT quotes — corn (ZC), soybeans (ZS), Chicago wheat (ZW). Front months plus new-crop contracts (Dec corn, Nov beans, Jul wheat).
 - **Local cash bids:** nearest elevators by farm ZIP — elevator name, cash price, basis, delivery window.

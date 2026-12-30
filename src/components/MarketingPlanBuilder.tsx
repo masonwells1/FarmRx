@@ -11,6 +11,8 @@ import { calculateCurrentMarketingPosition } from '../data/currentMarketingPosit
 import { validateMarketingPlanSettings, type MarketingPlanSettingValues as PlanChecks } from '../data/marketingPlanSettings'
 import { earliestDelivery, forecastTiming, planChecks, receivedBy, timingError } from '../data/planTiming'
 import { StorageOptions } from './StorageOptions'
+import { marketingLimits } from '../data/weeklyMarketing'
+import { SeasonMarketingSummary } from './SeasonMarketingSummary'
 import { WeeklyMarketing } from './WeeklyMarketing'
 import { MarketingPositionSummary } from './MarketingPositionSummary'
 import { Link } from 'react-router'
@@ -312,8 +314,9 @@ export function MarketingPlanBuilder({
       <div className="section-heading"><div><h2 id="marketing-plan-builder-title">{preview ? 'Build plan from budget' : 'Your saved targets'}</h2>
         <p>{budget.name} · {money.format(total)}/ac costs · {money.format(delivery)}/bu extra delivery</p></div></div>
       {costReminder && <strong className="panel-note">{costReminder}</strong>}
-      {position && <MarketingPositionSummary position={position} localBid={localBid} />}
+      {position && <MarketingPositionSummary position={position} localBid={localBid} limits={marketingLimits(workspace, scope, position.productionBushels)} />}
       {position && estimate && <WeeklyMarketing workspace={workspace} estimate={estimate} position={position} />}
+      {position && estimate && <SeasonMarketingSummary workspace={workspace} estimate={estimate} position={position} budgetName={budget.name} />}
       {position && <p className="panel-note"><Link to={'/profitability/budgets?budget=' + budget.id}>Review budget</Link>
         {selectedTargets.some(row => row.target_price !== position.goalBid) && ' · Saved prices are unchanged. Review them against the current goal.'}</p>}
       {!!selectedTargets.length && <div className="marketing-plan-builder-actions"><button type="button" className="secondary-action"

@@ -16,6 +16,13 @@
 .marketing-position-summary .position-bid { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
 .marketing-position-summary .position-bid input { max-width: 8rem; border: 1px solid var(--border, #c3cfc9); border-radius: 8px; background: white; padding: 8px 10px; }
 .marketing-position-warning { font-weight: 650; }
+.sale-preview { border-top: 1px solid var(--hairline); }
+.sale-preview summary { min-height: 48px; padding: 13px 0; color: var(--deep-green); font-size: 16px; font-weight: 700; cursor: pointer; }
+.sale-preview p { margin: 0; }
+.sale-inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr)); gap: 10px; margin: 12px 0; }
+.sale-inputs label { display: grid; align-content: end; gap: 5px; font-size: 16px; font-weight: 650; }
+.sale-inputs input { width: 100%; min-width: 0; min-height: 48px; padding: 8px; border: 1px solid var(--matte-gray); border-radius: 8px; background: white; font-size: 16px; }
+.sale-result:not(:empty) { display: grid; gap: 8px; padding: 12px 0 4px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 @media (max-width: 600px) {
   .marketing-position-summary dl { gap: 4px 8px; }
   .marketing-position-summary dt { font-size: 12px; line-height: 1.2; }

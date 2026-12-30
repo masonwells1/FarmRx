@@ -7,6 +7,8 @@ import { hasBundledNonLandCosts, isIncompleteBudget, isNonLandBundle } from '../
 import { cropResult, elevatorPrice, productionCost, targetBid, type PricedCrop, type ProfitUnit } from '../data/cropTargets'
 import { sameScope } from '../data/grain'
 import { calculateCurrentMarketingPosition, type CurrentMarketingPosition } from '../data/currentMarketingPosition'
+import { inputAmount } from '../data/decimal'
+import { marketingLimits } from '../data/weeklyMarketing'
 import { MarketingPositionSummary } from './MarketingPositionSummary'
 import { marketingBudget, missingMarketingCosts } from '../data/marketingBudget'
 import type { BudgetCostLine, CropBudget, ProfitabilityWorkspace } from '../data/profitability'
@@ -31,7 +33,7 @@ type Props = {
   children: ReactNode
 }
 
-type CurrentCrop = PricedCrop & { bushels: number; actual: boolean; summary: CurrentMarketingPosition }
+type CurrentCrop = PricedCrop & { bushels: number; actual: boolean; summary: CurrentMarketingPosition; limits: ReturnType<typeof marketingLimits> }
 
 function usePricedCrop(budget: CropBudget, costLines: BudgetCostLine[], enabled: boolean) {
   const { profile } = useFarmAccess()
@@ -51,7 +53,7 @@ function usePricedCrop(budget: CropBudget, costLines: BudgetCostLine[], enabled:
       const summary = calculateCurrentMarketingPosition({ workspace: grain, scope: budget, budget, costLines })
       if (!summary) return 'Check production in Grain and your budget costs before comparing prices.'
       return {
-        summary, bushels: summary.productionBushels, actual: summary.actual, acres: summary.acres,
+        summary, limits: marketingLimits(grain, budget, summary.productionBushels), bushels: summary.productionBushels, actual: summary.actual, acres: summary.acres,
         priced: summary.pricedBushels, committed: summary.committedBushels, revenue: summary.pricedRevenue,
         deductionsCents: summary.deductionsCents,
       }
@@ -60,11 +62,6 @@ function usePricedCrop(budget: CropBudget, costLines: BudgetCostLine[], enabled:
     return () => { current = false }
   }, [enabled, profile, costLines, budget])
   return result
-}
-
-export function inputAmount(text: string, places: number, max: number) {
-  const value = Number(text)
-  return /^(\d+\.?\d*|\.\d+)$/.test(text) && (text.split('.')[1]?.length ?? 0) <= places && value <= max ? value : null
 }
 
 export function CropTargets({ workspace, budget, lines, acres, prices, yields, guarantee, onSave, children }: Props) {
@@ -148,7 +145,7 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
         <p>{show(cost)}/ac at {amount.format(expected)} bu/ac · {edit}</p></div>
     </div>
     {saved && selected && canSeeGrain && (typeof position === 'string'
-      ? <p role="status">{position}</p> : <MarketingPositionSummary position={position.summary} />)}
+      ? <p role="status">{position}</p> : <MarketingPositionSummary position={position.summary} limits={position.limits} />)}
     <div className="target-inputs">
       <label>Profit goal ($/ac)<input inputMode="decimal" value={goalText} disabled={saving} onChange={e => setGoal(e.target.value)} /></label>
       <label>Extra hauling &amp; fees ($/bu)<input inputMode="decimal" value={deliveryText} disabled={saving} onChange={e => { setDelivery(e.target.value); pick(null) }} /></label>

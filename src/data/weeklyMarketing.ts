@@ -19,18 +19,27 @@ const bu = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 }
 const price = (n: number) => grainBidFormat.format(n) + '/bu'
 const month = (date: string) => new Date(date + 'T12:00:00').toLocaleString('en-US', { month: 'long', year: 'numeric' })
 
+export function marketingLimits(workspace: GrainWorkspace, scope: PositionScope, crop: number, now = new Date()) {
+  const today = farmCalendarDate(now, workspace.fields.farm.time_zone)
+  const pending = Math.round(pendingFirmOfferBushels(workspace, scope, now) * 100) / 100
+  const settings = workspace.marketing_plan_settings?.find(row => sameScope(row, scope))
+  const limit = workspace.grain_sale_limits.find(row => sameScope(row, scope))?.sale_limit_bushels ?? null
+  const beforeHarvest = settings?.harvest_month && today < `${scope.crop_year}-${String(settings.harvest_month).padStart(2, '0')}-01`
+  const cap = beforeHarvest && settings.pre_harvest_limit_pct !== null ? crop * settings.pre_harvest_limit_pct / 100 : crop
+  const ceiling = Math.min(cap, limit ?? crop)
+  const bid = todayCashBid(workspace, scope, today)
+  const freshBid = bid && bid.cash_price !== null && observationFresh(bid.bid_date, now)
+    && (bid.delivery_end ?? bid.delivery_start ?? today) >= today ? bid : null
+  return { pending, settings, limit, ceiling, freshBid }
+}
+
 export function weeklyMarketingActions(workspace: GrainWorkspace, scope: PositionScope, position: CurrentMarketingPosition,
   now: Date): WeeklyAction[] {
   const today = farmCalendarDate(now, workspace.fields.farm.time_zone)
   const through = new Date(Date.parse(today) + 6 * 86_400_000).toISOString().slice(0, 10)
   const actions: WeeklyAction[] = []
   const { productionBushels: crop, committedBushels: committed, shortfallBushels, goalBid } = position
-  const pending = pendingFirmOfferBushels(workspace, scope, now)
-  const settings = workspace.marketing_plan_settings?.find(row => sameScope(row, scope))
-  const limit = workspace.grain_sale_limits.find(row => sameScope(row, scope))?.sale_limit_bushels ?? null
-  const beforeHarvest = settings?.harvest_month && today < `${scope.crop_year}-${String(settings.harvest_month).padStart(2, '0')}-01`
-  const cap = beforeHarvest && settings.pre_harvest_limit_pct !== null ? crop * settings.pre_harvest_limit_pct / 100 : crop
-  const ceiling = Math.min(cap, limit ?? crop)
+  const { pending, settings, limit, ceiling, freshBid: bid } = marketingLimits(workspace, scope, crop, now)
   if (shortfallBushels > 0) {
     actions.push({ kind: 'contracts', title: 'Check sales against production', detail: `Commitments exceed the crop by ${bu(shortfallBushels)}. Verify yield and contracts.` })
   } else if (committed + pending >= ceiling && (ceiling < crop || pending > 0)) {
@@ -57,12 +66,9 @@ export function weeklyMarketingActions(workspace: GrainWorkspace, scope: Positio
   // Compare cumulative commitments with saved months. A basis contract counts once even while its price is open.
   const targets = workspace.marketing_plan_targets.filter(row => sameScope(row, scope) && row.target_pct_of_production > 0)
     .sort((a, b) => a.target_month.localeCompare(b.target_month))
-  const bid = todayCashBid(workspace, scope, today)
-  const fresh = bid && bid.cash_price !== null && observationFresh(bid.bid_date, now)
-    && (bid.delivery_end ?? bid.delivery_start ?? today) >= today
   if (!targets.length) {
     actions.push({ kind: 'plan', title: 'Set your first monthly target', detail: 'Choose a month, bushels and cash price in your marketing plan.' })
-    if (!fresh && committed + pending < ceiling) actions.push({ kind: 'bid', title: 'Check a fresh cash bid',
+    if (!bid && committed + pending < ceiling) actions.push({ kind: 'bid', title: 'Check a fresh cash bid',
       detail: 'Ask your elevator for a ' + scope.crop_year + '-crop bid and its delivery month.' })
     return actions
   }
@@ -101,7 +107,7 @@ export function weeklyMarketingActions(workspace: GrainWorkspace, scope: Positio
   const start = bid?.delivery_start ?? bid?.delivery_end ?? bid?.bid_date
   const end = bid?.delivery_end ?? start
   const matches = !delivery || (start && end && start.slice(0, 7) <= delivery.slice(0, 7) && delivery.slice(0, 7) <= end.slice(0, 7))
-  if (!fresh || bid.cash_price === null || !matches) {
+  if (!bid || bid.cash_price === null || !matches) {
     actions.push({ kind: 'bid', title: 'Check a fresh cash bid',
       deliveryMonth: delivery?.slice(0, 7),
       detail: `${pace} Get ${delivery ? 'an updated bid for ' + month(delivery) + ' delivery' : 'a ' + scope.crop_year + '-crop bid'}. Saved target ${price(saved)}.${goal}` })
