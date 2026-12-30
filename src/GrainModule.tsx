@@ -924,7 +924,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
         onSaved={async () => { await refresh(true); whisper(); }}
       />
       <Basis
-        key={view?.section === "bid" ? selectedEstimate?.id : "basis"}
+        key={view?.section === "bid" ? `${selectedEstimate?.id}:${view.deliveryMonth ?? ""}` : "basis"}
         bidEstimate={view?.section === "bid" ? selectedEstimate : undefined}
         bidMonth={view?.estimateId === selectedEstimate?.id ? view?.deliveryMonth : undefined}
         workspace={workspace}
@@ -1251,6 +1251,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
               scope={selectedScope}
               budgetId={budgetPlanId}
               fromToday={!!budgetPlanId && location.state?.fromToday === true}
+              recordedBidId={view?.estimateId === selectedEstimate.id ? view.bidId : undefined}
               saleLimit={saleLimits[scopeKey(selectedScope)] ?? null}
               onChecksSaved={(saved, added) => setWorkspace(current => {
                 if (!current || current.fields.farm.id !== saved.farm_id) return current;
@@ -5557,7 +5558,8 @@ export function Basis({
       setError("Enter a cash price from zero to under $1,000,000 with up to six decimals.");
       return;
     }
-    if (inputAmount(basis.replace(/^-/, ""), 6, 999999.999999) === null) {
+    const parsedBasis = Number(basis);
+    if (!Number.isFinite(parsedBasis) || inputAmount(basis.replace(/^-/, ""), 6, 999999.999999) === null) {
       setError("Enter the elevator's basis in dollars per bushel with up to six decimals.");
       return;
     }
@@ -5579,7 +5581,6 @@ export function Basis({
     try {
       // A basis typed in cents ("-35" for 35 under) would save as -$35.00. Ask before saving it,
       // and keep what was typed if the farmer goes back to fix it.
-      const parsedBasis = Number(basis);
       if (basisLooksLikeCents(parsedBasis) && !(await confirmDialog(basisCentsPrompt(parsedBasis)))) return;
       const id = services.createGrainId();
       setReceiptId(id);
@@ -5762,7 +5763,7 @@ export function Basis({
           {bidEstimate ? "Save cash bid" : "Add basis"}
         </button>
         {bidEstimate && receipt === "saved" ? <span className="save-receipt save-receipt-saved" role="status">Cash bid saved. Your marketing plan is unchanged.</span> : <SaveReceipt state={receipt} />}
-        {bidEstimate && <Link className="secondary-action" to="/grain/plan" state={{ kind: "grain-view", estimateId: bidEstimate.id, year: bidEstimate.crop_year }}>Back to {bidEstimate.crop_year} marketing plan</Link>}
+        {bidEstimate && <Link className="secondary-action" to="/grain/plan" state={{ kind: "grain-view", estimateId: bidEstimate.id, year: bidEstimate.crop_year, bidId: receiptId }}>Back to {bidEstimate.crop_year} marketing plan</Link>}
       </form>
       {error && (
         <p className="form-error grain-inline-error" role="alert">

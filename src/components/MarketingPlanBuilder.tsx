@@ -40,6 +40,7 @@ export function MarketingPlanBuilder({
   scope,
   budgetId,
   fromToday,
+  recordedBidId,
   saleLimit,
   onChecksSaved,
   onSaved,
@@ -49,6 +50,7 @@ export function MarketingPlanBuilder({
   scope: PositionScope
   budgetId?: string | null
   fromToday?: boolean
+  recordedBidId?: string
   saleLimit: number | null
   onChecksSaved: (row: MarketingPlanSettings, added: MarketingPlanTarget[]) => void
   onSaved: () => Promise<void>
@@ -104,7 +106,9 @@ export function MarketingPlanBuilder({
     ? 'Check that ' + money.format(total) + '/ac covers all costs. Some categories have no separate entry.' : ''
   const delivery = budget.delivery_cost_per_bushel ?? 0
   const position = calculateCurrentMarketingPosition({ workspace, scope, budget, costLines })
-  const localBid = fromToday ? todayCashBid(workspace, scope, farmCalendarDate(new Date(), workspace.fields.farm.time_zone)) : null
+  const limits = position && marketingLimits(workspace, scope, position.productionBushels)
+  const localBid = fromToday ? todayCashBid(workspace, scope, farmCalendarDate(new Date(), workspace.fields.farm.time_zone))
+    : recordedBidId && limits?.freshBid?.id === recordedBidId ? limits.freshBid : null
   const budgetPrice = position?.goalBid ?? null
   let priceError = ''
   if (total <= 0) priceError = 'Add production costs to this budget before setting a marketing price.'
@@ -314,7 +318,7 @@ export function MarketingPlanBuilder({
       <div className="section-heading"><div><h2 id="marketing-plan-builder-title">{preview ? 'Build plan from budget' : 'Your saved targets'}</h2>
         <p>{budget.name} · {money.format(total)}/ac costs · {money.format(delivery)}/bu extra delivery</p></div></div>
       {costReminder && <strong className="panel-note">{costReminder}</strong>}
-      {position && <MarketingPositionSummary position={position} localBid={localBid} limits={marketingLimits(workspace, scope, position.productionBushels)} />}
+      {position && limits && <MarketingPositionSummary position={position} localBid={localBid} limits={limits} />}
       {position && estimate && <WeeklyMarketing workspace={workspace} estimate={estimate} position={position} />}
       {position && estimate && <SeasonMarketingSummary workspace={workspace} estimate={estimate} position={position} budgetName={budget.name} />}
       {position && <p className="panel-note"><Link to={'/profitability/budgets?budget=' + budget.id}>Review budget</Link>
