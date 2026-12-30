@@ -154,22 +154,24 @@ export function TodayPage({ fieldsRepository, equipmentTasksRepository, notifica
         {showWeather && <SprayCard card={sprayCard} fieldsLoaded={fields !== null} />}
         {grainLine && <GrainLine line={grainLine} />}
         {canShowMarketing && snapshots.grain.status === 'ready' && !grainLine && <Link className="today-marketing-start" to="/profitability">Start a crop budget</Link>}
-        {marketingPosition && marketingChoice && trialBid !== null && <div className="today-marketing-summary">
+        {marketingChoice && <div className="today-marketing-summary">
           {marketingChoices.length > 1 && <label>Marketing crop
             <select value={marketingChoice.budget.id} onChange={event => setMarketingBudgetId(event.target.value)}>
               {marketingChoices.map(choice => <option key={choice.budget.id} value={choice.budget.id}>{choice.label}</option>)}
             </select>
           </label>}
-          <strong>{marketingChoice.label} · {marketingPosition.acres.toLocaleString()} acres · {marketingPosition.productionBushels.toLocaleString()} bu</strong>
-          <dl className="today-marketing-numbers">
-            <div><dt>Breakeven</dt><dd>{pricePerBu(marketingPosition.breakevenBid)}</dd></div>
-            <div><dt>Goal bid</dt><dd>{pricePerBu(marketingPosition.goalBid)}</dd></div>
-            <div><dt>{localBid ? 'Cash bid' : 'Budget bid'}</dt><dd>{pricePerBu(trialBid)}</dd></div>
-          </dl>
-          {localBid && <p>{localBid.elevator} · {formatFarmDate(localBid.bid_date)}</p>}
-          <p>{marketingPosition.unpricedBushels.toLocaleString()} bu unpriced · Goal {money.format(marketingPosition.profitGoalPerAcre)}/ac</p>
-          <p>{bidProfit ? <>Projected profit <strong>{money.format(bidProfit.perAcre)}/ac · {money.format(bidProfit.total)} total</strong></> : 'Sales exceed production. Review your commitments.'}</p>
-          <Link className="secondary-action" to="/grain/plan" state={{ kind: 'budget-plan', budgetId: marketingChoice.budget.id }}>Review marketing plan</Link>
+          {marketingPosition && trialBid !== null ? <>
+            <strong>{marketingChoice.label} · {marketingPosition.acres.toLocaleString()} ac · {marketingPosition.productionBushels.toLocaleString()} bu</strong>
+            <dl className="today-marketing-numbers">
+              <div><dt>Breakeven</dt><dd>{pricePerBu(marketingPosition.breakevenBid)}</dd></div>
+              <div><dt>Goal bid</dt><dd>{pricePerBu(marketingPosition.goalBid)}</dd></div>
+              <div><dt>{localBid ? 'Cash bid' : 'Budget bid'}</dt><dd>{pricePerBu(trialBid)}</dd></div>
+            </dl>
+            {localBid && <p>{localBid.elevator} · {formatFarmDate(localBid.bid_date)}</p>}
+            <p>{marketingPosition.unpricedBushels.toLocaleString()} bu unpriced · Goal {money.format(marketingPosition.profitGoalPerAcre)}/ac</p>
+            <p>{bidProfit ? <>Projected profit <strong>{money.format(bidProfit.perAcre)}/ac · {money.format(bidProfit.total)} total</strong></> : 'Sales exceed production. Review your commitments.'}</p>
+            <Link className="secondary-action" to="/grain/plan" state={{ kind: 'budget-plan', budgetId: marketingChoice.budget.id, fromToday: true }}>Review marketing plan</Link>
+          </> : <Link to="/profitability">Check crop costs and production for {marketingChoice.label}</Link>}
         </div>}
       </div>}
     </div>
@@ -179,7 +181,7 @@ export function TodayPage({ fieldsRepository, equipmentTasksRepository, notifica
       {sectionErrors.length > 0 && <button type="button" className="secondary-action" onClick={() => setReloadKey((key) => key + 1)}>Check again</button>}
       {stillLoading && nextUp.length === 0 ? <p className="loading-state today-loading">Checking today…</p> : nextUp.length ? <ul className="today-next-up-list">{nextUp.map((item) => <NextUpRow key={item.id} item={item} />)}</ul> : !sectionErrors.length && <p className="today-all-clear">Nothing is overdue or due today.</p>}
     </section>
-    {canShowMarketing && grainLine && marketingSnapshot.status !== 'loading' && !marketingPosition &&
+    {canShowMarketing && grainLine && marketingSnapshot.status !== 'loading' && !marketingChoice &&
       <Link className="today-marketing-start" to="/profitability">
         {marketingSnapshot.status === 'failed' ? 'Budget unavailable · Check crop budgets' : 'Review crop budgets and set your marketing prices'}
       </Link>}

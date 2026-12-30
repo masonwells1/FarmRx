@@ -4,6 +4,8 @@ import type { GrainServices, GrainWorkspace, PositionScope } from '../data/grain
 import { sameScope } from '../data/grain'
 import type { MarketingPlanSettings, MarketingPlanTarget } from '../data/grain'
 import { marketingBudget, missingMarketingCosts } from '../data/marketingBudget'
+import { todayCashBid } from '../data/todayMarketing'
+import { farmCalendarDate } from '../data/farmDates'
 import { productionCost, planShare } from '../data/cropTargets'
 import { calculateCurrentMarketingPosition } from '../data/currentMarketingPosition'
 import { validateMarketingPlanSettings, type MarketingPlanSettingValues as PlanChecks } from '../data/marketingPlanSettings'
@@ -35,6 +37,7 @@ export function MarketingPlanBuilder({
   services,
   scope,
   budgetId,
+  fromToday,
   saleLimit,
   onChecksSaved,
   onSaved,
@@ -43,6 +46,7 @@ export function MarketingPlanBuilder({
   services: GrainServices
   scope: PositionScope
   budgetId?: string | null
+  fromToday?: boolean
   saleLimit: number | null
   onChecksSaved: (row: MarketingPlanSettings, added: MarketingPlanTarget[]) => void
   onSaved: () => Promise<void>
@@ -98,6 +102,7 @@ export function MarketingPlanBuilder({
     ? 'Check that ' + money.format(total) + '/ac covers all costs. Some categories have no separate entry.' : ''
   const delivery = budget.delivery_cost_per_bushel ?? 0
   const position = calculateCurrentMarketingPosition({ workspace, scope, budget, costLines })
+  const localBid = fromToday ? todayCashBid(workspace, scope, farmCalendarDate(new Date(), workspace.fields.farm.time_zone)) : null
   const budgetPrice = position?.goalBid ?? null
   let priceError = ''
   if (total <= 0) priceError = 'Add production costs to this budget before setting a marketing price.'
@@ -242,7 +247,7 @@ export function MarketingPlanBuilder({
       hasNewTargets
         ? 'Add ' + additions.length + ' monthly targets for ' + bushels + ' bu at ' + bidRange + '/bu.'
         : 'Update the plan settings. Monthly targets stay the same.',
-      'Total planned ' + Number(plannedTotal.toFixed(4)) + '%' + (expectedBushels ? ' · ' + whole.format(plannedTotal * expectedBushels / 100) + ' bu' : '') + '.',
+      'Total planned ' + Number(plannedTotal.toFixed(4)) + '%' + (expectedBushels && selectedTargets.length ? ' · ' + whole.format(plannedTotal * expectedBushels / 100) + ' bu' : '') + '.',
       harvestDate && Number(preHarvestPct.toFixed(4)) + '% before ' + new Date(harvestDate + 'T12:00:00').toLocaleString('en-US', { month: 'long' }) +
         (limit === null ? ' harvest.' : ' harvest · ' + limit + '% limit.'),
       storageCapacityValue !== null && 'Storage capacity ' + whole.format(storageCapacityValue) + ' bu' +
@@ -261,7 +266,7 @@ export function MarketingPlanBuilder({
     try { confirmedSnapshot = await currentInputSnapshot() }
     catch (error) { setFormError(farmerError(error, 'check the current budget and marketing plan')); return }
     if (!(await confirmDialog({
-      title: 'Save ' + scope.crop_year + ' plan for ' + budget.name + '?',
+      title: 'Save plan for ' + (budget.name.includes(String(scope.crop_year)) ? '' : scope.crop_year + ' ') + budget.name + '?',
       body: review,
       confirmLabel: 'Confirm plan',
       destructive: false,
@@ -307,7 +312,7 @@ export function MarketingPlanBuilder({
       <div className="section-heading"><div><h2 id="marketing-plan-builder-title">{preview ? 'Build plan from budget' : 'Your saved targets'}</h2>
         <p>{budget.name} · {money.format(total)}/ac costs · {money.format(delivery)}/bu extra delivery</p></div></div>
       {costReminder && <strong className="panel-note">{costReminder}</strong>}
-      {position && <MarketingPositionSummary position={position} />}
+      {position && <MarketingPositionSummary position={position} localBid={localBid} />}
       {position && <p className="panel-note"><Link to={'/profitability/budgets?budget=' + budget.id}>Review budget</Link>
         {selectedTargets.some(row => row.target_price !== position.goalBid) && ' · Saved prices are unchanged. Review them against the current goal.'}</p>}
       {!!selectedTargets.length && <div className="marketing-plan-builder-actions"><button type="button" className="secondary-action"

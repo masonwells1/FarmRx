@@ -1244,6 +1244,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
               services={services}
               scope={selectedScope}
               budgetId={budgetPlanId}
+              fromToday={!!budgetPlanId && location.state?.fromToday === true}
               saleLimit={saleLimits[scopeKey(selectedScope)] ?? null}
               onChecksSaved={(saved, added) => setWorkspace(current => {
                 if (!current || current.fields.farm.id !== saved.farm_id) return current;

@@ -1,12 +1,15 @@
 import { useState } from 'react'
+import type { CashBid } from '../data/grain'
+import { formatFarmDate } from '../lib/farmDate'
 import { profitAtBid, type CurrentMarketingPosition } from '../data/currentMarketingPosition'
 
 const whole = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const dollarsPerBu = (value: number | null) => value === null ? '—' : money.format(value) + '/bu'
 
-export function MarketingPositionSummary({ position }: { position: CurrentMarketingPosition }) {
-  const [bidText, setBidText] = useState('')
+export function MarketingPositionSummary({ position, localBid }: { position: CurrentMarketingPosition; localBid?: CashBid | null }) {
+  const [trial, setTrial] = useState<string | null>(null)
+  const bidText = trial ?? String(localBid?.cash_price ?? '')
   const bid = /^(?:\d+\.?\d*|\.\d+)$/.test(bidText) && (bidText.split('.')[1]?.length ?? 0) <= 4 && Number(bidText) <= 999999 ? Number(bidText) : null
   const example = bid === null || !position.unpricedBushels ? null : profitAtBid(position, bid)
   const mismatch = Math.abs(position.estimatedYieldPerAcre - position.budgetYieldPerAcre) >= 0.005
@@ -23,10 +26,11 @@ export function MarketingPositionSummary({ position }: { position: CurrentMarket
     {mismatch && <p className="marketing-position-warning">Budget yield is {whole.format(position.budgetYieldPerAcre)} bu/ac. Grain currently uses {whole.format(position.estimatedYieldPerAcre)} bu/ac. The remaining targets use current production.</p>}
     {(mismatch || position.pricedBushels > 0) && <p className="marketing-position-note">Budget goal bid at {whole.format(position.budgetYieldPerAcre)} bu/ac · {dollarsPerBu(position.budgetGoalBid)}</p>}
     {position.shortfallBushels > 0 && <p role="alert">Commitments are {whole.format(position.shortfallBushels)} bu over production. Review the sales before using these prices.</p>}
+    {trial === null && localBid && position.unpricedBushels > 0 && <p className="marketing-position-note">{localBid.elevator} · {formatFarmDate(localBid.bid_date)}</p>}
     {!position.shortfallBushels && position.projectedProfitPerAcre !== null && position.projectedProfitTotal !== null && <>
       {position.unpricedBushels > 0 && <label className="position-bid">Local bid for unpriced grain ($/bu)
         <input inputMode="decimal" value={bidText} placeholder={position.budgetBid.toFixed(2)}
-          onChange={e => setBidText(e.target.value)} />
+          onChange={e => setTrial(e.target.value)} />
       </label>}
       {position.unpricedBushels > 0 && bidText && bid === null ? <p role="alert">Enter a bid from $0 to $999,999 with up to four decimals.</p> :
         <p className="marketing-position-note" aria-live="polite">
