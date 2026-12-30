@@ -2034,7 +2034,7 @@ test('Today shows only a matching 2027 cash bid, recalculates profit and opens t
   await expect(page.getByLabel('Crop and year').first().locator('option:checked')).toContainText('2027')
   expect(planWrites()).toBe(0)
   expect(unexpected).toEqual([])
-}
+})
 
 test('2027 corn can save limits first, compare storage options and move one delivery without pricing grain', async ({ page, context }) => {
   const { settings, targets, planWrites, unexpected } = await cornPlanFixture(page, context)
