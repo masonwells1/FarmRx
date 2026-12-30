@@ -5050,6 +5050,13 @@ test('Proposed corn sale changes only the preview, leaving actual sales, receipt
   await expect(sale).toBeHidden()
   await page.emulateMedia({media:'screen'})
   expect({ contracts, targets, settings }).toEqual(before)
+  Object.assign(settings[0], { cash_needed_by: null, cash_need_amount: null,
+    timing_by_month: { '2027-03-01': timing, '2027-05-01': { ...timing, payment_date: '2027-12-15' } } })
+  await page.reload()
+  await season.locator('summary').click()
+  await expect(season).toContainText('Nov 1, 2027 · $95,000.00 after hauling')
+  await expect(season).toContainText('Dec 15, 2027 · $95,000.00 after hauling')
+  await expect(season).not.toContainText('Cash needed')
   expect(planWrites()).toBe(0)
   expect(unexpected).toEqual([])
 })

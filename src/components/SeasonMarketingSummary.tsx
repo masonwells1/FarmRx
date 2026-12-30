@@ -1,7 +1,8 @@
 import { farmCalendarDate } from '../data/farmDates'
 import { grainBidFormat, sameScope, type GrainWorkspace, type ProductionEstimate } from '../data/grain'
 import { scopeLabel } from '../data/grainScopeLabel'
-import { forecastTiming, planChecks, receivedBy } from '../data/planTiming'
+import { planShare } from '../data/cropTargets'
+import { planChecks, receivedBy } from '../data/planTiming'
 import type { CurrentMarketingPosition } from '../data/currentMarketingPosition'
 import { settlementSummary } from '../data/settlementSummary'
 import { formatFarmDate } from '../lib/farmDate'
@@ -33,10 +34,11 @@ export function SeasonMarketingSummary({ workspace, estimate, position, budgetNa
   const months = [...new Set([...byMonth.keys(), ...actual.keys()])].sort()
   const totalPlanned = targets.reduce((sum, row) => sum + row.target_pct_of_production, 0)
   const planned = (pct: number) => quantity.format(position.productionBushels * pct / 100) + ' bu'
-  const harvest = checks.harvest_month ? estimate.crop_year + '-' + String(checks.harvest_month).padStart(2, '0') + '-01' : ''
-  const { potential } = forecastTiming(checks, harvest, targets.map(row => ({
-    targetMonth: row.target_month, percent: row.target_pct_of_production, price: row.target_price,
-  })), position.productionBushels, position.deliveryCostPerBushel)
+  const scheduled = targets.flatMap(row => {
+    const date = checks.timing_by_month[row.target_month]?.payment_date
+    return date ? [{ date, percent: row.target_pct_of_production, price: row.target_price }] : []
+  })
+  const dates = [...new Set(scheduled.map(row => row.date))].sort()
   return <details className="season-marketing-summary">
     <summary>Season summary</summary>
     <div className="season-marketing-summary-content">
@@ -67,10 +69,18 @@ export function SeasonMarketingSummary({ workspace, estimate, position, budgetNa
         })}</tbody>
       </table> : <p>No monthly targets or dated sales recorded.</p>}
       {undated > 0 && <p>{quantity.format(undated)} bu in signed contracts have no sale date.</p>}
-      {checks.cash_needed_by && checks.cash_need_amount !== null && <section className="season-marketing-receipts">
-        <h4>Cash needed by {formatFarmDate(checks.cash_needed_by)} · {dollars.format(checks.cash_need_amount)}</h4>
-        <p>{potential === null ? 'Check delivery dates and prices.' : dollars.format(potential) + ' in potential proceeds after hauling at saved targets with payment due by then.'} Only recorded payments count as cash received.</p>
-      </section>}
+      <section className="season-marketing-receipts">
+        <h4>Expected payments at saved targets</h4>
+        {checks.cash_needed_by && checks.cash_need_amount !== null &&
+          <p>Cash needed by {formatFarmDate(checks.cash_needed_by)} · {dollars.format(checks.cash_need_amount)}</p>}
+        {dates.map(date => {
+          const proceeds = planShare(position.productionBushels, position.acres, position.costPerAcre,
+            position.deliveryCostPerBushel, scheduled.filter(row => row.date === date))
+          return <p key={date}>{formatFarmDate(date)} · {proceeds ? dollars.format(proceeds.netProceeds) + ' after hauling' : 'Check target prices'}</p>
+        })}
+        <p>{dates.length ? 'These estimates assume the planned sales and deliveries. Only recorded payments count as cash received.'
+          : 'Add delivery and payment dates to estimate cash receipts.'}</p>
+      </section>
     </div>
   </details>
 }
