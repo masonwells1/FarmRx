@@ -44,19 +44,22 @@ export class SupabaseProfitabilityDataGateway implements ProfitabilityDataGatewa
   getSaveDurabilityCapability = cachedCapabilityProbe(() =>
     supabase.rpc('replace_profitability_matrix_steps', { p_farm_id: crypto.randomUUID(), p_budget_id: crypto.randomUUID(), p_steps: [], p_expected_steps: [] }))
 
-  async loadWorkspace(farmId: string): Promise<ProfitabilityRowBundle> {
+  async loadWorkspace(farmId: string, view?: 'marketing'): Promise<ProfitabilityRowBundle> {
+    // Today needs only budgets and costs, including for readers without Equipment access.
+    const summary = view === 'marketing'
     const [permission, budgets, cost_lines, matrix_steps, allocations, equipment] = await Promise.all([
       supabase.rpc('can_read_private_financials', { target_farm_id: farmId }),
       supabase.from('crop_budgets').select('*').eq('farm_id', farmId).order('crop_year').order('commodity_id').order('id'),
       supabase.from('budget_cost_lines').select('*').eq('farm_id', farmId).order('budget_id').order('sort_order'),
-      supabase.from('profitability_matrix_steps').select('*').eq('farm_id', farmId).order('budget_id').order('axis').order('step_order'),
-      supabase.from('budget_field_allocations').select('*').eq('farm_id', farmId).order('budget_id').order('crop_assignment_id'),
-      supabase.from('equipment').select('id,farm_id,name,status').eq('farm_id', farmId).order('name').order('id'),
+      summary ? null : supabase.from('profitability_matrix_steps').select('*').eq('farm_id', farmId).order('budget_id').order('axis').order('step_order'),
+      summary ? null : supabase.from('budget_field_allocations').select('*').eq('farm_id', farmId).order('budget_id').order('crop_assignment_id'),
+      summary ? null : supabase.from('equipment').select('id,farm_id,name,status').eq('farm_id', farmId).order('name').order('id'),
     ])
     if (permission.error) throw permission.error
     if (permission.data !== true) throw new Error('PROFITABILITY_PRIVATE_ACCESS_DENIED')
     const lines = rows(cost_lines.data, cost_lines.error)
     const budgetRows = rows(budgets.data, budgets.error)
+    if (!matrix_steps || !allocations || !equipment) return { budgets: budgetRows, cost_lines: lines, matrix_steps: [], allocations: [], equipment: [] }
     const marketingSettingsCapability = budgetRows.length === 0 ? null : Object.hasOwn(budgetRows[0] as object, 'marketing_active') && Object.hasOwn(budgetRows[0] as object, 'profit_goal_per_acre') && Object.hasOwn(budgetRows[0] as object, 'delivery_cost_per_bushel')
     return { budgets: budgetRows, cost_lines: lines, matrix_steps: rows(matrix_steps.data, matrix_steps.error), allocations: rows(allocations.data, allocations.error), equipment: rows(equipment.data, equipment.error), capabilities: { university_default_amount: await this.badgeColumnPresent(farmId, lines), marketing_budget_settings: marketingSettingsCapability } }
   }

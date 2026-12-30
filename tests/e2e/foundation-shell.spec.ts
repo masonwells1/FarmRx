@@ -490,7 +490,10 @@ async function mockSupabase(page: Page, accessible = farms, notifications: unkno
     if (rest && Object.hasOwn(grainReadQueries, rest)) { const farm = requestedFarm(url); const expected = grainReadQueries[rest]!(farm); const shapes = Array.isArray(expected) ? expected : [expected]; if (route.request().method() !== 'GET' || !shapes.some((shape) => exactQuery(url, shape))) { await rejectShape(`${rest} query`); return }; await fulfillJson(route, moduleRows[rest] ?? grainRows(rest, farm)); return }
     // The profitability workspace load probes for the U of I badge column when the farm has no cost lines (an undefined column answers 42703 live); the mock's schema has it.
     if (emptyUnknownReads && rest === 'budget_cost_lines' && route.request().method() === 'GET' && exactQuery(url, { select: 'university_default_amount', farm_id: `eq.${requestedFarm(url).id}`, limit: '1' })) { await fulfillJson(route, []); return }
-    if (emptyUnknownReads && rest && Object.hasOwn(profitabilityReadQueries, rest)) { const farm = requestedFarm(url); if (route.request().method() !== 'GET' || !exactQuery(url, profitabilityReadQueries[rest]!(farm))) { await rejectShape(`${rest} query`); return }; await fulfillJson(route, moduleRows[rest] ?? []); return }
+    // Today can request an owner's two budget tables even in the strict sign-in and farm-switch fixtures.
+    const todayBudget = (rest === 'crop_budgets' || rest === 'budget_cost_lines') && profile.memberRole === 'owner'
+      && accessible.some(farm => farm.id === requestedFarm(url).id) && ['/', '/today'].includes(new URL(page.url()).pathname)
+    if ((emptyUnknownReads || todayBudget) && rest && Object.hasOwn(profitabilityReadQueries, rest)) { const farm = requestedFarm(url); if (route.request().method() !== 'GET' || !exactQuery(url, profitabilityReadQueries[rest]!(farm))) { await rejectShape(`${rest} query`); return }; await fulfillJson(route, moduleRows[rest] ?? []); return }
     unexpected.push(`${route.request().method()} ${url.pathname}`)
     await route.abort('blockedbyclient')
   })
@@ -2010,6 +2013,12 @@ async function cornPlanFixture(page: Page, context: BrowserContext) {
 test('Today shows only a matching 2027 cash bid, recalculates profit and opens that exact marketing budget', async ({ page, context }) => {
   const { farm, cashBids, budget, planWrites, unexpected } = await cornPlanFixture(page, context)
   const marketing = page.locator('.today-marketing-summary')
+  const extraReads: string[] = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (/profitability_matrix_steps|budget_field_allocations/.test(url.pathname) ||
+        (url.pathname.endsWith('/equipment') && url.searchParams.get('select') === 'id,farm_id,name,status')) extraReads.push(url.pathname)
+  })
   const wrongYear = todayRows(farm).cash_bids![0] as Record<string, unknown>
   cashBids.push(wrongYear)
   await page.goto('/today')
@@ -2027,6 +2036,7 @@ test('Today shows only a matching 2027 cash bid, recalculates profit and opens t
   await expect(marketing).toContainText('$5.25')
   await expect(marketing).toContainText('$18,000')
   await expect(marketing).not.toContainText('72,000')
+  expect(extraReads).toEqual([])
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1)
   await marketing.getByRole('link', { name: 'Review marketing plan' }).click()
   await expect(page.locator('.marketing-plan-builder')).toContainText(budget.name)

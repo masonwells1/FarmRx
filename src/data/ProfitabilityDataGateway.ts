@@ -21,7 +21,7 @@ export interface CopyBudgetInput { farmId: string; sourceId: string; budget: Cro
 export interface ProfitabilityDataGateway {
   /** Runs the harmless unauthorized 0034 RPC probe once per app session. */
   getSaveDurabilityCapability?(): Promise<boolean>
-  loadWorkspace(farmId: string): Promise<ProfitabilityRowBundle>
+  loadWorkspace(farmId: string, view?: 'marketing'): Promise<ProfitabilityRowBundle>
   upsertBudget(farmId: string, row: CropBudget, context: FarmOperationContext): Promise<unknown>
   patchBudgetInsurance(farmId: string, budgetId: string, patch: InsuranceBudgetPatch, expectedUpdatedAt: string | null | undefined, context: FarmOperationContext): Promise<unknown>
   saveMarketingBudget(farmId: string, budgetId: string, profitGoalPerAcre: number, deliveryCostPerBushel: number, expectedActiveBudgetId: string | null, expectedUpdatedAt: string, context: FarmOperationContext): Promise<unknown>

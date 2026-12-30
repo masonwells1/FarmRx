@@ -191,7 +191,7 @@ export class SupabaseProfitabilityRepository implements ProfitabilityRepository,
     await this.dependencies.verifyOperationContext(context)
     const fieldsRead = this.dependencies.fieldsRepository.getSnapshot
     if (!fieldsRead) fail('Profitability requires a side-effect-free Fields snapshot.')
-    const [raw, snapshot] = await Promise.all([this.loadRaw(context.farmId), fieldsRead!.call(this.dependencies.fieldsRepository, context)])
+    const [raw, snapshot] = await Promise.all([this.loadRaw(context.farmId, 'marketing'), fieldsRead!.call(this.dependencies.fieldsRepository, context)])
     await this.dependencies.verifyOperationContext(context)
     if (snapshot.source !== 'live' || snapshot.data.farm.id !== context.farmId) fail('Profitability could not load a current, farm-matched snapshot.')
     const ids = new Set<string>()
@@ -202,9 +202,9 @@ export class SupabaseProfitabilityRepository implements ProfitabilityRepository,
     await this.dependencies.verifyOperationContext(context)
     return { data: { ...raw, cost_lines, fields: snapshot.data }, source: 'live', capturedAt: this.dependencies.clock() }
   }
-  private async loadRaw(farmId: string) {
+  private async loadRaw(farmId: string, view?: 'marketing') {
     let bundle: ProfitabilityRowBundle
-    try { bundle = await this.dependencies.gateway.loadWorkspace(farmId) }
+    try { bundle = await this.dependencies.gateway.loadWorkspace(farmId, view) }
     catch (error) { if (error instanceof Error && error.message === 'PROFITABILITY_PRIVATE_ACCESS_DENIED') fail(PRIVACY_DENIED); throw error }
     return { budgets: bundle.budgets.map(mapBudget), cost_lines: bundle.cost_lines.map(mapCostLine), matrix_steps: bundle.matrix_steps.map(mapMatrixStep), allocations: bundle.allocations.map(mapAllocation), equipment: bundle.equipment.map(mapEquipment), capabilities: bundle.capabilities ?? { university_default_amount: null, marketing_budget_settings: null } }
   }
