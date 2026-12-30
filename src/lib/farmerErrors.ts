@@ -18,6 +18,8 @@ export function farmerError(error: unknown, action = 'save this field') {
   if (/marketing_plan_settings_changed|plan checks changed/.test(message)) return 'These plan checks changed. Reload to review them before saving again.'
   if (/grain sales or costs changed|budget costs changed|production changed|these marketing targets changed|active crop budget changed/.test(message)) return 'The crop, budget or sales changed. Reopen your plan to check the new price and bushels before saving.'
   if (message.includes('marketing_budget_changed')) return 'The active marketing budget changed in another tab or device. Reload before saving again.'
+  if (message.includes('marketing_plan_connect_required')) return 'Connect to the internet to save your marketing plan. Your draft is still here.'
+  if (message.includes('marketing_plan_sync_required')) return 'Let your pending grain changes sync before saving this plan.'
   if (message.includes('marketing_budget_connect_required')) return 'Connect to the internet to save marketing budget settings.'
   if (message.includes('marketing_budget_sync_required')) return 'Let your pending budget saves sync before changing the marketing budget.'
   if (message.includes('marketing_budget_update_required')) return 'Update Farm Rx before saving marketing budget settings.'

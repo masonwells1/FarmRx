@@ -42,7 +42,7 @@ export function StorageOptions({
     </label>
     {invalidRate && <p className="form-error" role="alert">Check your storage quote. Use a positive rate or zero, up to six decimal places.</p>}
     {estimate !== null && <p>Store the full gap for <strong>{dollars.format(estimate)}</strong>.</p>}
-    <label>Additional harvest delivery to test (bu)
+    <label>Additional harvest delivery beyond this plan (bu)
       <input type="number" min="0" max={estimatedNeedBushels} step="any" inputMode="decimal" value={extraText}
         onChange={event => setExtraText(event.target.value)} placeholder="Optional bushels" />
     </label>

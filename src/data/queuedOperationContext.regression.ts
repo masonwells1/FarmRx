@@ -134,6 +134,28 @@ const queuedGrain = new QueuedGrainRepository(forbiddenWriter(grainCalls) as nev
 await rejects(() => queuedGrain.deleteMarketingAlertRule(rowId), 'Grain entry was allowed to cross from context A into context B.')
 assert(grainCalls.calls === 0 && new GrainWriteQueue(grainStorage, grainWriteQueueKey(projectRef, userA, farmA)).read().entries.length === 0 && new GrainWriteQueue(grainStorage, grainWriteQueueKey(projectRef, userB, farmA)).read().entries.length === 0, 'Grain context switch reached a writer or appended into the wrong queue.')
 
+const planScope = { farm_id: farmA, commodity_id: 'corn_yellow', crop_year: 2027, enterprise_label: null, operating_entity_id: null }
+const planChecks = { harvest_month: 10, pre_harvest_limit_pct: 40, storage_capacity_bushels: 100000, cash_needed_by: null, cash_need_amount: null, timing_by_month: {} }
+let planOffline = true
+const planRepo = new QueuedGrainRepository(forbiddenWriter(grainCalls) as never, {
+  getContext: async () => ({ userId: userA, farmId: farmA }), projectRef, storage: grainStorage,
+  createId: () => id(77), clock: () => stamp, isOffline: () => planOffline,
+})
+const planQueue = new GrainWriteQueue(grainStorage, grainWriteQueueKey(projectRef, userA, farmA))
+const savePlan = () => planRepo.saveMarketingPlan(planScope, planChecks, null, [], [])
+await rejects(savePlan, 'An offline marketing plan was accepted.')
+assert(!planQueue.read().entries.length && grainCalls.calls === 0, 'An offline plan must not write or enter the queue.')
+// Seed directly so the ordinary background replay cannot consume this pending entry.
+planQueue.append({ version: 1, module: 'grain', kind: 'deleteMarketingAlertRule', operationId: id(77), userId: userA, farmId: farmA, enqueuedAt: stamp, id: rowId })
+planOffline = false
+await rejects(savePlan, 'An unsynced grain change did not block a marketing plan save.')
+assert(planQueue.read().entries.length === 1 && grainCalls.calls === 0, 'The plan must not replay or change pending grain work.')
+const changedPlan = new QueuedGrainRepository(forbiddenWriter(grainCalls) as never, {
+  getContext: switchingContext(), projectRef, storage: memory(), createId: () => id(78), clock: () => stamp, isOffline: () => false,
+})
+await rejects(() => changedPlan.saveMarketingPlan(planScope, planChecks, null, [], []), 'A plan crossed accounts.')
+assert(grainCalls.calls === 0, 'The plan reached a writer after an account change.')
+
 const inventoryStorage = memory(); const inventoryCalls = { calls: 0 }
 const queuedInventory = new QueuedInventoryRepository(forbiddenWriter(inventoryCalls) as never, { getContext: switchingContext(), projectRef, storage: inventoryStorage, createId: () => id(12), clock: () => stamp, isOffline: () => true })
 await rejects(() => queuedInventory.addAdjustment({ id: rowId, product_id: id(6), quantity: 1, reason: 'correction', notes: 'Count correction', adjusted_at: '2026-07-15' }), 'Inventory entry was allowed to cross from context A into context B.')

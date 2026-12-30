@@ -274,8 +274,7 @@ export function MarketingPlanBuilder({
         updated_at: timestamp,
       }))
       if (canSaveChecks) {
-        const expected = selectedTargets.map(({ id, updated_at }) => ({ id, updated_at }))
-        const result = await services.grainRepository.saveMarketingPlan(scope, checks, savedChecks?.updated_at ?? null, expected, targets)
+        const result = await services.grainRepository.saveMarketingPlan(scope, checks, savedChecks?.updated_at ?? null, selectedTargets, targets)
         onChecksSaved(result.settings, result.targets)
         setSavedChecks(result.settings)
         setTiming(result.settings.timing_by_month)

@@ -157,13 +157,19 @@ export class QueuedGrainRepository implements GrainRepository {
   // save is queued equals the row a later replay produces and a screen can recognise its own write coming back.
   async saveGrainSaleLimit(value: GrainSaleLimit) { const { context, memoryGuard } = await this.contextAndQueue(); const entry = this.queued('saveGrainSaleLimit', normalizeGrainSaleLimit(value), context) as Extract<GrainQueueEntryV1, { kind: 'saveGrainSaleLimit' }>; const saved = await this.save(entry, memoryGuard.fence); return (saved as GrainSaleLimit | undefined) ?? entry.row }
   async saveMarketingPlanSettings(scope: PositionScope, settings: MarketingPlanSettingValues, expectedUpdatedAt: string | null): Promise<MarketingPlanSettings> {
-    if (this.dependencies.isOffline()) throw new Error('Connect to save marketing plan settings.')
+    return this.savePlanOnline(context => this.writer.saveMarketingPlanSettingsOperation(scope, settings, expectedUpdatedAt, context))
+  }
+  async saveMarketingPlan(...args: Parameters<GrainRepository['saveMarketingPlan']>) {
+    return this.savePlanOnline(context => this.writer.saveMarketingPlanOperation(...args, context))
+  }
+  private async savePlanOnline<T>(write: (context: FarmOperationContext) => Promise<T>) {
+    if (this.dependencies.isOffline()) throw new Error('MARKETING_PLAN_CONNECT_REQUIRED')
     const { context, queue, memoryGuard } = await this.contextAndQueue()
     return this.locked(queue, async verify => {
       verify()
-      if (queue.read().entries.length) throw new Error('Wait for your other farm saves to finish before saving marketing plan settings.')
+      if (queue.read().entries.length) throw new Error('MARKETING_PLAN_SYNC_REQUIRED')
       await this.verifyDirect(context, memoryGuard.fence, memoryGuard)
-      const saved = await this.writer.saveMarketingPlanSettingsOperation(scope, settings, expectedUpdatedAt, memoryGuard.fence)
+      const saved = await write(memoryGuard.fence)
       await this.verifyDirect(context, memoryGuard.fence, memoryGuard)
       return saved
     })
