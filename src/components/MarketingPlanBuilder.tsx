@@ -41,6 +41,8 @@ export function MarketingPlanBuilder({
   budgetId,
   fromToday,
   recordedBidId,
+  seasonOpen,
+  onToggleSeason,
   saleLimit,
   onChecksSaved,
   onSaved,
@@ -51,6 +53,8 @@ export function MarketingPlanBuilder({
   budgetId?: string | null
   fromToday?: boolean
   recordedBidId?: string
+  seasonOpen: boolean
+  onToggleSeason: () => void
   saleLimit: number | null
   onChecksSaved: (row: MarketingPlanSettings, added: MarketingPlanTarget[]) => void
   onSaved: () => Promise<void>
@@ -320,7 +324,10 @@ export function MarketingPlanBuilder({
       {costReminder && <strong className="panel-note">{costReminder}</strong>}
       {position && limits && <MarketingPositionSummary position={position} localBid={localBid} limits={limits} />}
       {position && estimate && <WeeklyMarketing workspace={workspace} estimate={estimate} position={position} />}
-      {position && estimate && <SeasonMarketingSummary workspace={workspace} estimate={estimate} position={position} budgetName={budget.name} />}
+      {position && estimate && <details className="season-marketing-summary" open={seasonOpen}>
+        <summary onClick={event => { event.preventDefault(); onToggleSeason() }}>Season summary</summary>
+        {seasonOpen && <SeasonMarketingSummary workspace={workspace} estimate={estimate} position={position} budgetName={budget.name} />}
+      </details>}
       {position && <p className="panel-note"><Link to={'/profitability/budgets?budget=' + budget.id}>Review budget</Link>
         {selectedTargets.some(row => row.target_price !== position.goalBid) && ' · Saved prices are unchanged. Review them against the current goal.'}</p>}
       {!!selectedTargets.length && <div className="marketing-plan-builder-actions"><button type="button" className="secondary-action"

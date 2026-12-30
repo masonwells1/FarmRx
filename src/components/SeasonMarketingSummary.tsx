@@ -39,8 +39,7 @@ export function SeasonMarketingSummary({ workspace, estimate, position, budgetNa
     return date ? [{ date, percent: row.target_pct_of_production, price: row.target_price }] : []
   })
   const dates = [...new Set(scheduled.map(row => row.date))].sort()
-  return <details className="season-marketing-summary">
-    <summary>Season summary</summary>
+  return (
     <div className="season-marketing-summary-content">
       <div className="season-marketing-summary-heading"><div>
         <h3>{scopeLabel(workspace, estimate)}</h3>
@@ -82,5 +81,5 @@ export function SeasonMarketingSummary({ workspace, estimate, position, budgetNa
           : 'Add delivery and payment dates to estimate cash receipts.'}</p>
       </section>
     </div>
-  </details>
+  )
 }

@@ -378,7 +378,7 @@ async function click(element: HTMLElement) { await act(async () => { element.cli
     // #28: the Plan tab shows recorded bushels as the Overview and the Contracts total do, 1,000.50 rather than 1,001.
     await show(createElement(PlanStatus, { estimate, workspace: { ...workspace, grain_bins: [bin], bin_transactions: [stored] } }))
     assert(container.textContent?.includes(`1,000.50 bu of the ${year} crop in bins`), `The plan status shows the lot to the cent: ${container.textContent}`)
-    await show(createElement(ActualVsPlan, { estimate, workspace: { ...workspace, marketing_plan_targets: [target(null)], grain_contracts: [sale] } }))
+    await show(createElement(ActualVsPlan, { estimate, reportOpen: false, onToggleReport: () => {}, workspace: { ...workspace, marketing_plan_targets: [target(null)], grain_contracts: [sale] } }))
     assert(container.querySelector('tfoot')?.textContent?.startsWith('Contracted total1,000.50 bu (') && container.textContent?.includes('1,000.50 contracted bushels have no sale date'), `The date-aware total keeps the contract cents and calls out missing dates: ${container.querySelector('tfoot')?.textContent}`)
 
     // #25/#33/#29: one card. The cash target and break-even are shown to the quarter cent everywhere on it, and the harvest

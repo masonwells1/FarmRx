@@ -486,6 +486,8 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
   // A plan replace has no row receipt the screen can follow (its queue receipt is keyed by the operation), so the plan card says
   // what happened in its own words: saved, or kept on this device until there is signal.
   const [planNotice, setPlanNotice] = useState("");
+  const [openReport, setOpenReport] = useState<"season" | "lender" | null>(null);
+  useEffect(() => setOpenReport(null), [selectedEstimateId, location.key]);
   // A sale limit that could not be saved is reported under the box it came from, on that crop's card only.
   const [saleLimitNotice, setSaleLimitNotice] = useState<{ key: string; message: string } | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -1251,6 +1253,8 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
               scope={selectedScope}
               budgetId={budgetPlanId}
               fromToday={!!budgetPlanId && location.state?.fromToday === true}
+              seasonOpen={openReport === "season"}
+              onToggleSeason={() => setOpenReport(openReport === "season" ? null : "season")}
               recordedBidId={view?.estimateId === selectedEstimate.id ? view.bidId : undefined}
               saleLimit={saleLimits[scopeKey(selectedScope)] ?? null}
               onChecksSaved={(saved, added) => setWorkspace(current => {
@@ -1306,7 +1310,9 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
             )}
             <PlanStatus estimate={selectedEstimate} workspace={workspace} />
           </section>
-          <ActualVsPlan key={selectedEstimate.id} estimate={selectedEstimate} workspace={workspace} services={services} />
+          <ActualVsPlan key={selectedEstimate.id} estimate={selectedEstimate} workspace={workspace} services={services}
+            reportOpen={openReport === "lender"}
+            onToggleReport={() => setOpenReport(openReport === "lender" ? null : "lender")} />
         </>
       )}
       {/* A sale-limit error already shows under the box on its card, so it is not repeated down here. */}
@@ -3829,7 +3835,11 @@ export function ActualVsPlan({
   estimate,
   workspace,
   services,
+  reportOpen,
+  onToggleReport,
 }: {
+  reportOpen: boolean;
+  onToggleReport: () => void;
   estimate: ProductionEstimate;
   workspace: GrainWorkspace;
   services?: GrainServices;
@@ -3853,7 +3863,6 @@ export function ActualVsPlan({
   const binsAreWholeFarm = scope.operating_entity_id !== null || scope.enterprise_label !== null;
   const deliveredUnpriced = ledger.deliveredUnpricedBushels;
   const [economics, setEconomics] = useState<{ cost: number; goal: number; delivery: number; name: string } | null>(null);
-  const [reportOpen, setReportOpen] = useState(false);
   const [shortfall, setShortfall] = useState("10");
   useEffect(() => {
     let active = true;
@@ -3982,9 +3991,9 @@ export function ActualVsPlan({
             : <>Break even at <strong>{priceText(neededPrice(0, stressed))}</strong> on unpriced bushels.</>}
         </>}</p>
       </section>
-      <div className="screen-only grain-report-actions"><button type="button" className="secondary-action" onClick={() => setReportOpen((open) => !open)}>{reportOpen ? "Close lender report" : "Lender position report"}</button></div>
+      <div className="screen-only grain-report-actions"><button type="button" className="secondary-action" onClick={onToggleReport}>{reportOpen ? "Close lender report" : "Lender position report"}</button></div>
       {reportOpen && <section className="grain-lender-report">
-        <div className="grain-lender-report-toolbar screen-only"><button type="button" className="secondary-action" onClick={() => setReportOpen(false)}>Close</button><button type="button" className="secondary-action" onClick={downloadCsv}>Download CSV</button><button type="button" className="primary-action" onClick={() => window.print()}>Save as PDF</button></div>
+        <div className="grain-lender-report-toolbar screen-only"><button type="button" className="secondary-action" onClick={onToggleReport}>Close</button><button type="button" className="secondary-action" onClick={downloadCsv}>Download CSV</button><button type="button" className="primary-action" onClick={() => window.print()}>Save as PDF</button></div>
         <p className="eyebrow">Farm Rx · Grain position</p><h2>{scopeLabel(workspace, scope)}</h2>
         <p>Crop year {scope.crop_year} · Prepared {formatFarmDate(asOf)}</p>
         <dl><div><dt>Production estimate</dt><dd>{displayBushels(production)} bu ({estimate.drives_math === "actual" && estimate.actual_bushels !== null ? "actual harvest" : "projected"})</dd></div><div><dt>Committed, including direct sales</dt><dd>{displayBushels(sold)} bu</dd></div><div><dt>Still owed to buyers</dt><dd>{displayBushels(contractUndelivered)} bu</dd></div><div><dt>In bins{binsAreWholeFarm ? " · whole farm" : ""}</dt><dd>{displayBushels(inventoryPosition.onHand)} bu</dd></div><div><dt>Delivered without a final price</dt><dd>{displayBushels(deliveredUnpriced)} bu</dd></div><div><dt>Open or partial pricing</dt><dd>{displayBushels(position.partiallyPricedBushels)} bu</dd></div><div><dt>Gross priced value</dt><dd>{money.format(position.finalRevenue)}</dd></div><div><dt>Average price to break even on remaining bushels</dt><dd>{priceText(neededPrice(0))}</dd></div><div><dt>Average price for $25/acre profit on remaining bushels</dt><dd>{priceText(neededPrice(25))}</dd></div>
