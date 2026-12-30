@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { canAccessFarmModule, type LoadedFarmAccessProfile } from './auth/farmContext'
+import { canAccessFarmModule, canEditFarmModule, type LoadedFarmAccessProfile } from './auth/farmContext'
 import { useFarmAccess } from './auth/FarmAccessContext'
 import type { EquipmentTasksRepository, EquipmentTasksWorkspace } from './data/equipmentTasks'
 import { farmCalendarDate } from './data/farmDates'
@@ -16,6 +16,7 @@ import { todayGrainLine, todayNextUp, todayRecordTiles, todaySprayWindow, type T
 import { readCachedForecast } from './data/weatherService'
 import { glyph, tileGlyphs } from './components/RecordGlyphs'
 import { MyDay, useTodayPreference } from './components/MyDay'
+import { WeeklyMarketing } from './components/WeeklyMarketing'
 import { WeatherCredit } from './components/WeatherCredit'
 import { formatFarmDate } from './lib/farmDate'
 import { farmerError } from './lib/farmerErrors'
@@ -165,12 +166,14 @@ export function TodayPage({ fieldsRepository, equipmentTasksRepository, notifica
             <dl className="today-marketing-numbers">
               <div><dt>Breakeven</dt><dd>{pricePerBu(marketingPosition.breakevenBid)}</dd></div>
               <div><dt>Goal bid</dt><dd>{pricePerBu(marketingPosition.goalBid)}</dd></div>
-              <div><dt>{localBid ? 'Cash bid' : 'Budget bid'}</dt><dd>{pricePerBu(trialBid)}</dd></div>
+              <div><dt>{localBid ? 'Last bid' : 'Budget bid'}</dt><dd>{pricePerBu(trialBid)}</dd></div>
             </dl>
             {localBid && <p>{localBid.elevator} · {formatFarmDate(localBid.bid_date)}</p>}
             <p>{marketingPosition.unpricedBushels.toLocaleString()} bu unpriced · Goal {money.format(marketingPosition.profitGoalPerAcre)}/ac</p>
-            <p>{bidProfit ? <>Projected profit <strong>{money.format(bidProfit.perAcre)}/ac · {money.format(bidProfit.total)} total</strong></> : 'Sales exceed production. Review your commitments.'}</p>
-            <Link className="secondary-action" to="/grain/plan" state={{ kind: 'budget-plan', budgetId: marketingChoice.budget.id, fromToday: true }}>Review marketing plan</Link>
+            <p>{bidProfit ? <>{localBid ? 'Profit at last bid' : 'Projected profit'} <strong>{money.format(bidProfit.perAcre)}/ac · {money.format(bidProfit.total)} total</strong></> : 'Sales exceed production. Review your commitments.'}</p>
+            {grain && canEditFarmModule(profile, 'grain')
+              ? <WeeklyMarketing workspace={grain} estimate={marketingChoice.estimate} position={marketingPosition} budgetId={marketingChoice.budget.id} />
+              : <Link className="secondary-action" to="/grain/plan" state={{ kind: 'budget-plan', budgetId: marketingChoice.budget.id, fromToday: true }}>Review marketing plan</Link>}
           </> : <Link to="/profitability">Check crop costs and production for {marketingChoice.label}</Link>}
         </div>}
       </div>}

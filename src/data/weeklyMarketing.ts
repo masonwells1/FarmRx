@@ -1,0 +1,116 @@
+import { observationFresh } from '../../supabase/functions/_shared/grainAlertRecheck'
+import { formatFarmDate } from '../lib/farmDate'
+import type { CurrentMarketingPosition } from './currentMarketingPosition'
+import { farmCalendarDate } from './farmDates'
+import { pendingFirmOfferBushels } from './firmOffers'
+import { grainBidFormat, sameScope, type GrainWorkspace, type PositionScope } from './grain'
+import { todayCashBid } from './todayMarketing'
+import { settlementSummary } from './settlementSummary'
+import { weeklyPlanTiming } from './weeklyPlanTiming'
+
+export interface WeeklyAction {
+  kind: 'contracts' | 'settlements' | 'offers' | 'bid' | 'plan' | 'cash' | 'storage'
+  title: string
+  detail: string
+  deliveryMonth?: string
+}
+
+const bu = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' bu'
+const price = (n: number) => grainBidFormat.format(n) + '/bu'
+const month = (date: string) => new Date(date + 'T12:00:00').toLocaleString('en-US', { month: 'long', year: 'numeric' })
+
+export function weeklyMarketingActions(workspace: GrainWorkspace, scope: PositionScope, position: CurrentMarketingPosition,
+  now: Date): WeeklyAction[] {
+  const today = farmCalendarDate(now, workspace.fields.farm.time_zone)
+  const through = new Date(Date.parse(today) + 6 * 86_400_000).toISOString().slice(0, 10)
+  const actions: WeeklyAction[] = []
+  const { productionBushels: crop, committedBushels: committed, shortfallBushels, goalBid } = position
+  const pending = pendingFirmOfferBushels(workspace, scope, now)
+  const settings = workspace.marketing_plan_settings?.find(row => sameScope(row, scope))
+  const limit = workspace.grain_sale_limits.find(row => sameScope(row, scope))?.sale_limit_bushels ?? null
+  const beforeHarvest = settings?.harvest_month && today < `${scope.crop_year}-${String(settings.harvest_month).padStart(2, '0')}-01`
+  const cap = beforeHarvest && settings.pre_harvest_limit_pct !== null ? crop * settings.pre_harvest_limit_pct / 100 : crop
+  const ceiling = Math.min(cap, limit ?? crop)
+  if (shortfallBushels > 0) {
+    actions.push({ kind: 'contracts', title: 'Check sales against production', detail: `Commitments exceed the crop by ${bu(shortfallBushels)}. Verify yield and contracts.` })
+  } else if (committed + pending >= ceiling && (ceiling < crop || pending > 0)) {
+    const label = ceiling === crop ? 'crop' : ceiling === limit ? 'sale limit' : 'preharvest limit'
+    actions.push({ kind: pending ? 'offers' : 'contracts', title: `Review your ${bu(ceiling)} ${label}`,
+      detail: `${bu(committed)} committed${pending ? ' plus ' + bu(pending) + ' in open offers' : ''}. Check before adding another commitment.` })
+  }
+
+  const tasks = settlementSummary(workspace, scope, today).tasks
+  for (const task of tasks) {
+    if (!task.date || task.date > through || task.kind === 'settlement' || (task.kind === 'offer' && task.date < today)) continue
+    const when = task.date < today ? 'Past due' : task.date === today ? 'Today' : 'Due'
+    const title = task.bushels && task.kind !== 'offer' ? task.label.replace(task.bushels + ' bu', bu(task.bushels)) : task.label
+    actions.push({ kind: task.kind === 'payment' ? 'settlements' : task.kind === 'offer' ? 'offers' : 'contracts',
+      title, detail: when + ' · ' + formatFarmDate(task.date) })
+  }
+  actions.push(...weeklyPlanTiming(workspace, scope, position, today))
+  const unsettled = tasks.filter(row => row.kind === 'settlement' && row.date && row.date <= today)
+    .reduce((sum, row) => sum + (row.bushels ?? 0), 0)
+  if (unsettled > 0 && workspace.capabilities?.grain_settlements) actions.push({ kind: 'settlements',
+    title: 'Check settlement records', detail: bu(unsettled) + ' delivered without a complete settlement.' })
+  if (committed >= crop) return actions
+
+  // Compare cumulative commitments with saved months. A basis contract counts once even while its price is open.
+  const targets = workspace.marketing_plan_targets.filter(row => sameScope(row, scope) && row.target_pct_of_production > 0)
+    .sort((a, b) => a.target_month.localeCompare(b.target_month))
+  const bid = todayCashBid(workspace, scope, today)
+  const fresh = bid && bid.cash_price !== null && observationFresh(bid.bid_date, now)
+    && (bid.delivery_end ?? bid.delivery_start ?? today) >= today
+  if (!targets.length) {
+    actions.push({ kind: 'plan', title: 'Set your first monthly target', detail: 'Choose a month, bushels and cash price in your marketing plan.' })
+    if (!fresh && committed + pending < ceiling) actions.push({ kind: 'bid', title: 'Check a fresh cash bid',
+      detail: 'Ask your elevator for a ' + scope.crop_year + '-crop bid and its delivery month.' })
+    return actions
+  }
+  let planned = 0
+  const remaining = targets.flatMap(target => {
+    planned += target.target_pct_of_production
+    const gap = Math.round((crop * planned / 100 - committed) * 100) / 100
+    return gap > 0 ? [{ target, gap }] : []
+  })
+  const first = remaining[0]
+  if (!first) return actions
+  const { target, gap } = first
+  for (const { target: row } of remaining) {
+    if (row === target && row.deadline && row.deadline >= today && committed + pending < ceiling) continue
+    if (row.deadline && row.deadline <= through) actions.push({ kind: 'plan', title: 'Check the ' + month(row.target_month) + ' deadline',
+      detail: (row.deadline < today ? 'Passed ' : 'Due ') + formatFarmDate(row.deadline) + '. Review the saved target.' })
+  }
+  if (pending > 0 && committed + pending < ceiling) actions.push({ kind: 'offers', title: 'Check open offers',
+    detail: bu(pending) + ' pending. Open offers do not count as sales against your plan.' })
+  if (committed + pending >= ceiling || (target.deadline && target.deadline < today)) return actions
+
+  const saved = target.target_price
+  const title = 'Review the ' + month(target.target_month).split(' ')[0] + ' target'
+  const due = target.deadline && target.deadline <= through ? ' Due ' + formatFarmDate(target.deadline) + '.' : ''
+  const pace = bu(gap) + ' to reach your ' + month(target.target_month) + ' plan.' + due
+  const goal = goalBid !== null && goalBid !== saved ? ' Current goal ' + price(goalBid) + '.' : ''
+  if (saved === null) {
+    actions.push({ kind: 'plan', title, detail: pace + ' No cash target set.' + goal })
+    return actions
+  }
+  const delivery = settings?.timing_by_month[target.target_month]?.delivery_month
+  if (delivery && delivery.slice(0, 7) < today.slice(0, 7)) {
+    actions.push({ kind: 'plan', title: 'Review the delivery date', detail: pace + ' Planned delivery in ' + month(delivery) + ' has passed.' })
+    return actions
+  }
+  const start = bid?.delivery_start ?? bid?.delivery_end ?? bid?.bid_date
+  const end = bid?.delivery_end ?? start
+  const matches = !delivery || (start && end && start.slice(0, 7) <= delivery.slice(0, 7) && delivery.slice(0, 7) <= end.slice(0, 7))
+  if (!fresh || bid.cash_price === null || !matches) {
+    actions.push({ kind: 'bid', title: 'Check a fresh cash bid',
+      deliveryMonth: delivery?.slice(0, 7),
+      detail: `${pace} Get ${delivery ? 'an updated bid for ' + month(delivery) + ' delivery' : 'a ' + scope.crop_year + '-crop bid'}. Saved target ${price(saved)}.${goal}` })
+  } else {
+    const comparison = bid.cash_price >= saved ? 'meets' : 'is below'
+    const difference = goalBid !== null && goalBid > bid.cash_price && bid.cash_price >= saved
+      ? ' Still ' + price(goalBid - bid.cash_price) + ' below the ' + price(goalBid) + ' goal.' : goal
+    actions.push({ kind: 'plan', title,
+      detail: `${pace} ${bid.elevator} at ${price(bid.cash_price)} (${formatFarmDate(bid.bid_date)}) ${comparison} your ${price(saved)} target.${difference}` })
+  }
+  return actions
+}

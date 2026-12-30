@@ -559,6 +559,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
     if (view?.estimateId === selectedEstimateId && workspace.production_estimates.some(row => row.id === selectedEstimateId)) {
       if (tabPath === "contracts") focusGrainSection(jumpTo.current === "settlements" ? "grain-settlements-title" : "grain-contracts-title");
       if (tabPath === "plan") focusGrainSection("grain-plan-title");
+      if (tabPath === "storage" && jumpTo.current === "bid") focusGrainSection("grain-bid-elevator");
     }
     jumpTo.current = null;
   }, [workspace, tabPath, selectedEstimateId, view?.estimateId]);
@@ -921,6 +922,8 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
         onSaved={async () => { await refresh(true); whisper(); }}
       />
       <Basis
+        bidEstimate={view?.section === "bid" ? selectedEstimate : undefined}
+        bidMonth={view?.estimateId === selectedEstimate?.id ? view?.deliveryMonth : undefined}
         workspace={workspace}
         services={services}
         onSaved={async () => {
@@ -5508,17 +5511,21 @@ export function Basis({
   workspace,
   services,
   onSaved,
+  bidEstimate,
+  bidMonth,
 }: {
+  bidEstimate?: ProductionEstimate;
+  bidMonth?: string;
   workspace: GrainWorkspace;
   services: GrainServices;
   onSaved: () => Promise<void>;
 }) {
   const [elevator, setElevator] = useState("");
-  // The first crop this farm actually grows, rather than a fixed corn default.
-  const [commodity, setCommodity] = useState(() =>
-    workspace.fields.commodities.find((item) => workspace.fields.crop_assignments.some((assignment) => assignment.commodity_id === item.id))?.id
-      ?? workspace.fields.commodities[0]?.id
-      ?? "");
+  // Follow the selected crop until the farmer makes an explicit choice in the bid form.
+  const [cropChoice, setCommodity] = useState<string | null>(null);
+  const commodity = cropChoice ?? bidEstimate?.commodity_id
+    ?? workspace.fields.commodities.find((item) => workspace.fields.crop_assignments.some((assignment) => assignment.commodity_id === item.id))?.id
+    ?? workspace.fields.commodities[0]?.id ?? "";
   const [basis, setBasis] = useState("");
   const [cashPrice, setCashPrice] = useState("");
   // The farm's calendar day: the alert sweep ages bids by it, so a bid dated here is never "tomorrow" on the farm.
@@ -5527,7 +5534,10 @@ export function Basis({
   const [bidDate, setBidDate] = useState(today);
   // Blank is a spot bid. A month ("2027-11") makes it a forward bid, which is what lets a new-crop bid
   // value new-crop HTAs instead of today's old-crop basis.
-  const [deliveryMonth, setDeliveryMonth] = useState("");
+  const [monthChoice, setDeliveryMonth] = useState<string | null>(null);
+  const saved = bidEstimate && commodity === bidEstimate.commodity_id
+    ? workspace.marketing_plan_settings?.find(row => sameScope(row, bidEstimate)) : null;
+  const deliveryMonth = monthChoice ?? (bidMonth && saved && Object.values(saved.timing_by_month).some(row => row.delivery_month === bidMonth + "-01") ? bidMonth : "");
   const [error, setError] = useState("");
   const submitLock = useRef(createSubmitLock());
   const submit = async (event: FormEvent) => {
@@ -5652,6 +5662,7 @@ export function Basis({
           <input
             required
             type="text"
+            id="grain-bid-elevator"
             list="basis-elevator-suggestions"
             maxLength={200}
             value={elevator}

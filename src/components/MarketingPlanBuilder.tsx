@@ -11,6 +11,7 @@ import { calculateCurrentMarketingPosition } from '../data/currentMarketingPosit
 import { validateMarketingPlanSettings, type MarketingPlanSettingValues as PlanChecks } from '../data/marketingPlanSettings'
 import { earliestDelivery, forecastTiming, planChecks, receivedBy, timingError } from '../data/planTiming'
 import { StorageOptions } from './StorageOptions'
+import { WeeklyMarketing } from './WeeklyMarketing'
 import { MarketingPositionSummary } from './MarketingPositionSummary'
 import { Link } from 'react-router'
 import { createSubmitLock } from '../lib/submitLock'
@@ -312,6 +313,7 @@ export function MarketingPlanBuilder({
         <p>{budget.name} · {money.format(total)}/ac costs · {money.format(delivery)}/bu extra delivery</p></div></div>
       {costReminder && <strong className="panel-note">{costReminder}</strong>}
       {position && <MarketingPositionSummary position={position} localBid={localBid} />}
+      {position && estimate && <WeeklyMarketing workspace={workspace} estimate={estimate} position={position} />}
       {position && <p className="panel-note"><Link to={'/profitability/budgets?budget=' + budget.id}>Review budget</Link>
         {selectedTargets.some(row => row.target_price !== position.goalBid) && ' · Saved prices are unchanged. Review them against the current goal.'}</p>}
       {!!selectedTargets.length && <div className="marketing-plan-builder-actions"><button type="button" className="secondary-action"
