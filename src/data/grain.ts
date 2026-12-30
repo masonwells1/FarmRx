@@ -878,6 +878,7 @@ export interface GrainRepository {
   /** These three return the saved row so the screen can adopt the server's updated_at without a full workspace reload. */
   saveGrainSaleLimit(limit: GrainSaleLimit): Promise<GrainSaleLimit>
   saveMarketingPlanSettings(scope: PositionScope, settings: Omit<MarketingPlanSettings, keyof PositionScope | 'id' | 'created_at' | 'updated_at'>, expectedUpdatedAt: string | null): Promise<MarketingPlanSettings>
+  saveMarketingPlan(scope: PositionScope, settings: Omit<MarketingPlanSettings, keyof PositionScope | 'id' | 'created_at' | 'updated_at'>, expectedUpdatedAt: string | null, expectedTargets: MarketingPlanTarget[], newTargets: MarketingPlanTarget[]): Promise<{ settings: MarketingPlanSettings; targets: MarketingPlanTarget[] }>
   saveGrainCarrySettings(settings: GrainCarrySettings): Promise<GrainCarrySettings>
   saveGrainCarryGrid(grid: GrainCarryGrid): Promise<GrainCarryGrid>
 }

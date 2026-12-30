@@ -16,6 +16,8 @@ export function farmerError(error: unknown, action = 'save this field') {
   if (message.includes('badge_provenance_not_kept')) return 'This browser could not keep the "U of I default" badge for that cost line (its storage is full or blocked), so the line was not added. Free up space or use another browser, or add the line by hand without the badge.'
   if (message.includes('farm_rx_stale_write')) return 'This record changed in another tab or device. Reload before saving again.'
   if (/marketing_plan_settings_changed|plan checks changed/.test(message)) return 'These plan checks changed. Reload to review them before saving again.'
+  if (message.includes('marketing_plan_targets_changed')) return 'Saved marketing months changed in another tab or device. Reload to review the plan before saving.'
+  if (/combined marketing-plan save needs the latest farm rx update/.test(message)) return 'Update Farm Rx to save the complete marketing plan. Nothing was saved.'
   if (/grain sales or costs changed|budget costs changed|production changed|these marketing targets changed|active crop budget changed/.test(message)) return 'The crop, budget or sales changed. Reopen your plan to check the new price and bushels before saving.'
   if (message.includes('marketing_budget_changed')) return 'The active marketing budget changed in another tab or device. Reload before saving again.'
   if (message.includes('marketing_plan_connect_required')) return 'Connect to the internet to save your marketing plan. Your draft is still here.'

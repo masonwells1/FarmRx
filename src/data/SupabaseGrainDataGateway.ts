@@ -377,6 +377,20 @@ export class SupabaseGrainDataGateway implements GrainDataGateway {
     if (error) throw error
     return row(data, null)
   }
+  async saveMarketingPlanAndTargets(input: Parameters<GrainDataGateway['saveMarketingPlanAndTargets']>[0]) {
+    const { scope, settings, farmId, context, expectedUpdatedAt, expectedTargets, newTargets } = input
+    const { data, error } = await bindFarmOperationRequest(supabase.rpc('save_marketing_plan_and_targets', {
+      p_farm_id: farmId, p_crop_year: scope.crop_year, p_commodity_id: scope.commodity_id,
+      p_operating_entity_id: scope.operating_entity_id, p_enterprise_label: scope.enterprise_label,
+      p_harvest_month: settings.harvest_month, p_pre_harvest_limit_pct: settings.pre_harvest_limit_pct,
+      p_storage_capacity_bushels: settings.storage_capacity_bushels, p_cash_needed_by: settings.cash_needed_by,
+      p_cash_need_amount: settings.cash_need_amount, p_timing_by_month: settings.timing_by_month,
+      p_expected_settings_updated_at: expectedUpdatedAt, p_expected_targets: expectedTargets.map(({ id, updated_at }) => ({ id, updated_at })),
+      p_new_targets: newTargets.map(({ created_at: _created, updated_at: _updated, ...target }) => target),
+    }), context)
+    if (error) throw error
+    return row(data, null)
+  }
   async appendMarketingPlan(input: ReplaceMarketingPlanInput) {
     const { scope, targets, farmId, context } = input
     const { data, error } = await bindFarmOperationRequest(supabase.rpc('append_marketing_plan_targets', { p_farm_id: farmId, p_crop_year: scope.crop_year, p_commodity_id: scope.commodity_id, p_operating_entity_id: scope.operating_entity_id, p_enterprise_label: scope.enterprise_label, p_targets: targets.map(({ created_at: _created, updated_at: _updated, ...target }) => target) }), context)
