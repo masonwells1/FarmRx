@@ -135,6 +135,8 @@ Use net prices in the budget and matrix ranges. The chart shows elevator bids in
 
 **Build my marketing plan** previews monthly shares of active production. Bushel entries convert to percentages. Confirming adds only missing months and preserves existing targets. Storage and cash checks are estimates based on planned dates. A price target or offer draft never places an order or records a sale.
 
+**Marketing this week** in Today and Grain → Plan uses the selected crop's saved numbers. The seven days start on the farm's calendar day. Check commitments, contract deadlines, offers, cash and storage first. For the next monthly target, compare cumulative planned bushels with committed bushels, including partial-price contracts and direct sales. Open offers count toward exposure only. Use the latest local cash bid for that crop year only when it passes the same freshness check as plan alerts and fits any saved delivery month. The list never changes targets, sends alerts or records a transaction.
+
 #### 2.3 Market data *(see PART 4 for the vendor decision)*
 - **Futures:** delayed CBOT quotes — corn (ZC), soybeans (ZS), Chicago wheat (ZW). Front months plus new-crop contracts (Dec corn, Nov beans, Jul wheat).
 - **Local cash bids:** nearest elevators by farm ZIP — elevator name, cash price, basis, delivery window.

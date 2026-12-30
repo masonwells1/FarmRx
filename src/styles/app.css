@@ -1274,6 +1274,15 @@ tbody tr:nth-child(even) td { background: var(--cream); }
 .today-record-tile[data-record="program_pass"] { flex-direction: row; min-height: 48px; padding-block: 4px; background: var(--light-green); border-color: #cce6d9; color: var(--chrome-green); }
 .today-brief, .today-next-up-list { overflow: hidden; margin: 0; padding: 0; list-style: none; background: var(--surface); border: 1px solid var(--hairline); border-radius: var(--radius); box-shadow: var(--shadow-card); }
 .today-marketing-summary { display: grid; grid-template-columns: minmax(0,1fr); overflow-wrap: anywhere; gap: 8px; padding: 14px; border-top: 1px solid var(--hairline); background: var(--green-tint); }
+.weekly-marketing { min-width: 0; display: grid; gap: 6px; font-size: 16px; line-height: 1.4; overflow-wrap: anywhere; }
+.weekly-marketing h3 { margin: 0; color: var(--deep-green); font-size: 18px; }
+.weekly-marketing ul { list-style: none; margin: 0; padding: 0; }
+.weekly-marketing li { display: grid; gap: 2px; }
+.weekly-marketing li + li { border-top: 1px solid var(--hairline); padding-top: 10px; margin-top: 10px; }
+.weekly-marketing summary, .weekly-marketing li a { min-height: 48px; padding-block: 12px; color: var(--deep-green); font-weight: 700; cursor: pointer; }
+.weekly-marketing li a { justify-self: start; }
+.today-marketing-summary .weekly-marketing { border-top: 1px solid var(--hairline); padding-top: 10px; }
+.marketing-plan-builder .weekly-marketing { margin: 0 20px; }
 .today-marketing-summary > strong { font-size: 16px; text-wrap: balance; }
 .today-marketing-summary > p { margin: 0; text-wrap: pretty; }
 .today-marketing-summary p strong { display: block; font-size: 18px; }
