@@ -11,6 +11,8 @@ import { calculateCurrentMarketingPosition } from '../data/currentMarketingPosit
 import { validateMarketingPlanSettings, type MarketingPlanSettingValues as PlanChecks } from '../data/marketingPlanSettings'
 import { earliestDelivery, forecastTiming, planChecks, receivedBy, timingError } from '../data/planTiming'
 import { StorageOptions } from './StorageOptions'
+import { marketingLimits } from '../data/weeklyMarketing'
+import { SeasonMarketingSummary } from './SeasonMarketingSummary'
 import { WeeklyMarketing } from './WeeklyMarketing'
 import { MarketingPositionSummary } from './MarketingPositionSummary'
 import { Link } from 'react-router'
@@ -38,6 +40,9 @@ export function MarketingPlanBuilder({
   scope,
   budgetId,
   fromToday,
+  recordedBidId,
+  seasonOpen,
+  onToggleSeason,
   saleLimit,
   onChecksSaved,
   onSaved,
@@ -47,6 +52,9 @@ export function MarketingPlanBuilder({
   scope: PositionScope
   budgetId?: string | null
   fromToday?: boolean
+  recordedBidId?: string
+  seasonOpen: boolean
+  onToggleSeason: () => void
   saleLimit: number | null
   onChecksSaved: (row: MarketingPlanSettings, added: MarketingPlanTarget[]) => void
   onSaved: () => Promise<void>
@@ -102,7 +110,9 @@ export function MarketingPlanBuilder({
     ? 'Check that ' + money.format(total) + '/ac covers all costs. Some categories have no separate entry.' : ''
   const delivery = budget.delivery_cost_per_bushel ?? 0
   const position = calculateCurrentMarketingPosition({ workspace, scope, budget, costLines })
-  const localBid = fromToday ? todayCashBid(workspace, scope, farmCalendarDate(new Date(), workspace.fields.farm.time_zone)) : null
+  const limits = position && marketingLimits(workspace, scope, position.productionBushels)
+  const localBid = fromToday ? todayCashBid(workspace, scope, farmCalendarDate(new Date(), workspace.fields.farm.time_zone))
+    : recordedBidId && limits?.freshBid?.id === recordedBidId ? limits.freshBid : null
   const budgetPrice = position?.goalBid ?? null
   let priceError = ''
   if (total <= 0) priceError = 'Add production costs to this budget before setting a marketing price.'
@@ -312,8 +322,12 @@ export function MarketingPlanBuilder({
       <div className="section-heading"><div><h2 id="marketing-plan-builder-title">{preview ? 'Build plan from budget' : 'Your saved targets'}</h2>
         <p>{budget.name} · {money.format(total)}/ac costs · {money.format(delivery)}/bu extra delivery</p></div></div>
       {costReminder && <strong className="panel-note">{costReminder}</strong>}
-      {position && <MarketingPositionSummary position={position} localBid={localBid} />}
+      {position && limits && <MarketingPositionSummary position={position} localBid={localBid} limits={limits} />}
       {position && estimate && <WeeklyMarketing workspace={workspace} estimate={estimate} position={position} />}
+      {position && estimate && <details className="season-marketing-summary" open={seasonOpen}>
+        <summary onClick={event => { event.preventDefault(); onToggleSeason() }}>Season summary</summary>
+        {seasonOpen && <SeasonMarketingSummary workspace={workspace} estimate={estimate} position={position} budgetName={budget.name} />}
+      </details>}
       {position && <p className="panel-note"><Link to={'/profitability/budgets?budget=' + budget.id}>Review budget</Link>
         {selectedTargets.some(row => row.target_price !== position.goalBid) && ' · Saved prices are unchanged. Review them against the current goal.'}</p>}
       {!!selectedTargets.length && <div className="marketing-plan-builder-actions"><button type="button" className="secondary-action"

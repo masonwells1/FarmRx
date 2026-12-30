@@ -1,3 +1,8 @@
+export function inputAmount(text: string, places: number, max: number) {
+  const value = Number(text)
+  return /^(\d+\.?\d*|\.\d+)$/.test(text) && (text.split('.')[1]?.length ?? 0) <= places && value <= max ? value : null
+}
+
 /** Audit P2-04: the shared finite/scale contract for every number headed to a
  * `numeric(precision, scale)` column. Rounds deterministically (half away from zero,
  * matching PostgreSQL) so the database echo equals what was sent, and fails closed

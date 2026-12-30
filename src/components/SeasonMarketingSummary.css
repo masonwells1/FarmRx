@@ -1,0 +1,34 @@
+.season-marketing-summary { min-width: 0; margin: 0 20px; border-top: 1px solid var(--hairline); }
+.season-marketing-summary > summary { min-height: 48px; padding-block: 13px; color: var(--deep-green); font-weight: 700; cursor: pointer; }
+.season-marketing-summary-content { display: grid; gap: 12px; font-size: 16px; overflow-wrap: anywhere; }
+.season-marketing-summary-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.season-marketing-summary h3, .season-marketing-summary h4, .season-marketing-summary p { margin: 0; }
+.season-marketing-summary-heading p, .season-marketing-summary td small { color: var(--matte-gray); }
+.season-marketing-summary .season-print { min-height: 48px; }
+.season-marketing-summary-totals { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; margin: 0; }
+.season-marketing-summary-totals dt, .season-marketing-summary th { color: var(--matte-gray); }
+.season-marketing-summary-totals dd { margin: 2px 0 0; font-weight: 700; }
+.season-marketing-summary table { min-width: 0; table-layout: fixed; text-align: left; }
+.season-marketing-summary caption { text-align: left; font-weight: 700; margin-bottom: 5px; }
+.season-marketing-summary th, .season-marketing-summary td { padding: 7px 5px; border-bottom: 1px solid var(--hairline); vertical-align: top; font-variant-numeric: tabular-nums; font-size: inherit; text-transform: none; letter-spacing: normal; }
+.season-marketing-summary td small { display: block; margin-top: 2px; }
+.season-marketing-receipts { display: grid; gap: 4px; }
+@media screen and (max-width: 640px) {
+  .season-marketing-summary { margin-inline: 12px; }
+  .season-marketing-summary-totals { grid-template-columns: 1fr; gap: 6px; }
+  .season-marketing-summary table { font-size: 14px; }
+  .season-marketing-summary th, .season-marketing-summary td { padding-inline: 2px; }
+}
+@media print {
+  html:has(.season-marketing-summary[open]) { background: white; }
+  body:has(.season-marketing-summary[open]) :not(:has(.season-marketing-summary), .season-marketing-summary, .season-marketing-summary *) { display: none !important; }
+  body:has(.season-marketing-summary[open]), body :has(.season-marketing-summary[open]) {
+    display: block !important; height: auto; min-height: 0; max-height: none; width: auto; max-width: none;
+    overflow: visible; margin: 0; padding: 0; box-shadow: none; border: none; background: white;
+  }
+  .season-marketing-summary[open], .season-marketing-summary[open] * { visibility: visible; }
+  .season-marketing-summary { margin: 12mm; border: none; }
+  .season-marketing-summary-content { font-size: 11pt; }
+  .season-marketing-summary .season-print, .season-marketing-summary > summary { display: none; }
+  .season-marketing-summary tr, .season-marketing-receipts { break-inside: avoid; }
+}

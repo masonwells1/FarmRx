@@ -20,6 +20,7 @@ import { useOptionalFarmAccess } from "./auth/FarmAccessContext";
 import { canEditFarmModule } from "./auth/farmContext";
 import { normalizeGrainSaleLimit, stableGrainSaleLimitId } from "./data/grainSettings";
 import { GrainSettlements } from "./GrainSettlements";
+import { cashBidEligibleForCropYear } from "./data/marketingYear";
 import { MarketingPlanBuilder } from "./components/MarketingPlanBuilder";
 import { directSaleBushels, settlementSummary } from "./data/settlementSummary";
 import { lenderReportCsv, marketingCalendar, marketingPlanRows, replaceCalendarYearTargets, targetForMarketingMonth } from "./data/grainMarketingPlan";
@@ -69,6 +70,7 @@ import {
 } from "./data/binLedger";
 import { cropYearBids, knownCounterparties, isMarsBid, latestBasis, marsBidLabel } from "./data/basisMath";
 import { GrainCostOfCarry } from "./GrainCostOfCarry";
+import { inputAmount } from "./data/decimal";
 import { scopeLabel } from "./data/grainScopeLabel";
 import {
   deliveryWindow,
@@ -484,6 +486,8 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
   // A plan replace has no row receipt the screen can follow (its queue receipt is keyed by the operation), so the plan card says
   // what happened in its own words: saved, or kept on this device until there is signal.
   const [planNotice, setPlanNotice] = useState("");
+  const [openReport, setOpenReport] = useState<"season" | "lender" | null>(null);
+  useEffect(() => setOpenReport(null), [selectedEstimateId, location.key]);
   // A sale limit that could not be saved is reported under the box it came from, on that crop's card only.
   const [saleLimitNotice, setSaleLimitNotice] = useState<{ key: string; message: string } | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -922,6 +926,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
         onSaved={async () => { await refresh(true); whisper(); }}
       />
       <Basis
+        key={view?.section === "bid" ? `${selectedEstimate?.id}:${view.deliveryMonth ?? ""}` : "basis"}
         bidEstimate={view?.section === "bid" ? selectedEstimate : undefined}
         bidMonth={view?.estimateId === selectedEstimate?.id ? view?.deliveryMonth : undefined}
         workspace={workspace}
@@ -1248,6 +1253,9 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
               scope={selectedScope}
               budgetId={budgetPlanId}
               fromToday={!!budgetPlanId && location.state?.fromToday === true}
+              seasonOpen={openReport === "season"}
+              onToggleSeason={() => setOpenReport(openReport === "season" ? null : "season")}
+              recordedBidId={view?.estimateId === selectedEstimate.id ? view.bidId : undefined}
               saleLimit={saleLimits[scopeKey(selectedScope)] ?? null}
               onChecksSaved={(saved, added) => setWorkspace(current => {
                 if (!current || current.fields.farm.id !== saved.farm_id) return current;
@@ -1302,7 +1310,9 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
             )}
             <PlanStatus estimate={selectedEstimate} workspace={workspace} />
           </section>
-          <ActualVsPlan key={selectedEstimate.id} estimate={selectedEstimate} workspace={workspace} services={services} />
+          <ActualVsPlan key={selectedEstimate.id} estimate={selectedEstimate} workspace={workspace} services={services}
+            reportOpen={openReport === "lender"}
+            onToggleReport={() => setOpenReport(openReport === "lender" ? null : "lender")} />
         </>
       )}
       {/* A sale-limit error already shows under the box on its card, so it is not repeated down here. */}
@@ -3825,7 +3835,11 @@ export function ActualVsPlan({
   estimate,
   workspace,
   services,
+  reportOpen,
+  onToggleReport,
 }: {
+  reportOpen: boolean;
+  onToggleReport: () => void;
   estimate: ProductionEstimate;
   workspace: GrainWorkspace;
   services?: GrainServices;
@@ -3849,7 +3863,6 @@ export function ActualVsPlan({
   const binsAreWholeFarm = scope.operating_entity_id !== null || scope.enterprise_label !== null;
   const deliveredUnpriced = ledger.deliveredUnpricedBushels;
   const [economics, setEconomics] = useState<{ cost: number; goal: number; delivery: number; name: string } | null>(null);
-  const [reportOpen, setReportOpen] = useState(false);
   const [shortfall, setShortfall] = useState("10");
   useEffect(() => {
     let active = true;
@@ -3978,9 +3991,9 @@ export function ActualVsPlan({
             : <>Break even at <strong>{priceText(neededPrice(0, stressed))}</strong> on unpriced bushels.</>}
         </>}</p>
       </section>
-      <div className="screen-only grain-report-actions"><button type="button" className="secondary-action" onClick={() => setReportOpen((open) => !open)}>{reportOpen ? "Close lender report" : "Lender position report"}</button></div>
+      <div className="screen-only grain-report-actions"><button type="button" className="secondary-action" onClick={onToggleReport}>{reportOpen ? "Close lender report" : "Lender position report"}</button></div>
       {reportOpen && <section className="grain-lender-report">
-        <div className="grain-lender-report-toolbar screen-only"><button type="button" className="secondary-action" onClick={() => setReportOpen(false)}>Close</button><button type="button" className="secondary-action" onClick={downloadCsv}>Download CSV</button><button type="button" className="primary-action" onClick={() => window.print()}>Save as PDF</button></div>
+        <div className="grain-lender-report-toolbar screen-only"><button type="button" className="secondary-action" onClick={onToggleReport}>Close</button><button type="button" className="secondary-action" onClick={downloadCsv}>Download CSV</button><button type="button" className="primary-action" onClick={() => window.print()}>Save as PDF</button></div>
         <p className="eyebrow">Farm Rx · Grain position</p><h2>{scopeLabel(workspace, scope)}</h2>
         <p>Crop year {scope.crop_year} · Prepared {formatFarmDate(asOf)}</p>
         <dl><div><dt>Production estimate</dt><dd>{displayBushels(production)} bu ({estimate.drives_math === "actual" && estimate.actual_bushels !== null ? "actual harvest" : "projected"})</dd></div><div><dt>Committed, including direct sales</dt><dd>{displayBushels(sold)} bu</dd></div><div><dt>Still owed to buyers</dt><dd>{displayBushels(contractUndelivered)} bu</dd></div><div><dt>In bins{binsAreWholeFarm ? " · whole farm" : ""}</dt><dd>{displayBushels(inventoryPosition.onHand)} bu</dd></div><div><dt>Delivered without a final price</dt><dd>{displayBushels(deliveredUnpriced)} bu</dd></div><div><dt>Open or partial pricing</dt><dd>{displayBushels(position.partiallyPricedBushels)} bu</dd></div><div><dt>Gross priced value</dt><dd>{money.format(position.finalRevenue)}</dd></div><div><dt>Average price to break even on remaining bushels</dt><dd>{priceText(neededPrice(0))}</dd></div><div><dt>Average price for $25/acre profit on remaining bushels</dt><dd>{priceText(neededPrice(25))}</dd></div>
@@ -5523,7 +5536,7 @@ export function Basis({
   const [elevator, setElevator] = useState("");
   // Follow the selected crop until the farmer makes an explicit choice in the bid form.
   const [cropChoice, setCommodity] = useState<string | null>(null);
-  const commodity = cropChoice ?? bidEstimate?.commodity_id
+  const commodity = bidEstimate?.commodity_id ?? cropChoice
     ?? workspace.fields.commodities.find((item) => workspace.fields.crop_assignments.some((assignment) => assignment.commodity_id === item.id))?.id
     ?? workspace.fields.commodities[0]?.id ?? "";
   const [basis, setBasis] = useState("");
@@ -5539,15 +5552,24 @@ export function Basis({
     ? workspace.marketing_plan_settings?.find(row => sameScope(row, bidEstimate)) : null;
   const deliveryMonth = monthChoice ?? (bidMonth && saved && Object.values(saved.timing_by_month).some(row => row.delivery_month === bidMonth + "-01") ? bidMonth : "");
   const [error, setError] = useState("");
+  const [receiptId, setReceiptId] = useState<string | null>(null);
+  const receipt = useSaveReceipt(receiptId);
+  const selectedCrop = workspace.fields.commodities.find(item => item.id === commodity);
   const submitLock = useRef(createSubmitLock());
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const parsedCashPrice = cashPrice === "" ? null : Number(cashPrice);
-    if (
-      parsedCashPrice !== null &&
-      (!Number.isFinite(parsedCashPrice) || parsedCashPrice < 0)
-    ) {
-      setError("Cash price must be zero or more.");
+    const parsedCashPrice = inputAmount(cashPrice, 6, 999999.999999);
+    if (!elevator.trim()) {
+      setError("Enter the elevator name.");
+      return;
+    }
+    if ((bidEstimate || cashPrice) && parsedCashPrice === null) {
+      setError("Enter a cash price from zero to under $1,000,000 with up to six decimals.");
+      return;
+    }
+    const parsedBasis = Number(basis);
+    if (!Number.isFinite(parsedBasis) || inputAmount(basis.replace(/^-/, ""), 6, 999999.999999) === null) {
+      setError("Enter the elevator's basis in dollars per bushel with up to six decimals.");
       return;
     }
     if (!bidDate || bidDate > farmToday()) {
@@ -5559,15 +5581,20 @@ export function Basis({
       setError("Pick a delivery month, or leave it blank for a spot bid.");
       return;
     }
+    if (bidEstimate && !cashBidEligibleForCropYear(selectedCrop, bidEstimate.crop_year, bidDate, delivery.start, delivery.end)) {
+      setError(`For the ${bidEstimate.crop_year} crop, choose a delivery month during its marketing year.`);
+      return;
+    }
     if (!submitLock.current.acquire()) return;
     const timestamp = new Date().toISOString();
     try {
       // A basis typed in cents ("-35" for 35 under) would save as -$35.00. Ask before saving it,
       // and keep what was typed if the farmer goes back to fix it.
-      const parsedBasis = Number(basis);
       if (basisLooksLikeCents(parsedBasis) && !(await confirmDialog(basisCentsPrompt(parsedBasis)))) return;
+      const id = services.createGrainId();
+      setReceiptId(id);
       await services.grainRepository.saveCashBid({
-        id: services.createGrainId(),
+        id,
         farm_id: workspace.fields.farm.id,
         elevator,
         commodity_id: commodity,
@@ -5587,10 +5614,11 @@ export function Basis({
       setCashPrice("");
       // Back to today, so the next bid is not quietly saved under the date of the last one.
       setBidDate(farmToday());
-      setDeliveryMonth("");
+      setDeliveryMonth(bidEstimate ? null : "");
       setError("");
       await onSaved();
     } catch (exception) {
+      setReceiptId(null);
       setError(farmerError(exception, "save this cash bid"));
     } finally {
       submitLock.current.release();
@@ -5653,7 +5681,12 @@ export function Basis({
           <p className="basis-feed-region">{feedRegionSentence}</p>
         </div>
       </div>
-      <form className="basis-entry" onSubmit={(event) => void submit(event)}>
+      {bidEstimate && <div className="section-heading"><div>
+        <h3>Record a cash bid</h3>
+        <p>{selectedCrop?.name ?? "Selected crop"} {bidEstimate.crop_year} · Enter the elevator's cash price and basis. If they only gave you a cash price, ask for the basis before saving. Farm Rx does not guess it.</p>
+      </div></div>}
+      <form className="basis-entry" aria-label={bidEstimate ? "Record a cash bid" : "Add basis history"}
+        onChange={() => { setReceiptId(null); setError(""); }} onSubmit={(event) => void submit(event)}>
         {/* GL-3: free text with suggestions, not a dropdown. A farm with no bids yet had an empty list
             and no way to record its first one. GL-004 still holds: knownCounterparties never offers a
             USDA market location as somewhere to save a manual bid. */}
@@ -5674,7 +5707,7 @@ export function Basis({
             <option key={item} value={item} />
           ))}
         </datalist>
-        <label>
+        {!bidEstimate && <label>
           Crop
           <select
             value={commodity}
@@ -5686,6 +5719,18 @@ export function Basis({
               </option>
             ))}
           </select>
+        </label>}
+        <label>
+          Cash price ($/bu) {bidEstimate ? <small>required</small> : <small>optional</small>}
+          <input
+            type="number"
+            min="0"
+            step="any"
+            inputMode="decimal"
+            required={!!bidEstimate}
+            value={cashPrice}
+            onChange={(event) => setCashPrice(event.target.value)}
+          />
         </label>
         {/* No inputMode: the iPhone decimal keypad has no minus key, and most basis is negative.
             step="any" so a quarter-cent basis is not refused by the browser. */}
@@ -5704,17 +5749,7 @@ export function Basis({
         {/* Outside the label, so it is not read as part of the box's name and does not push the
             Basis box out of line with its neighbours. It runs the full width under this row. */}
         <p className="basis-hint" id="basis-sign-hint">Under futures is negative. Type -0.35 for 35&cent; under, 0.10 for 10&cent; over.</p>
-        <label>
-          Cash price ($/bu) <small>optional</small>
-          <input
-            type="number"
-            min="0"
-            step="any"
-            inputMode="decimal"
-            value={cashPrice}
-            onChange={(event) => setCashPrice(event.target.value)}
-          />
-        </label>
+
         <label>
           Bid date
           <input
@@ -5734,8 +5769,10 @@ export function Basis({
           />
         </label>
         <button className="secondary-action" type="submit">
-          Add basis
+          {bidEstimate ? "Save cash bid" : "Add basis"}
         </button>
+        {bidEstimate && receipt === "saved" ? <span className="save-receipt save-receipt-saved" role="status">Cash bid saved. Your marketing plan is unchanged.</span> : <SaveReceipt state={receipt} />}
+        {bidEstimate && <Link className="secondary-action" to="/grain/plan" state={{ kind: "grain-view", estimateId: bidEstimate.id, year: bidEstimate.crop_year, bidId: receiptId }}>Back to {bidEstimate.crop_year} marketing plan</Link>}
       </form>
       {error && (
         <p className="form-error grain-inline-error" role="alert">

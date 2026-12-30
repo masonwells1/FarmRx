@@ -4,7 +4,7 @@ import { isIncompleteBudget } from '../data/budgetInputCosts'
 import { sameScope } from '../data/grain'
 import type { CropBudget, ProfitabilityWorkspace } from '../data/profitability'
 import { compareRentDeals, evenPrice, noInputChange, rentDealResult, type CropShare, type InputChange, type RentDeal } from '../data/rentDeals'
-import { inputAmount } from './CropTargets'
+import { inputAmount } from '../data/decimal'
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 6 })
 const amount = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 })
