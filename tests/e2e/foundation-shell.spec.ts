@@ -2116,6 +2116,7 @@ test('2027 corn follows current production, preserves bids and separates pricing
   const add = plan.getByRole('button', { name: 'Save marketing plan' })
   await limit.fill('40')
   await expect(add).toBeDisabled()
+  await expect(plan).toContainText('Move 5% of the crop (9,000 bu) to harvest or later')
   await plan.getByLabel('Target amount for 2027-09-01').fill('10')
   await plan.getByLabel('Target amount for 2027-11-01').fill('20')
   await plan.getByText('Storage, cash and delivery dates').click()

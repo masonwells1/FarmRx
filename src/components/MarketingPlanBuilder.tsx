@@ -234,6 +234,10 @@ export function MarketingPlanBuilder({
     const low = hasNewTargets ? Math.min(...prices) : 0
     const high = hasNewTargets ? Math.max(...prices) : 0
     const bidRange = low === high ? bid.format(low) : bid.format(low) + '–' + bid.format(high)
+    const savedTiming = savedChecks?.timing_by_month ?? {}
+    const changedMonths = [...new Set([...Object.keys(savedTiming), ...Object.keys(activeTiming)])].filter(month =>
+      savedTiming[month]?.delivery_month !== activeTiming[month]?.delivery_month ||
+      savedTiming[month]?.payment_date !== activeTiming[month]?.payment_date)
     const review = [
       hasNewTargets
         ? 'Add ' + additions.length + ' monthly targets for ' + bushels + ' bu at ' + bidRange + '/bu.'
@@ -244,6 +248,11 @@ export function MarketingPlanBuilder({
       storageCapacityValue !== null && 'Storage capacity ' + whole.format(storageCapacityValue) + ' bu' +
         (exceedsStorage ? ' · short ' + whole.format(estimatedStorageNeed - storageCapacityValue) + ' bu.' : '.'),
       cashNeededBy && (cashNeed === null ? 'Check cash by ' : 'Need ' + money.format(cashNeed) + ' by ') + cashNeededBy + '.',
+      changedMonths.length > 0 && 'Delivery or payment dates change for ' + changedMonths.length + (changedMonths.length === 1 ? ' month.' : ' months.'),
+      savedChecks && !harvestMonth && savedChecks.harvest_month !== null && 'Clear harvest month.',
+      savedChecks && limit === null && savedChecks.pre_harvest_limit_pct !== null && 'Remove the preharvest limit.',
+      savedChecks && storageCapacityValue === null && savedChecks.storage_capacity_bushels !== null && 'Clear storage capacity.',
+      savedChecks && cashNeed === null && savedChecks.cash_need_amount !== null && 'Clear the cash amount.',
       dirty && hasNewTargets && 'Settings and targets save together.',
       costReminder,
       'No sale or payment is recorded.',
@@ -425,7 +434,7 @@ export function MarketingPlanBuilder({
       {saleLimit !== null && expectedBushels !== null && plannedTotal * expectedBushels / 100 > saleLimit && <p role="status">The plan exceeds your {whole.format(saleLimit)} bu sale limit. Review committed bushels before making offers.</p>}
       {exceedsTotal && <p className="form-error" role="alert">Existing and new targets total {plannedTotal.toFixed(2)}%. Reduce the new amounts to stay at or below 100%.</p>}
       {badLimit && <p className="form-error" role="alert">Choose a harvest month and enter a limit from 0 to 100%.</p>}
-      {exceedsLimit && <p className="form-error" role="alert">{hasNewTargets ? 'Reduce planned sales before harvest to meet your limit.' : 'Saved targets exceed this limit. Review the months below.'}</p>}
+      {exceedsLimit && !badLimit && <p className="form-error" role="alert">Move {Number((preHarvestPct - limit).toFixed(4))}% of the crop{expectedBushels ? ' (' + whole.format(expectedBushels * (preHarvestPct - limit) / 100) + ' bu)' : ''} to harvest or later to meet your limit.{!hasNewTargets && ' Edit the saved months below.'}</p>}
       {invalidAmounts && <p className="form-error" role="alert">Enter a positive amount for each new month. Plan percentages support four decimals.</p>}
       {(invalidPrices || invalidComponents) && <p className="form-error" role="alert">Check the planned prices. Cash targets must be positive.</p>}
       {(invalidStorage || invalidCashNeed) && <p className="form-error" role="alert">Check storage capacity and cash needs under Storage, cash and delivery dates.</p>}
