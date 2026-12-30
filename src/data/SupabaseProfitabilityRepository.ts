@@ -1,7 +1,7 @@
 import { compatibleWithBundle, hasBundledNonLandCosts, isNonLandBundle, isIncompleteBudget, missingPresetCostLines, pendingPresetLines } from './budgetInputCosts'
 import { farmdocCropKind } from './farmdocDefaults'
 import { boundedDecimal, nullableBoundedDecimal } from './decimal'
-import type { FieldsData, FieldsRepository } from './fields'
+import type { FieldsData, FieldsRepository, ReadOnlySnapshot } from './fields'
 import type { PositionScope } from './grain'
 import type { BudgetCostLineWrite, ProfitabilityDataGateway, ProfitabilityRowBundle } from './ProfitabilityDataGateway'
 import { defaultMatrixValues } from './profitabilityCalculations'
@@ -187,6 +187,21 @@ export class SupabaseProfitabilityRepository implements ProfitabilityRepository,
     return result.data
   }
   async getSaveDurabilityCapability() { return this.dependencies.gateway.getSaveDurabilityCapability ? this.dependencies.gateway.getSaveDurabilityCapability() : false }
+  async getSnapshot(context: FarmOperationContext): Promise<ReadOnlySnapshot<ProfitabilityWorkspace>> {
+    await this.dependencies.verifyOperationContext(context)
+    const fieldsRead = this.dependencies.fieldsRepository.getSnapshot
+    if (!fieldsRead) fail('Profitability requires a side-effect-free Fields snapshot.')
+    const [raw, snapshot] = await Promise.all([this.loadRaw(context.farmId), fieldsRead!.call(this.dependencies.fieldsRepository, context)])
+    await this.dependencies.verifyOperationContext(context)
+    if (snapshot.source !== 'live' || snapshot.data.farm.id !== context.farmId) fail('Profitability could not load a current, farm-matched snapshot.')
+    const ids = new Set<string>()
+    for (const item of raw.budgets) { if (ids.has(item.id)) fail('Farm Rx found a duplicated budget.'); ids.add(item.id); this.validateBudget(item, context.farmId, snapshot.data) }
+    const lineIds = new Set<string>()
+    for (const line of raw.cost_lines) { if (lineIds.has(line.id) || !ids.has(line.budget_id)) fail('Farm Rx found an invalid budget cost line.'); lineIds.add(line.id) }
+    const cost_lines = raw.cost_lines.map(({ sort_order: _sortOrder, ...line }) => line)
+    await this.dependencies.verifyOperationContext(context)
+    return { data: { ...raw, cost_lines, fields: snapshot.data }, source: 'live', capturedAt: this.dependencies.clock() }
+  }
   private async loadRaw(farmId: string) {
     let bundle: ProfitabilityRowBundle
     try { bundle = await this.dependencies.gateway.loadWorkspace(farmId) }

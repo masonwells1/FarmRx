@@ -37,6 +37,20 @@ export class QueuedProfitabilityRepository implements ProfitabilityRepository {
   private rawCostLineCache: BudgetCostLineWrite[] = []
   private readonly memoryScope = new WorkspaceMemoryScope()
   constructor(private readonly writer: ProfitabilityRepository & ProfitabilityOperationWriter, private readonly dependencies: Dependencies) {}
+  async getSnapshot(operationContext: FarmOperationContext) {
+    const context = { userId: operationContext.userId, farmId: operationContext.farmId }
+    const verifyRead = () => verifyQueuedReadContext(this.dependencies, operationContext)
+    await verifyRead()
+    if (!this.writer.getSnapshot) throw new Error('Profitability does not expose a side-effect-free snapshot.')
+    const queue = new ProfitabilityWriteQueue(this.dependencies.storage, profitabilityWriteQueueKey(this.dependencies.projectRef, context.userId, context.farmId))
+    if (queue.read().entries.length) throw new Error('Let pending budget changes sync before reviewing current marketing prices.')
+    const snapshot = await this.writer.getSnapshot(operationContext)
+    await verifyRead()
+    if (snapshot.source !== 'live' || snapshot.data.fields.farm.id !== context.farmId) throw new Error('Profitability could not verify the current farm budget.')
+    if (queue.read().entries.length) throw new Error('Let pending budget changes sync before reviewing current marketing prices.')
+    await verifyRead()
+    return snapshot
+  }
   private async contextAndQueue() { const operationContext = await captureQueuedOperationContext(this.dependencies); const context = { userId: operationContext.userId, farmId: operationContext.farmId }; const queue = new ProfitabilityWriteQueue(this.dependencies.storage, profitabilityWriteQueueKey(this.dependencies.projectRef, context.userId, context.farmId)); const memoryGuard = this.memoryScope.enter(this.dependencies.storage, { projectRef: this.dependencies.projectRef, ...context, module: 'profitability' }, () => { this.workspace = null; this.rawCostLineCache = [] }); return { context, operationContext, queue, memoryGuard } }
   async getNeedsAttentionQueueKey() { return (await this.contextAndQueue()).queue.key }
   async getInsuranceDraftContext() { const { context } = await this.contextAndQueue(); return { projectRef: this.dependencies.projectRef, ...context } }
