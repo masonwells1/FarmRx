@@ -89,9 +89,10 @@ class FakeGateway implements GrainDataGateway {
     const current = (this.state.bundle.marketing_plan_settings ?? []).find(row => row && typeof row === 'object' && sameScope(row as PositionScope, scope)) as MarketingPlanSettings | undefined
     const existingTargets = this.state.bundle.marketing_plan_targets.filter(row => row && typeof row === 'object' && sameScope(row as MarketingPlanTarget, scope)) as MarketingPlanTarget[]
     if ((current?.updated_at ?? null) !== input.expectedUpdatedAt) throw new Error('MARKETING_PLAN_SETTINGS_CHANGED')
-    if (existingTargets.length !== input.expectedTargets.length || input.expectedTargets.some(expected => !existingTargets.some(row => row.id === expected.id && row.updated_at === expected.updated_at && row.target_month === expected.target_month && row.target_pct_of_production === expected.target_pct_of_production && row.target_price === expected.target_price && row.breakeven_relative_pct === expected.breakeven_relative_pct && row.deadline === expected.deadline && row.notes === expected.notes))) throw new Error('MARKETING_PLAN_TARGETS_CHANGED')
+    if (existingTargets.length !== input.expectedTargets.length || input.expectedTargets.some(expected =>
+      !existingTargets.some(row => row.id === expected.id && row.updated_at === expected.updated_at))) throw new Error('MARKETING_PLAN_TARGETS_CHANGED')
     const all = [...existingTargets, ...input.newTargets]
-    if (all.reduce((sum, row) => sum + row.target_pct_of_production, 0) > 100 || new Set(all.map(row => row.target_month)).size !== all.length) throw new Error('target month is duplicated or targets exceed 100%')
+    if (all.reduce((sum, row) => sum + Number(row.target_pct_of_production), 0) > 100 || new Set(all.map(row => row.target_month)).size !== all.length) throw new Error('target month is duplicated or targets exceed 100%')
     const updatedAt = current?.updated_at === '2026-07-11T00:00:02.000Z' ? '2026-07-11T00:00:03.000Z' : '2026-07-11T00:00:02.000Z'
     const saved: MarketingPlanSettings = { ...scope, ...structuredClone(input.settings), id: current?.id ?? uid(901), created_at: current?.created_at ?? stamp, updated_at: updatedAt }
     const newRows = structuredClone(input.newTargets).map(row => ({ ...row, updated_at: updatedAt }))
@@ -178,23 +179,23 @@ async function run() {
     gateway.state.bundle.marketing_plan_settings = [{ ...saved, farm_id: uid(999) }]
     await rejects(() => repo.getData(), 'Cross-farm marketing settings must be rejected.')
     gateway.state.bundle.marketing_plan_settings = persistedSettings
-    const previousTargets = gateway.state.bundle.marketing_plan_targets.filter(row => row && typeof row === 'object' && sameScope(row as MarketingPlanTarget, data.marketing_plan_targets[0])) as MarketingPlanTarget[]
+    const previousTargets = reloaded.marketing_plan_targets.filter(row => sameScope(row, data.marketing_plan_targets[0]))
     const combinedTarget: MarketingPlanTarget = { ...data.marketing_plan_targets[0], id: uid(665), target_month: '2026-10-01', target_pct_of_production: 10, target_price: 4.9 }
     const expectedTargets = structuredClone(previousTargets)
     const atomic = await repo.saveMarketingPlan(data.marketing_plan_targets[0], values, saved.updated_at, expectedTargets, [combinedTarget])
     assert(atomic.targets.length === 1 && atomic.targets[0].id === combinedTarget.id && gateway.atomicInputs.at(-1)?.expectedTargets.length === expectedTargets.length, 'One combined save must return only new targets and check the prior target versions.')
-    const updatedChecks = gateway.state.bundle.marketing_plan_settings!.find(row => sameScope(row, data.marketing_plan_targets[0]))!
-    const currentTargets = gateway.state.bundle.marketing_plan_targets.filter(row => row && typeof row === 'object' && sameScope(row as MarketingPlanTarget, data.marketing_plan_targets[0])) as MarketingPlanTarget[]
+    const updatedChecks = atomic.settings
+    const currentTargets = [...previousTargets, ...atomic.targets]
     const targetBefore = currentTargets.find(row => row.id === previousTargets[0].id)!
     gateway.state.bundle.marketing_plan_targets = gateway.state.bundle.marketing_plan_targets.map(row => row && typeof row === 'object' && (row as MarketingPlanTarget).id === targetBefore.id ? { ...targetBefore, updated_at: '2026-07-11T00:00:09.000Z' } : row)
-    await rejects(() => repo.saveMarketingPlan(data.marketing_plan_targets[0], { ...values, storage_capacity_bushels: 999 }, updatedChecks.updated_at, expectedTargets, []), 'A target edited during confirmation must refuse the whole save.')
-    assert(gateway.state.bundle.marketing_plan_settings!.find(row => sameScope(row, data.marketing_plan_targets[0]))?.storage_capacity_bushels === values.storage_capacity_bushels, 'A target version conflict must not save the settings alone.')
+    await rejects(() => repo.saveMarketingPlan(data.marketing_plan_targets[0], { ...values, storage_capacity_bushels: 999 }, updatedChecks.updated_at, currentTargets, []), 'A target edited during confirmation must refuse the whole save.')
+    assert((await repo.getData()).marketing_plan_settings?.find(row => sameScope(row, data.marketing_plan_targets[0]))?.storage_capacity_bushels === values.storage_capacity_bushels, 'A target version conflict must not save the settings alone.')
     gateway.state.bundle.marketing_plan_targets = gateway.state.bundle.marketing_plan_targets.map(row => row && typeof row === 'object' && (row as MarketingPlanTarget).id === targetBefore.id ? targetBefore : row)
     const settingsOnly = await repo.saveMarketingPlan(data.marketing_plan_targets[0], { ...values, storage_capacity_bushels: 12000 }, updatedChecks.updated_at,
       currentTargets, [])
     assert(settingsOnly.targets.length === 0 && settingsOnly.settings.storage_capacity_bushels === 12000, 'Saving changed plan checks with existing target months must not append or replace those months.')
     const latestSettings = settingsOnly.settings
-    const latestTargets = gateway.state.bundle.marketing_plan_targets.filter(row => row && typeof row === 'object' && sameScope(row as MarketingPlanTarget, data.marketing_plan_targets[0])) as MarketingPlanTarget[]
+    const latestTargets = currentTargets
     gateway.throwAfterAtomicPersist = true
     const recovered = await repo.saveMarketingPlan(data.marketing_plan_targets[0], { ...values, storage_capacity_bushels: 13000 }, latestSettings.updated_at,
       latestTargets, [])
