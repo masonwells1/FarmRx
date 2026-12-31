@@ -18,6 +18,7 @@ import { MarketingPositionSummary } from './MarketingPositionSummary'
 import { Link } from 'react-router'
 import { createSubmitLock } from '../lib/submitLock'
 import { marketingPercentFromBushels, marketingTargetDate, plannedBeforeHarvest } from '../data/grainMarketingPlan'
+import { formatFarmDate } from '../lib/farmDate'
 import { farmerError } from '../lib/farmerErrors'
 import { confirmDialog } from './ConfirmDialog'
 
@@ -100,6 +101,13 @@ export function MarketingPlanBuilder({
     })
     return () => { active = false }
   }, [budgetId, scope.farm_id, scope.crop_year, scope.commodity_id, scope.operating_entity_id, scope.enterprise_label, services])
+
+  useEffect(() => {
+    if (!fromToday || loading || !budgetData) return
+    const title = document.getElementById('grain-plan-title')
+    title?.focus({ preventScroll: true })
+    title?.scrollIntoView({ block: 'start' })
+  }, [fromToday, loading, budgetData])
 
   if (loading) return <section className="grain-section marketing-plan-builder"><h2>Plan from budget</h2><p>Loading your crop budget…</p></section>
   if (loadError || !budgetData) return <section className="grain-section marketing-plan-builder"><h2>Plan from budget</h2><p>{loadError} <Link to="/profitability">Open Profitability</Link></p></section>
@@ -319,17 +327,26 @@ export function MarketingPlanBuilder({
   return (
     <fieldset disabled={saving} className="grain-section marketing-plan-builder" aria-labelledby="marketing-plan-builder-title"
       onChange={() => { setNotice(''); setFormError('') }}>
+      {position && estimate && <WeeklyMarketing workspace={workspace} estimate={estimate} position={position} />}
+      {position && limits && <MarketingPositionSummary position={position} localBid={localBid} limits={limits} />}
       <div className="section-heading"><div><h2 id="marketing-plan-builder-title">{preview ? 'Build plan from budget' : 'Your saved targets'}</h2>
         <p>{budget.name} · {money.format(total)}/ac costs · {money.format(delivery)}/bu extra delivery</p></div></div>
       {costReminder && <strong className="panel-note">{costReminder}</strong>}
-      {position && limits && <MarketingPositionSummary position={position} localBid={localBid} limits={limits} />}
-      {position && estimate && <WeeklyMarketing workspace={workspace} estimate={estimate} position={position} />}
       {position && estimate && <details className="season-marketing-summary" open={seasonOpen}>
         <summary onClick={event => { event.preventDefault(); onToggleSeason() }}>Season summary</summary>
         {seasonOpen && <SeasonMarketingSummary workspace={workspace} estimate={estimate} position={position} budgetName={budget.name} />}
       </details>}
       {position && <p className="panel-note"><Link to={'/profitability/budgets?budget=' + budget.id}>Review budget</Link>
         {selectedTargets.some(row => row.target_price !== position.goalBid) && ' · Saved prices are unchanged. Review them against the current goal.'}</p>}
+      {notice && <p className="save-receipt save-receipt-saved" role="status">{notice}</p>}
+      <details className="plan-settings" open={!selectedTargets.length}>
+        <summary>Plan settings, limits and dates{dirty && ' · Unsaved settings'}
+          {exceedsStorage && !invalidStorage && <span>{whole.format(estimatedStorageNeed - storageCapacityValue)} bu over storage capacity</span>}
+          {exceedsLimit && !badLimit && <span>Targets exceed the preharvest limit</span>}
+          {cashNeededBy && cashNeed !== null && !invalidCashNeed && <span>Need {money.format(cashNeed)} by {formatFarmDate(cashNeededBy)}</span>}
+          {(formError || invalidChecks) && <span>Review plan settings</span>}
+        </summary>
+        <div className="plan-settings-content">
       {!!selectedTargets.length && <div className="marketing-plan-builder-actions"><button type="button" className="secondary-action"
         onClick={() => { if (!strategy) setStrategy('balanced'); setShowPattern(!preview) }}>{preview ? 'Show saved months only' : 'Add months from a pattern'}</button></div>}
       <div className="marketing-plan-builder-fields">
@@ -460,7 +477,6 @@ export function MarketingPlanBuilder({
       {(invalidStorage || invalidCashNeed) && <p className="form-error" role="alert">Check storage capacity and cash needs under Storage, cash and delivery dates.</p>}
       {priceError && <p className="form-error" role="alert">{priceError}</p>}
       {formError && <p className="form-error" role="alert">{formError}</p>}
-      {notice && <p className="save-receipt save-receipt-saved" role="status">{notice}</p>}
       <p className="panel-note">Plan total {plannedTotal.toFixed(1)}%{expectedBushels ? ' · ' + whole.format(plannedTotal * expectedBushels / 100) + ' bu' : ''}.
         {' '}{Math.max(0, 100 - plannedTotal).toFixed(1)}% outside this plan. Targets do not place orders.</p>
       <div className="marketing-plan-builder-actions">
@@ -469,6 +485,8 @@ export function MarketingPlanBuilder({
           Save marketing plan
         </button>
       </div>
+        </div>
+      </details>
     </fieldset>
   )
 }

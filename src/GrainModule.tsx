@@ -486,6 +486,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
   // A plan replace has no row receipt the screen can follow (its queue receipt is keyed by the operation), so the plan card says
   // what happened in its own words: saved, or kept on this device until there is signal.
   const [planNotice, setPlanNotice] = useState("");
+  const [calendarFor, setCalendarFor] = useState("");
   const [openReport, setOpenReport] = useState<"season" | "lender" | null>(null);
   useEffect(() => setOpenReport(null), [selectedEstimateId, location.key]);
   // A sale limit that could not be saved is reported under the box it came from, on that crop's card only.
@@ -984,6 +985,8 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
     );
   const selectedScope = scopeOf(selectedEstimate);
   const selectedScopeLabel = scopeLabel(workspace, selectedScope);
+  const planMonths = scopeRows(workspace.marketing_plan_targets, selectedScope);
+  const fullCalendar = calendarFor === selectedEstimate.id;
   const contractRows = scopeRows(workspace.grain_contracts, selectedScope);
   // Display only: the same finalRevenue / finalBushels the Overview averages, nothing new persisted.
   const { settledContracts } = settlementSummary(workspace, selectedScope, planDateFor(new Date(), workspace.fields.farm.time_zone));
@@ -1212,7 +1215,6 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
             <div className="section-heading">
               <div>
                 <h2 id="grain-plan-title" tabIndex={-1}>Monthly marketing plan</h2>
-                <p>How much of the crop you plan to sell in each month. Each month adds to the ones before it.</p>
               </div>
               <label className="commodity-picker">
                 <span>Crop and year</span>
@@ -1232,7 +1234,9 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
                 </select>
               </label>
             </div>
-            {!budgetPlanId && <div className="template-bar" aria-label="Marketing plan templates">
+            {!budgetPlanId && canWriteSettings && <details className="plan-templates">
+              <summary>Use a calendar template</summary>
+              <div className="template-bar" aria-label="Marketing plan templates">
               {(Object.keys(templates) as Template[]).map((key) => (
                 <button
                   key={key}
@@ -1245,7 +1249,8 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
                   <span>{templates[key].description}</span>
                 </button>
               ))}
-            </div>}
+              </div>
+            </details>}
             {canWriteSettings && <MarketingPlanBuilder
               key={scopeKey(selectedScope) + ":" + (budgetPlanId ?? "active")}
               workspace={workspace}
@@ -1270,10 +1275,17 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
             {planNotice && (
               <p role="status" className={`save-receipt ${planNotice === "Plan saved." ? "save-receipt-saved" : "save-receipt-queued-offline"} plan-notice`}>{planNotice}</p>
             )}
-            <p className="plan-window-note">Plan window · January {selectedScope.crop_year - 1} through December {selectedScope.crop_year + 1}</p>
+            <div className="plan-window-note">
+              <h3>{fullCalendar ? `January ${selectedScope.crop_year - 1} through December ${selectedScope.crop_year + 1}` : planMonths.length ? "Target months" : `${selectedScope.crop_year} calendar`}</h3>
+              <button type="button" className="secondary-action" aria-expanded={fullCalendar}
+                onClick={() => setCalendarFor(fullCalendar ? "" : selectedEstimate.id)}>
+                {fullCalendar ? planMonths.length ? "Show target months" : "Show crop year" : "Show all 36 months"}
+              </button>
+            </div>
             <div className="month-grid">
               {marketingCalendar(selectedScope.crop_year).map((targetMonth) => {
-                const target = targetForMarketingMonth(scopeRows(workspace.marketing_plan_targets, selectedScope), targetMonth);
+                const target = targetForMarketingMonth(planMonths, targetMonth);
+                if (!fullCalendar && (planMonths.length ? !target : Number(targetMonth.slice(0, 4)) !== selectedScope.crop_year)) return null;
                 return (
                   <button
                     className={`month-cell${target ? " planned" : ""}`}
@@ -3864,6 +3876,8 @@ export function ActualVsPlan({
   const deliveredUnpriced = ledger.deliveredUnpricedBushels;
   const [economics, setEconomics] = useState<{ cost: number; goal: number; delivery: number; name: string } | null>(null);
   const [shortfall, setShortfall] = useState("10");
+  const [showAll, setShowAll] = useState(false);
+  const visibleRows = showAll ? plan.rows : plan.rows.filter(row => row.targetPct || row.actualBushels);
   useEffect(() => {
     let active = true;
     setEconomics(null);
@@ -3903,8 +3917,11 @@ export function ActualVsPlan({
         <div>
           <span className="eyebrow">Follow-through</span>
           <h2>Actual vs. plan</h2>
-          <p>Compare planned sales with contracts by sale date and direct buyer sales by ticket date.</p>
+          <p>Contracts by sale date and direct sales by ticket date.</p>
         </div>
+        <button type="button" className="secondary-action" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>
+          {showAll ? "Show active months" : "Show all months in report"}
+        </button>
       </div>
       <div
         className="progress-track"
@@ -3930,8 +3947,8 @@ export function ActualVsPlan({
             </tr>
           </thead>
           <tbody>
-            {plan.rows.length ? (
-              plan.rows.map((row) => {
+            {visibleRows.length ? (
+              visibleRows.map((row) => {
                 return (
                   <tr key={row.targetMonth}>
                     <td>{monthLabel(row.targetMonth)}</td>
@@ -3951,7 +3968,7 @@ export function ActualVsPlan({
             ) : (
               <tr>
                 <td colSpan={7}>
-                  No plan yet. Choose a template or tap a month to start.
+                  No monthly targets or dated sales in this window.
                 </td>
               </tr>
             )}
