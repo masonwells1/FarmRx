@@ -3326,6 +3326,11 @@ test('Bins & basis shows the latest Illinois USDA bids separately from farm bids
     notes: '[USDA MARS 3192 · Illinois] basis range -0.4 to 0.17', feed_source: 'usda_mars', feed_report_id: '3192', feed_geography: 'IL' }
   const unexpected = await mockSupabase(page, [farm], [], true, 1, ownerProfile, userId, {}, {
     ...rows,
+    commodities: [
+      { id: 'corn_non_gmo', name: 'Conventional Corn (Non-GMO)', crop_family: 'corn', traits: {}, is_active: true, created_at: now, updated_at: now },
+      ...rowsFor('commodities', farm),
+    ],
+    crop_assignments: [],
     cash_bids: [...rows.cash_bids!, spot,
       { ...spot, id: '00000000-0000-4000-8000-000000000092', delivery_start: '2027-01-01', delivery_end: '2027-01-01', basis: -0.03, cash_price: 4.3, notes: '[USDA MARS 3192 · Illinois] basis range -0.3 to 0.24' },
       { ...spot, id: '00000000-0000-4000-8000-000000000093', bid_date: '2026-12-29' }],
@@ -3334,6 +3339,7 @@ test('Bins & basis shows the latest Illinois USDA bids separately from farm bids
   farmRegions[farm.id] = 'IL'
   await page.goto('/grain/storage')
   const panel = page.locator('.basis-usda')
+  await expect(page.locator('.basis-entry select')).toHaveValue('corn_non_gmo')
   await panel.getByText(/USDA bids for Corn/).click()
   await expect(panel.getByRole('listitem')).toHaveCount(2)
   const current = panel.getByRole('listitem').first()

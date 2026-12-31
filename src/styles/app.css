@@ -575,10 +575,12 @@ tbody tr:nth-child(even) td { background: var(--cream); }
 .basis-entry .secondary-action { white-space: nowrap; }
 .basis-usda { margin: 0 16px 16px; font-size: 16px; }
 .basis-usda summary { min-height: 48px; padding: 12px; border-radius: 9px; color: var(--deep-green); background: var(--light-green); font-weight: 700; cursor: pointer; }
+.basis-usda time { display: inline-block; margin-left: 6px; font-weight: 400; white-space: nowrap; }
 .basis-usda p { color: var(--matte-gray); }
 .basis-usda ul { margin: 0; padding: 0; list-style: none; }
-.basis-usda li { display: grid; grid-template-columns: 1fr auto auto; gap: 4px 16px; padding: 12px 0; border-top: 1px solid var(--hairline); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.basis-usda .basis-source { grid-column: 1 / -1; color: var(--matte-gray); }
+.basis-usda li { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; padding: 12px 0; border-top: 1px solid var(--hairline); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.basis-usda li span + span { grid-column: 1 / -1; }
+.basis-usda .basis-source { color: var(--matte-gray); }
 @media (max-width: 820px) { .basis-usda li { grid-template-columns: 1fr; } }
 .basis-list { padding: 0 20px 12px; }
 .basis-list > div { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: center; padding: 11px 0; border-top: 1px solid var(--hairline); }
