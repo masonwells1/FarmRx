@@ -252,6 +252,8 @@ const grainReadQueries: Record<string, (farm: FarmFixture) => Record<string, str
     { select: 'id,effect_harvest', farm_id: `eq.${farm.id}`, limit: '1' },
   ] as Record<string, string>[]),
 
+
+  grain_elevator_costs: (farm) => ({ select: '*', farm_id: 'eq.' + farm.id, order: 'elevator_key.asc', limit: '1000' }),
   usda_report_dates: () => ({ select: '*', order: 'report_date.asc,id.asc' }),
   usda_market_reports: () => ({ select: '*', order: 'report_id.asc' }),
   marketing_alert_rules: (farm) => ({ select: '*', farm_id: `eq.${farm.id}`, order: 'crop_year.asc,commodity_id.asc,created_at.asc,id.asc' }),
@@ -275,6 +277,9 @@ const contractRepairCalls: Array<{ rpc: string; body: Record<string, unknown> }>
 // in particular that it sends no commodity and no crop year, because the origin decides both.
 const loadRecordCalls: Array<{ rpc: string; body: Record<string, unknown> }> = []
 const settlementRecordCalls: Array<{ rpc: string; body: Record<string, unknown> }> = []
+const elevatorCostCalls: Array<Record<string, unknown>> = []
+const staleElevatorCostCalls: Array<Record<string, unknown>> = []
+let elevatorCostRevision = 0
 
 function grainRows(table: string, farm: FarmFixture) {
   if (table === 'production_estimates') return [{ id: '00000000-0000-4000-8000-000000000051', farm_id: farm.id, crop_year: 2026, commodity_id: commodityId, operating_entity_id: null, enterprise_label: null, planted_acres: 80, aph_yield: 190, expected_bushels: 15_200, actual_bushels: null, drives_math: 'projected', notes: null, created_at: now, updated_at: now }]
@@ -293,6 +298,9 @@ function bearerUserId(request: Request): string | null {
 
 async function mockSupabase(page: Page, accessible = farms, notifications: unknown[] = [], emptyUnknownReads = false, accessEpoch = 1, profile = ownerProfile, activeUser: string | (() => string) = userId, removedFarmEpochs: Readonly<Record<string, Readonly<Record<string, number>>>> = {}, moduleRows: Partial<Record<string, unknown[]>> = {}) {
   const unexpected: string[] = []
+  elevatorCostCalls.length = 0
+  staleElevatorCostCalls.length = 0
+  elevatorCostRevision = 0
   // GL-1: a saved market region lives only for the test that saved it.
   for (const key of Object.keys(farmRegions)) delete farmRegions[key]
   farmPatches.length = 0
@@ -344,6 +352,32 @@ async function mockSupabase(page: Page, accessible = farms, notifications: unkno
       await fulfillJson(route, moduleRows[rest] ?? []); return
     }
     if (rest === 'notifications') { if (route.request().method() !== 'GET' || !exactQuery(url, { select: '*', order: 'created_at.desc,id.desc' })) { await rejectShape('notifications query'); return }; await fulfillJson(route, notifications); return }
+    if (url.pathname === '/rest/v1/rpc/save_grain_elevator_cost') {
+      let body: unknown = null; try { body = route.request().postDataJSON() } catch { /* rejected below */ }
+      const value = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null
+      const expected = ['p_cost_per_bushel','p_elevator_key','p_expected_updated_at','p_farm_id'].sort()
+      if (route.request().method() !== 'POST' || !value || JSON.stringify(Object.keys(value).sort()) !== JSON.stringify(expected) ||
+          typeof value.p_farm_id !== 'string' || !accessible.some(farm => farm.id === value.p_farm_id) ||
+          typeof value.p_elevator_key !== 'string' || value.p_elevator_key !== value.p_elevator_key.trim().toLowerCase().replace(/ +/g, ' ') ||
+          (value.p_cost_per_bushel !== null && (typeof value.p_cost_per_bushel !== 'number' || !Number.isFinite(value.p_cost_per_bushel) || value.p_cost_per_bushel < 0)) ||
+          (value.p_expected_updated_at !== null && typeof value.p_expected_updated_at !== 'string')) {
+        await rejectShape('save_grain_elevator_cost body'); return
+      }
+      const rows = moduleRows.grain_elevator_costs ?? []
+      const existing = rows.find(row => (row as { farm_id?: unknown; elevator_key?: unknown }).farm_id === value.p_farm_id &&
+        (row as { elevator_key?: unknown }).elevator_key === value.p_elevator_key) as Record<string, unknown> | undefined
+      if ((existing?.updated_at ?? null) !== value.p_expected_updated_at) {
+        staleElevatorCostCalls.push({ ...value })
+        await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ code: 'PT409', message: 'FARM_RX_ELEVATOR_COST_CHANGED' }) })
+        return
+      }
+      elevatorCostCalls.push({ ...value })
+      const saved = { farm_id: value.p_farm_id, elevator_key: value.p_elevator_key, cost_per_bushel: value.p_cost_per_bushel, updated_at: new Date(Date.parse(now) + (++elevatorCostRevision * 60_000)).toISOString() }
+      if (existing) Object.assign(existing, saved)
+      else rows.push(saved)
+      moduleRows.grain_elevator_costs = rows
+      await fulfillJson(route, saved); return
+    }
     if (url.pathname === '/rest/v1/rpc/get_current_farm_access_epochs') {
       let body: unknown = null; try { body = route.request().postDataJSON() } catch { /* rejected below */ }
       if (route.request().method() !== 'POST' || !body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body as Record<string, unknown>).length !== 0) { await rejectShape('get_current_farm_access_epochs body'); return }
@@ -487,7 +521,7 @@ async function mockSupabase(page: Page, accessible = farms, notifications: unkno
     if (url.pathname === '/rest/v1/rpc/generate_due_service_tasks' || url.pathname === '/rest/v1/rpc/generate_due_program_items') throw new Error(`False due preflight unexpectedly called legacy ${url.pathname}`)
     if (url.pathname === '/auth/v1/user') { await fulfillJson(route, session(activeUserId).user); return }
     if (url.pathname === '/auth/v1/logout') { await fulfillJson(route, {}); return }
-    if (rest && Object.hasOwn(grainReadQueries, rest)) { const farm = requestedFarm(url); const expected = grainReadQueries[rest]!(farm); const shapes = Array.isArray(expected) ? expected : [expected]; if (route.request().method() !== 'GET' || !shapes.some((shape) => exactQuery(url, shape))) { await rejectShape(`${rest} query`); return }; await fulfillJson(route, moduleRows[rest] ?? grainRows(rest, farm)); return }
+    if (rest && Object.hasOwn(grainReadQueries, rest)) { const farm = requestedFarm(url); const expected = grainReadQueries[rest]!(farm); const shapes = Array.isArray(expected) ? expected : [expected]; if (route.request().method() !== 'GET' || !shapes.some((shape) => exactQuery(url, shape))) { await rejectShape(`${rest} query`); return }; const rows = moduleRows[rest] ?? grainRows(rest, farm); await fulfillJson(route, rest === 'grain_elevator_costs' ? rows.filter(row => (row as { farm_id?: unknown }).farm_id === farm.id) : rows); return }
     // The profitability workspace load probes for the U of I badge column when the farm has no cost lines (an undefined column answers 42703 live); the mock's schema has it.
     if (emptyUnknownReads && rest === 'budget_cost_lines' && route.request().method() === 'GET' && exactQuery(url, { select: 'university_default_amount', farm_id: `eq.${requestedFarm(url).id}`, limit: '1' })) { await fulfillJson(route, []); return }
     // Today can request an owner's two budget tables even in the strict sign-in and farm-switch fixtures.
@@ -1256,7 +1290,6 @@ test('a direct signed-in A to B replacement hides Farm A before B access validat
     if (rest === 'farm_rep_access') { const farm = requestedFarm(url); if (route.request().method() !== 'GET' || !exactQuery(url, { select: 'farm_id,rep_user_id,enabled,revoked_at', farm_id: `eq.${farm.id}`, rep_user_id: `eq.${ownerId}` })) { await rejectShape('rep query'); return }; await fulfillJson(route, null); return }
     if (rest && Object.hasOwn(fieldsReadQueries, rest)) { const farm = requestedFarm(url); if (route.request().method() !== 'GET' || !exactQuery(url, fieldsReadQueries[rest]!(farm))) { await rejectShape(`${rest} query`); return }; await fulfillJson(route, rowsFor(rest, farm)); return }
     if (rest === 'notifications') { if (route.request().method() !== 'GET' || !exactQuery(url, { select: '*', order: 'created_at.desc,id.desc' })) { await rejectShape('notifications query'); return }; await fulfillJson(route, []); return }
-    if (url.pathname === '/rest/v1/rpc/get_current_farm_access_epochs') { let body: unknown = null; try { body = route.request().postDataJSON() } catch { /* rejected below */ }; if (route.request().method() !== 'POST' || !body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body as Record<string, unknown>).length !== 0) { await rejectShape('epoch body'); return }; await fulfillJson(route, accessible.map((farm) => ({ farm_id: farm.id, access_epoch: 1 }))); return }
     if (['can_access_farm', 'is_active_farm_member', 'can_edit_farm', 'can_manage_farm', 'can_read_private_financials', 'has_explicit_rep_access'].some((name) => url.pathname === `/rest/v1/rpc/${name}`)) { let body: unknown = null; try { body = route.request().postDataJSON() } catch { /* rejected below */ }; const value = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null; if (route.request().method() !== 'POST' || !value || Object.keys(value).length !== 1 || value.target_farm_id !== accessible[0]!.id) { await rejectShape(`${url.pathname} body`); return }; await fulfillJson(route, !url.pathname.endsWith('/has_explicit_rep_access')); return }
     if (['program_due_generation_status', 'service_due_generation_status'].some((name) => url.pathname === `/rest/v1/rpc/${name}`)) { const value = route.request().postDataJSON() as Record<string, unknown>; if (route.request().method() !== 'POST' || Object.keys(value).length !== 1 || value.p_farm_id !== accessible[0]!.id) { await rejectShape('due status body'); return }; await fulfillJson(route, { has_due: false, task_needed: false, notification_needed: false, local_date: '2026-07-12' }); return }
     if (['generate_due_program_items_v2', 'generate_due_service_tasks_v2'].some((name) => url.pathname === `/rest/v1/rpc/${name}`)) throw new Error(`False due preflight unexpectedly called ${url.pathname}`)
@@ -5168,9 +5201,50 @@ test('Proposed corn sale changes only the preview, leaving actual sales, receipt
   expect(unexpected).toEqual([])
 })
 
+test('Missing elevator-cost table keeps a one-time bid comparison and budget fallback available', async ({ page, context }) => {
+  await page.clock.setFixedTime(new Date(now))
+  const { cashBids, targets, settings, planWrites, contracts, unexpected } = await cornPlanFixture(page, context)
+  await page.route('https://*.supabase.co/functions/v1/deliver-grain-alert', route => fulfillJson(route, {}))
+  await page.route('**/rest/v1/grain_elevator_costs*', route => route.fulfill({
+    status: 404,
+    contentType: 'application/json',
+    body: JSON.stringify({ code: 'PGRST205', message: 'Could not find the grain_elevator_costs table in the schema cache.' }),
+  }))
+  cashBids.push(
+    { id: '00000000-0000-4000-8000-000000007315', farm_id: farmA, commodity_id: commodityId, elevator: 'Town', bid_date: '2026-07-14', basis: -0.2, cash_price: 5.10, delivery_start: '2027-10-01', delivery_end: '2027-10-31', notes: null, created_at: now, updated_at: now },
+    { id: '00000000-0000-4000-8000-000000007316', farm_id: farmA, commodity_id: commodityId, elevator: 'River', bid_date: '2026-07-15', basis: -0.2, cash_price: 5.25, delivery_start: '2027-11-01', delivery_end: '2027-11-30', notes: null, created_at: now, updated_at: now },
+  )
+  settings.push({ id: '00000000-0000-4000-8000-000000007317', farm_id: farmA, crop_year: 2027, commodity_id: commodityId,
+    operating_entity_id: null, enterprise_label: null, harvest_month: 10, pre_harvest_limit_pct: 40, storage_capacity_bushels: null,
+    cash_needed_by: null, cash_need_amount: null, timing_by_month: { '2027-03-01': { delivery_month: '2027-10-01', payment_date: null } },
+    created_at: now, updated_at: now })
+  targets.push({ id: '00000000-0000-4000-8000-000000007318', farm_id: farmA, crop_year: 2027, commodity_id: commodityId,
+    operating_entity_id: null, enterprise_label: null, target_month: '2027-03-01', target_pct_of_production: 10, target_price: 4.90,
+    breakeven_relative_pct: null, deadline: null, notes: null, created_at: now, updated_at: now })
+  await page.goto('/grain/plan')
+  const compare = page.locator('.marketing-position-summary .marketing-bid-compare')
+  await compare.locator('summary').click()
+  const river = compare.locator('.marketing-bid-row').filter({ hasText: 'River' })
+  const cost = river.getByLabel('River hauling and fees per bushel')
+  await expect(cost).toHaveValue('0.15')
+  await expect(river.getByRole('button', { name: 'Remember cost' })).not.toBeVisible()
+  await expect(river).not.toContainText('Saved for this farm')
+  await cost.fill('0.34')
+  await expect(river).toContainText('$4.91')
+  expect(elevatorCostCalls).toEqual([])
+  expect(staleElevatorCostCalls).toEqual([])
+  expect([planWrites(), contracts.length, targets.length]).toEqual([0, 0, 1])
+  expect(unexpected).toEqual([])
+})
+
 test('Review sale carries the chosen October bid to one editable contract and checks the same preharvest limit', async ({ page, context }) => {
   await page.clock.setFixedTime(new Date(now))
-  const { farm, estimate, contracts, settings, targets, cashBids, planWrites, unexpected } = await cornPlanFixture(page, context)
+  const elevatorCosts: Record<string, unknown>[] = [
+    { farm_id: farmA, elevator_key: 'town', cost_per_bushel: 0.12, updated_at: now },
+    { farm_id: farmA, elevator_key: 'river', cost_per_bushel: 0.34, updated_at: now },
+    { farm_id: farmB, elevator_key: 'town', cost_per_bushel: 0.43, updated_at: now },
+  ]
+  const { farm, estimate, contracts, settings, targets, cashBids, planWrites, unexpected } = await cornPlanFixture(page, context, { grain_elevator_costs: elevatorCosts })
   Object.assign(estimate, { aph_yield: 200, expected_bushels: 200000 })
   const scope = { farm_id: farmA, commodity_id: commodityId, crop_year: 2027, operating_entity_id: null, enterprise_label: null, created_at: now, updated_at: now }
   contracts.push({ ...todayRows(farm).grain_contracts![0] as object, ...scope, sale_date: '2026-07-05', bushels: 40000,
@@ -5209,13 +5283,62 @@ test('Review sale carries the chosen October bid to one editable contract and ch
   await compare.locator('summary').click()
   const row = (name: string) => compare.locator('.marketing-bid-row').filter({ hasText: name })
   await expect(row('Old bid').getByRole('button')).toBeDisabled()
-  await row('River').locator('input').fill('0.34')
+  await expect(row('River').getByLabel('River hauling and fees per bushel')).toHaveValue('0.34')
+  await expect(row('Town').getByLabel('Town hauling and fees per bushel')).toHaveValue('0.12')
+  await expect(row('River')).toContainText('$4.91')
+  await expect(row('Town')).toContainText('$4.98')
+  expect(elevatorCostCalls).toEqual([])
+  await row('Town').getByLabel('Town hauling and fees per bushel').fill('0.16')
+  await row('Town').getByRole('button', { name: 'Remember cost' }).click()
+  await expect(row('Town')).toContainText('Saved for this farm')
+  await expect(row('Town')).toContainText('$4.94')
+  await expect(row('River')).toContainText('$4.91')
+  expect(elevatorCostCalls.at(-1)).toEqual({ p_farm_id: farmA, p_elevator_key: 'town', p_cost_per_bushel: 0.16, p_expected_updated_at: now })
+  elevatorCosts[0]!.updated_at = '2026-07-15T13:00:00.000Z'
+  await row('Town').getByLabel('Town hauling and fees per bushel').fill('0.17')
+  await row('Town').getByRole('button', { name: 'Remember cost' }).click()
+  await expect(row('Town')).toContainText('Someone changed this elevator cost')
+  await expect(row('Town').getByLabel('Town hauling and fees per bushel')).toHaveValue('0.17')
+  await expect(row('Town')).toContainText('$4.93')
+  expect(elevatorCosts[0]!.cost_per_bushel).toBe(0.16)
+  expect(staleElevatorCostCalls).toHaveLength(1)
+  await page.goto('/today')
+  await expect(week).toContainText('Town at $5.10/bu')
+  await expect(week).toContainText('Net $4.94/bu after $0.16/bu saved hauling and fees')
+  await expect(week).toContainText('Current net goal $4.93/bu')
+  await week.getByRole('link', { name: /review marketing plan/i }).click()
+  await compare.locator('summary').click()
+  await expect(row('Town').getByLabel('Town hauling and fees per bushel')).toHaveValue('0.16')
+  await row('River').getByLabel('River hauling and fees per bushel').fill('0.39')
+  await row('River').getByRole('button', { name: 'Remember cost' }).click()
+  await expect(row('River')).toContainText('Saved for this farm')
+  await expect(row('River')).toContainText('$4.86')
+  await row('River').getByLabel('River hauling and fees per bushel').fill('0')
+  await row('River').getByRole('button', { name: 'Remember cost' }).click()
+  await expect(row('River')).toContainText('$5.25')
+  expect(elevatorCostCalls.at(-1)?.p_cost_per_bushel).toBe(0)
+  await expect(row('River').getByRole('button', { name: 'Use budget cost' })).toBeVisible()
+  await row('River').getByRole('button', { name: 'Use budget cost' }).click()
+  await expect(row('River').getByLabel('River hauling and fees per bushel')).toHaveValue('0.15')
+  await expect(row('River')).toContainText('$5.10')
+  expect(elevatorCostCalls.at(-1)?.p_cost_per_bushel).toBeNull()
+  await expect(row('Town').getByRole('button', { name: 'Use budget cost' })).toBeVisible()
+  await row('Town').getByRole('button', { name: 'Use budget cost' }).click()
+  await expect(row('Town').getByLabel('Town hauling and fees per bushel')).toHaveValue('0.15')
+  await page.reload()
+  const reloadedCompare = page.locator('.marketing-position-summary .marketing-bid-compare')
+  await reloadedCompare.locator('summary').click()
+  const reloadedRows = reloadedCompare.locator('.marketing-bid-row')
+  await expect(reloadedRows.filter({ hasText: 'Town' }).first().getByLabel('Town hauling and fees per bushel')).toHaveValue('0.15')
+  await expect(reloadedRows.filter({ hasText: 'River' }).first().getByLabel('River hauling and fees per bushel')).toHaveValue('0.15')
+  expect([planWrites(), contracts.length, targets.length]).toEqual([0, 1, 1])
+  await row('River').getByLabel('River hauling and fees per bushel').fill('0.34')
   await expect(row('River')).toContainText('$4.91')
   await expect(row('Town')).toContainText('$4.95')
   await expect(compare).toContainText('Net goal $4.93/bu')
   await expect(row('Town')).toContainText('$0.02/bu above goal')
   await expect(row('River')).toContainText('$0.02/bu below goal')
-  await row('River').getByRole('button').click()
+  await row('River').getByRole('button', { name: /Use November 2027 bid/ }).click()
   const sale = position.locator('.sale-preview')
   await sale.locator('summary').click()
   await sale.getByLabel('Bushels to sell').fill('20000')
@@ -5229,7 +5352,7 @@ test('Review sale carries the chosen October bid to one editable contract and ch
   expect(contracts).toHaveLength(1)
   await page.goBack()
   await compare.locator('summary').click()
-  await row('Town').getByRole('button').click()
+  await expect(row('Town').getByRole('button', { name: 'Selected' })).toHaveAttribute('aria-pressed', 'true')
   await sale.locator('summary').click()
   await sale.getByLabel('Bushels to sell').fill('20000')
   await expect(sale.getByLabel('Sale bid')).toHaveValue('5.1')
@@ -5260,5 +5383,7 @@ test('Review sale carries the chosen October bid to one editable contract and ch
   await expect(page.locator('.actual-plan-card > .table-scroll tbody tr')).toHaveCount(2)
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1)
   expect([planWrites(), contracts.length, targets.length]).toEqual([0, 2, 1])
+  expect(elevatorCostCalls.map(call => [call.p_farm_id, call.p_elevator_key, call.p_cost_per_bushel])).toEqual([[farmA, 'town', 0.16], [farmA, 'river', 0.39], [farmA, 'river', 0], [farmA, 'river', null], [farmA, 'town', null]])
+  expect(staleElevatorCostCalls).toHaveLength(1)
   expect(unexpected).toEqual([])
 })
