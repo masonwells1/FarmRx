@@ -1983,7 +1983,7 @@ async function mockPlanSave(page: Page, settings: Record<string, unknown>[], tar
   return () => revision
 }
 
-async function cornPlanFixture(page: Page, context: BrowserContext) {
+async function cornPlanFixture(page: Page, context: BrowserContext, overrides: Partial<Record<string, unknown[]>> = {}) {
   await seedSession(context)
   const farm = farms[0]
   const id = '00000000-0000-4000-8000-000000007240'
@@ -2005,6 +2005,7 @@ async function cornPlanFixture(page: Page, context: BrowserContext) {
     fields: [{ ...rowsFor('fields', farm)[0], total_acres: 1000 }],
     crop_assignments: [{ ...rowsFor('crop_assignments', farm)[0], crop_year: 2027, planted_acres: 1000, expected_yield_per_acre: 200 }],
     production_estimates:estimates, cash_bids:cashBids, grain_contracts:contracts, marketing_plan_targets: targets, marketing_plan_settings: settings, crop_budgets:[budget], budget_cost_lines:[cost],
+    ...overrides,
   })
   const planWrites = await mockPlanSave(page, settings, targets)
   return { farm, estimate, estimates, contracts, settings, targets, planWrites, unexpected, budget, cashBids }
@@ -4924,7 +4925,14 @@ test('Seed bag and planting population calculate an auditable per-acre budget li
 
 test('Marketing this week gives a first plan step when the 2027 crop has no targets and flags its stale bid', async ({ page, context }) => {
   await page.clock.setFixedTime(new Date(now))
-  const { cashBids, planWrites, unexpected } = await cornPlanFixture(page, context)
+  const { cashBids, planWrites, unexpected } = await cornPlanFixture(page, context, {
+    commodities: [...rowsFor('commodities', farms[0]), { id: 'soybeans', name: 'Soybeans', crop_family: 'soybeans', traits: {}, is_active: true, created_at: now, updated_at: now }],
+    usda_market_reports: [{ report_id: '3192', name: 'Illinois Grain Bids', geography: 'IL', geography_label: 'Illinois', verified_at: now, verification_note: null, created_at: now, updated_at: now }],
+  })
+  farmRegions[farmA] = 'IL'
+  cashBids.push({ id: '00000000-0000-4000-8000-000000007279', farm_id: farmA, elevator: 'Little Egypt', commodity_id: 'soybeans',
+    bid_date: '2026-07-15', basis: 0.175, cash_price: 12.76, delivery_start: null, delivery_end: null, notes: '[USDA MARS 3192 · Illinois]',
+    feed_source: 'usda_mars', feed_report_id: '3192', feed_geography: 'IL', created_at: now, updated_at: now })
   cashBids.push({ id: '00000000-0000-4000-8000-000000007280', farm_id: farmA, elevator: 'Old quote', commodity_id: commodityId,
     bid_date: '2026-07-09', basis: -0.3, cash_price: 5.25, delivery_start: '2027-10-01', delivery_end: '2027-10-31', notes: null, created_at: now, updated_at: now })
   await page.goto('/today')
@@ -4938,6 +4946,11 @@ test('Marketing this week gives a first plan step when the 2027 crop has no targ
   await expect(page.locator('#grain-bid-elevator')).toBeFocused()
   const form = page.getByRole('form', { name: 'Record a cash bid' })
   await expect(page.locator('.basis-card')).toContainText('Corn 2027')
+  const beans = page.locator('.basis-usda').filter({ hasText: 'USDA bids for Soybeans' })
+  await expect(beans).toBeVisible()
+  await beans.locator('summary').click()
+  await expect(beans.getByRole('listitem')).toContainText('Cash $12.76')
+  await expect(form.getByLabel('Cash price')).toHaveValue('')
   await form.getByLabel('Elevator').fill('Pioneer')
   await form.getByLabel('Cash price').fill('5.18')
   await form.getByLabel('Basis ($/bu)').fill('-0.20')
@@ -4958,8 +4971,8 @@ test('Marketing this week gives a first plan step when the 2027 crop has no targ
   })
   await form.getByRole('button', { name: 'Save cash bid' }).click()
   await expect(form).toContainText('Cash bid saved')
-  expect(cashBids).toHaveLength(2)
-  expect(cashBids[1]).toMatchObject({ farm_id: farmA, elevator: 'Pioneer', commodity_id: commodityId,
+  expect(cashBids).toHaveLength(3)
+  expect(cashBids[2]).toMatchObject({ farm_id: farmA, elevator: 'Pioneer', commodity_id: commodityId,
     cash_price: 5.180012, basis: -0.2, delivery_start: '2027-10-01', delivery_end: '2027-10-31' })
   await form.getByRole('link', { name: 'Back to 2027 marketing plan' }).click()
   await expect(page.locator('.marketing-plan-builder .position-bid input')).toHaveValue('5.180012')

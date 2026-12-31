@@ -5647,7 +5647,7 @@ export function Basis({
   );
   // The manual bid form can default to a specialty crop that has no USDA quotes.
   const mars = workspace.cash_bids
-    .filter((bid) => (!bidEstimate || bid.commodity_id === commodity) && isMarsBid(bid) &&
+    .filter((bid) => isMarsBid(bid) &&
       (!marketRegion || verifiedReports.some((report) => report.report_id === bid.feed_report_id && report.geography === bid.feed_geography)))
     .sort((left, right) => left.bid_date.localeCompare(right.bid_date));
   const lastMars = mars.at(-1)?.bid_date;
