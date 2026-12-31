@@ -121,7 +121,6 @@ export function marsReportUrl(reportId: string, marketDate: string): string {
   return `https://marsapi.ams.usda.gov/services/v3.1/reports/${reportId}/Report%20Detail?q=report_begin_date=${usDate(start.toISOString())}:${usDate(marketDate)}`
 }
 
-/** A stated range is kept as its midpoint with the range written into the note; a single value is kept as is. */
 function rangeOrValue(row: Row, single: readonly string[], low: string, high: string, label: 'basis' | 'price', divisor = 1): { value: number | null; note: string | null; error?: string } {
   const present = (key: string) => row[key] !== undefined && row[key] !== null && row[key] !== ''
   const keys = [...single, low, high].filter(present)
@@ -134,6 +133,7 @@ function rangeOrValue(row: Row, single: readonly string[], low: string, high: st
     if (outside) return { error: label + '_implausible', value: null, note: null }
     values.push(value)
   }
+  // USDA's published average can differ from the midpoint. Validate all endpoints but prefer the single value.
   if (single.some(present) || values.length < 2 || values[0] === values[1]) return { value: values[0] ?? null, note: null }
   const lo = Math.min(...values); const hi = Math.max(...values)
   return { value: Math.round(((lo + hi) / 2) * 10000) / 10000, note: `${label} range ${Number(lo.toFixed(4))} to ${Number(hi.toFixed(4))}` }
