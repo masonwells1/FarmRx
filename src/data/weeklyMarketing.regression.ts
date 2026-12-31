@@ -27,6 +27,7 @@ function list(patch: Record<string, unknown> = {}, at = '2027-02-25T18:00:00Z') 
   return weeklyMarketingActions(workspace, scope, position, new Date(at))
 }
 
+assert.match(list()[0]!.detail, /Net \$4\.75\/bu after budget hauling/, 'The $4.90 elevator target and bid each include $0.15 hauling.')
 assert.match(list()[0]!.detail, /20,000 bu.*Mar 3, 2027.*meets/)
 assert.doesNotMatch(list({}, '2027-02-25T04:00:00Z')[0]!.detail, /Due Mar/, 'Still Wednesday on the farm')
 assert.match(list({ cash_bids: [{ ...bid, cash_price: 4.899999 }] })[0]!.detail, /4.899999.*below/)

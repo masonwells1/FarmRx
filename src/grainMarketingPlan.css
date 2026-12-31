@@ -8,7 +8,7 @@
 .plan-settings[open] > summary span { display: none; }
 .grain-report-actions, .grain-lender-report-toolbar { display: flex; justify-content: flex-end; gap: 10px; margin: 16px 20px; }
 .grain-plan-goals { display: grid; gap: 3px; margin: 16px 20px; padding: 16px; border-radius: 8px; background: var(--green-tint); }
-.marketing-plan-builder { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; }
+.marketing-plan-builder { scroll-margin-top: 10rem; display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; }
 .marketing-plan-builder .section-heading, .marketing-plan-builder-price, .marketing-plan-builder-context, .marketing-plan-builder .panel-note, .marketing-plan-builder .form-error, .marketing-plan-builder .save-receipt, .marketing-plan-builder-actions { margin: 0 20px; }
 .marketing-plan-builder-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0 20px; }
 .marketing-plan-builder-mode { display: flex; align-items: center; gap: 8px; margin: 0 20px; font-weight: 700; }

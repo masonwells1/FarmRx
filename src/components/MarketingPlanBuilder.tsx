@@ -4,14 +4,12 @@ import type { GrainServices, GrainWorkspace, PositionScope } from '../data/grain
 import { grainBidFormat, sameScope } from '../data/grain'
 import type { MarketingPlanSettings, MarketingPlanTarget } from '../data/grain'
 import { marketingBudget, missingMarketingCosts } from '../data/marketingBudget'
-import { manualCashBidsForDelivery } from '../data/todayMarketing'
 import { farmCalendarDate } from '../data/farmDates'
 import { productionCost, planShare } from '../data/cropTargets'
 import { calculateCurrentMarketingPosition } from '../data/currentMarketingPosition'
 import { validateMarketingPlanSettings, type MarketingPlanSettingValues as PlanChecks } from '../data/marketingPlanSettings'
 import { earliestDelivery, forecastTiming, marketingCashForecast, planChecks, timingError } from '../data/planTiming'
 import { StorageOptions } from './StorageOptions'
-import { marketingLimits, nextPlannedDeliveryMonth } from '../data/weeklyMarketing'
 import { pendingFirmOfferBushels } from '../data/firmOffers'
 import { SeasonMarketingSummary } from './SeasonMarketingSummary'
 import { WeeklyMarketing } from './WeeklyMarketing'
@@ -107,7 +105,7 @@ export function MarketingPlanBuilder({
     if (!fromToday || loading || !budgetData) return
     const title = document.getElementById('grain-plan-title')
     title?.focus({ preventScroll: true })
-    title?.scrollIntoView({ block: 'start' })
+    document.querySelector('.marketing-plan-builder')?.scrollIntoView({ block: 'start', behavior: 'instant' })
   }, [fromToday, loading, budgetData])
 
   if (loading) return <section className="grain-section marketing-plan-builder"><h2>Plan from budget</h2><p>Loading your crop budget…</p></section>
@@ -119,10 +117,6 @@ export function MarketingPlanBuilder({
     ? 'Check that ' + money.format(total) + '/ac covers all costs. Some categories have no separate entry.' : ''
   const delivery = budget.delivery_cost_per_bushel ?? 0
   const position = calculateCurrentMarketingPosition({ workspace, scope, budget, costLines })
-  const limits = position && marketingLimits(workspace, scope, position.productionBushels)
-  const quoteNow = new Date()
-  const targetDeliveryMonth = position ? nextPlannedDeliveryMonth(workspace, scope, position) : undefined
-  const bidOptions = manualCashBidsForDelivery(workspace, scope, farmCalendarDate(quoteNow, workspace.fields.farm.time_zone), quoteNow, targetDeliveryMonth)
   const budgetPrice = position?.goalBid ?? null
   let priceError = ''
   if (total <= 0) priceError = 'Add production costs to this budget before setting a marketing price.'
@@ -336,7 +330,7 @@ export function MarketingPlanBuilder({
     <fieldset disabled={saving} className="grain-section marketing-plan-builder" aria-labelledby="marketing-plan-builder-title"
       onChange={() => { setNotice(''); setFormError('') }}>
       {position && estimate && <WeeklyMarketing workspace={workspace} estimate={estimate} position={position} />}
-      {position && limits && estimate && <MarketingPositionSummary estimate={estimate} position={position} limits={limits} bidOptions={bidOptions} preferredBidId={recordedBidId} targetDeliveryMonth={targetDeliveryMonth} />}
+      {position && estimate && <MarketingPositionSummary estimate={estimate} position={position} workspace={workspace} preferredBidId={recordedBidId} />}
       <div className="section-heading"><div><h2 id="marketing-plan-builder-title">{preview ? 'Build plan from budget' : 'Your saved targets'}</h2>
         <p>{budget.name} · {money.format(total)}/ac costs · {money.format(delivery)}/bu extra delivery</p></div></div>
       {costReminder && <strong className="panel-note">{costReminder}</strong>}

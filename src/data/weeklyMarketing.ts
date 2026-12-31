@@ -1,4 +1,5 @@
 import { observationFresh } from '../../supabase/functions/_shared/grainAlertRecheck'
+import { elevatorPrice } from './cropTargets'
 import { formatFarmDate } from '../lib/farmDate'
 import type { CurrentMarketingPosition } from './currentMarketingPosition'
 import { farmCalendarDate } from './farmDates'
@@ -25,12 +26,12 @@ export function marketingLimits(workspace: GrainWorkspace, scope: PositionScope,
   const settings = workspace.marketing_plan_settings?.find(row => sameScope(row, scope))
   const limit = workspace.grain_sale_limits.find(row => sameScope(row, scope))?.sale_limit_bushels ?? null
   const beforeHarvest = settings?.harvest_month && today < `${scope.crop_year}-${String(settings.harvest_month).padStart(2, '0')}-01`
-  const cap = beforeHarvest && settings.pre_harvest_limit_pct !== null ? crop * settings.pre_harvest_limit_pct / 100 : crop
-  const ceiling = Math.min(cap, limit ?? crop)
+  const preHarvestLimit = beforeHarvest && settings.pre_harvest_limit_pct !== null ? crop * settings.pre_harvest_limit_pct / 100 : null
+  const ceiling = Math.min(crop, preHarvestLimit ?? crop, limit ?? crop)
   const bid = todayCashBid(workspace, scope, today)
   const freshBid = bid && bid.cash_price !== null && observationFresh(bid.bid_date, now)
     && (bid.delivery_end ?? bid.delivery_start ?? today) >= today ? bid : null
-  return { pending, settings, limit, ceiling, freshBid }
+  return { pending, settings, limit, preHarvestLimit, ceiling, freshBid }
 }
 
 function planProgress(workspace: GrainWorkspace, scope: PositionScope, position: CurrentMarketingPosition) {
@@ -122,12 +123,15 @@ export function weeklyMarketingActions(workspace: GrainWorkspace, scope: Positio
       deliveryMonth: delivery?.slice(0, 7),
       detail: `${pace} Get ${delivery ? 'an updated bid for ' + month(delivery) + ' delivery' : 'a ' + scope.crop_year + '-crop bid'}. Saved target ${price(saved)}.${goal}` })
   } else {
-    const comparison = targetBid.cash_price! >= saved ? 'meets' : 'is below'
+    // Both saved targets and local bids are elevator prices. Subtract the same budget hauling from each.
+    const net = elevatorPrice(targetBid.cash_price!, -position.deliveryCostPerBushel)
+    const netTarget = elevatorPrice(saved, -position.deliveryCostPerBushel)
+    const comparison = net >= netTarget ? 'meets' : 'is below'
     const difference = goalBid !== null && goalBid > targetBid.cash_price! && targetBid.cash_price! >= saved
       ? ' Still ' + price(goalBid - targetBid.cash_price!) + ' below the ' + price(goalBid) + ' goal.' : goal
     const bidDeliveryMonth = delivery ?? targetBid.delivery_start ?? targetBid.bid_date
     actions.push({ kind: 'plan', title,
-      detail: `${pace} ${targetBid.elevator} at ${price(targetBid.cash_price!)} (${month(bidDeliveryMonth)} delivery · bid ${formatFarmDate(targetBid.bid_date)}) ${comparison} your ${price(saved)} target.${difference}` })
+      detail: `${pace} ${targetBid.elevator} at ${price(targetBid.cash_price!)} (${month(bidDeliveryMonth)} delivery · bid ${formatFarmDate(targetBid.bid_date)}) ${comparison} your ${price(saved)} target.${difference} Net ${price(net)} after budget hauling.` })
   }
   return actions
 }

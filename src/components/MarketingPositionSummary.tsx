@@ -5,11 +5,13 @@ import { canEditFarmModule } from '../auth/farmContext'
 import { createGrainSaleReviewIntent } from '../data/grainSaleReviewDraft'
 import { inputAmount } from '../data/decimal'
 import { proposedSale } from '../data/proposedSale'
-import type { marketingLimits } from '../data/weeklyMarketing'
-import { grainBidFormat, type CashBid, type ProductionEstimate } from '../data/grain'
+import { marketingLimits, nextPlannedDeliveryMonth } from '../data/weeklyMarketing'
+import { grainBidFormat, type CashBid, type ProductionEstimate, type GrainWorkspace } from '../data/grain'
 import { formatFarmDate } from '../lib/farmDate'
 import { profitAtBid, type CurrentMarketingPosition } from '../data/currentMarketingPosition'
-import type { manualCashBidsForDelivery } from '../data/todayMarketing'
+import { manualCashBidsForDelivery } from '../data/todayMarketing'
+import { farmCalendarDate } from '../data/farmDates'
+import { elevatorPrice } from '../data/cropTargets'
 
 const whole = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -18,8 +20,20 @@ const dollarsPerBu = (value: number | null) => value === null ? '—' : money.fo
 
 type SaleProps = { estimate: ProductionEstimate; position: CurrentMarketingPosition; limits: ReturnType<typeof marketingLimits> }
 
-type BidOption = ReturnType<typeof manualCashBidsForDelivery>[number]
-export function MarketingPositionSummary({ estimate, position, limits, bidOptions = [], preferredBidId, targetDeliveryMonth }: SaleProps & { bidOptions?: BidOption[]; preferredBidId?: string | null; targetDeliveryMonth?: string }) {
+export function MarketingPositionSummary({ estimate, position, workspace, preferredBidId }: {
+  estimate: ProductionEstimate; position: CurrentMarketingPosition; workspace: GrainWorkspace; preferredBidId?: string
+}) {
+  // Keep quote age and preharvest limits current on a screen left open.
+  const [, tick] = useState(0)
+  useEffect(() => {
+    const timer = setInterval(() => tick(Date.now()), 60_000)
+    return () => clearInterval(timer)
+  }, [])
+  const now = new Date()
+  const limits = marketingLimits(workspace, estimate, position.productionBushels, now)
+  const targetDeliveryMonth = nextPlannedDeliveryMonth(workspace, estimate, position)
+  const bidOptions = manualCashBidsForDelivery(workspace, estimate, farmCalendarDate(now, workspace.fields.farm.time_zone), now, targetDeliveryMonth)
+  const netGoal = position.goalBid === null ? null : elevatorPrice(position.goalBid, -position.deliveryCostPerBushel)
   const [trial, setTrial] = useState<string | null>(null)
   const matching = bidOptions.filter(row => row.fresh && row.matchesDelivery)
   const initial = matching.find(row => row.bid.id === preferredBidId) ?? matching[0]
@@ -35,7 +49,7 @@ export function MarketingPositionSummary({ estimate, position, limits, bidOption
   const pending = limits.pending
   const accounted = position.committedBushels
   const remainingLimit = Math.max(0, Math.floor((limits.ceiling - accounted - pending) * 100) / 100)
-  const progressPct = position.productionBushels ? Math.min(100, Math.max(0, accounted / position.productionBushels * 100)) : 0
+  const progressPct = position.productionBushels ? accounted / position.productionBushels * 100 : 0
   const capLabel = limits.ceiling === limits.limit ? 'sale limit' : limits.ceiling < position.productionBushels ? 'preharvest limit' : 'crop total'
   return <aside className="marketing-position-summary" aria-label="Current marketing position">
     <p className="marketing-position-summary-heading">{position.actual ? 'Actual crop' : 'Current crop estimate'} · {whole.format(position.productionBushels)} bu on {whole.format(position.acres)} acres</p>
@@ -44,8 +58,8 @@ export function MarketingPositionSummary({ estimate, position, limits, bidOption
       <div><dt>Price needed for {money.format(position.profitGoalPerAcre)}/ac</dt><dd>{dollarsPerBu(position.goalBid)}</dd></div>
       <div><dt>Unpriced</dt><dd>{whole.format(position.unpricedBushels)} bu</dd></div>
     </dl>
-    <progress className="marketing-commitment-progress" max={position.productionBushels} value={Math.min(position.productionBushels, accounted)} aria-label={`${progressPct.toFixed(0)}% committed · ${whole.format(accounted)} of ${whole.format(position.productionBushels)} bu`} />
-    <p className="marketing-position-note">{progressPct.toFixed(0)}% committed · {whole.format(accounted)} of {whole.format(position.productionBushels)} bu. {buText(remainingLimit)} left under your {capLabel}{pending > 0 ? ` after ${buText(pending)} in open offers` : ''}.</p>
+    <progress className="marketing-commitment-progress" max={position.productionBushels} value={Math.min(position.productionBushels, accounted)} aria-label={`${Number(progressPct.toFixed(1))}% committed · ${whole.format(accounted)} of ${whole.format(position.productionBushels)} bu`} />
+    <p className="marketing-position-note">{Number(progressPct.toFixed(1))}% committed · {whole.format(accounted)} of {whole.format(position.productionBushels)} bu. {buText(remainingLimit)} left{capLabel !== 'crop total' && ' under your ' + capLabel}{pending > 0 ? ` after ${buText(pending)} in open offers` : ''}.</p>
     {position.committedBushels > position.pricedBushels && <p className="marketing-position-note">
       {whole.format(position.committedBushels - position.pricedBushels)} bu are committed without a final price. The bid models the average needed across all unpriced grain, including these bushels.
     </p>}
@@ -60,10 +74,12 @@ export function MarketingPositionSummary({ estimate, position, limits, bidOption
       </label>}
       {position.unpricedBushels > 0 && bidOptions.length > 0 && <details className="marketing-bid-compare">
         <summary>Compare bids <span>{trial === null && selected ? ` · ${selected.bid.elevator} selected` : ' · choose a delivery month'}</span></summary>
+        <p>Compare bids after hauling and fees.{netGoal !== null && <> Net goal <strong>{moneyPerBu(netGoal)}</strong>.</>} Costs here apply to this comparison only.</p>
         <div className="marketing-bid-list">{bidOptions.map(option => {
           const haulText = hauling[option.bid.id] ?? String(position.deliveryCostPerBushel)
           const haul = inputAmount(haulText, 6, 999999.999999)
-          const net = option.bid.cash_price === null || haul === null ? null : option.bid.cash_price - haul
+          const net = option.bid.cash_price === null || haul === null ? null : elevatorPrice(option.bid.cash_price, -haul)
+          const difference = net === null || netGoal === null ? null : elevatorPrice(net, -netGoal)
           const deliveryText = option.bid.delivery_start
             ? `${monthName(option.bid.delivery_start.slice(0, 7))}${option.bid.delivery_end && option.bid.delivery_end.slice(0, 7) !== option.bid.delivery_start.slice(0, 7) ? `–${monthName(option.bid.delivery_end.slice(0, 7))}` : ''}`
             : `${monthName(option.bid.bid_date.slice(0, 7))} spot`
@@ -71,7 +87,8 @@ export function MarketingPositionSummary({ estimate, position, limits, bidOption
             <div className="marketing-bid-heading"><strong>{option.bid.elevator}</strong><span>{deliveryText} · {formatFarmDate(option.bid.bid_date)}{!option.fresh ? ' · Older quote' : targetDeliveryMonth && !option.matchesDelivery ? ` · Not for ${monthName(targetDeliveryMonth)} plan` : ''}</span></div>
             <label>Hauling and fees ($/bu)<input inputMode="decimal" aria-label={`${option.bid.elevator} hauling and fees per bushel`} value={haulText}
               onChange={event => setHauling(current => ({ ...current, [option.bid.id]: event.target.value }))} /></label>
-            <p>Bid {moneyPerBu(option.bid.cash_price ?? 0)} · Net {net === null ? 'enter a valid cost' : moneyPerBu(net)}</p>
+            <p>Bid {moneyPerBu(option.bid.cash_price ?? 0)} · <strong>Net {net === null ? 'enter a valid cost' : moneyPerBu(net)}</strong>
+              {option.fresh && difference !== null && (difference === 0 ? ' · At goal' : ' · ' + moneyPerBu(Math.abs(difference)) + (difference > 0 ? ' above goal' : ' below goal'))}</p>
             <button type="button" className="secondary-action" disabled={!option.fresh || haul === null}
               aria-pressed={trial === null && selected?.bid.id === option.bid.id} onClick={() => { setSelectedId(option.bid.id); setTrial(null) }}>
               {trial === null && selected?.bid.id === option.bid.id ? 'Selected' : option.fresh ? `Use ${monthName(option.deliveryMonth)} bid` : 'Not current'}

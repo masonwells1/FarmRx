@@ -104,9 +104,7 @@ const money = new Intl.NumberFormat("en-US", {
 
 function contractWarningLimit(workspace: GrainWorkspace, scope: PositionScope, saleLimit: number | null) {
   const production = activeProductionForScope(workspace, scope);
-  const limits = marketingLimits(workspace, scope, production);
-  // marketingLimits is the shared source for crop-year timing and the saved preharvest percentage.
-  const preHarvestLimit = limits.ceiling < production && limits.ceiling !== limits.limit ? limits.ceiling : null;
+  const { preHarvestLimit } = marketingLimits(workspace, scope, production);
   const effectiveLimit = preHarvestLimit === null
     ? saleLimit
     : saleLimit === null ? preHarvestLimit : Math.min(preHarvestLimit, saleLimit);
