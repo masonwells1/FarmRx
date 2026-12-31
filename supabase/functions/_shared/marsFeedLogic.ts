@@ -178,8 +178,8 @@ export function parseMarsReport(body: unknown, options: { reportId: string; mark
     const commodityId = Object.hasOwn(commodityMap, label) ? commodityMap[label] : null
     const grainClass = textValue(row.class)?.toLowerCase()
     if (!commodityId || (commodityId === 'corn_yellow' && grainClass && !['yellow', 'yellow corn'].includes(grainClass))) return skip('commodity_not_whitelisted')
-    if (row.sale_type && textValue(row.sale_type)?.toLowerCase() !== 'bid') return skip('not_bid')
-    if (row.conventional && textValue(row.conventional)?.toLowerCase() !== 'conventional') return skip('specialty_bid')
+    if ('sale_type' in row && textValue(row.sale_type)?.toLowerCase() !== 'bid') return skip('not_bid')
+    if ('conventional' in row && textValue(row.conventional)?.toLowerCase() !== 'conventional') return skip('specialty_bid')
     const cents = /^¢\/bu$/i.test(textValue(row.basis_unit) ?? '')
     if (point && !textValue(row.basis_unit)) return skip('missing_basis_unit')
     for (const unit of [row.price_unit, cents ? null : row.basis_unit]) {

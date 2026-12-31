@@ -43,6 +43,8 @@ assert(reasons({ commodity: 'Oats' }).join() === 'commodity_not_whitelisted', 'A
 assert(reasons({ commodity: 'constructor' }).join() === 'commodity_not_whitelisted', 'Only named commodities can be imported.')
 assert(reasons({ basis_unit: 'cents/bu' }).join() === 'unsupported_unit', 'A small cent amount is not a basis in dollars.')
 assert(reasons({ class: 'White' }).join() === 'commodity_not_whitelisted', 'White corn must not be recorded as yellow corn.')
+assert(reasons({ conventional: false }).join() === 'specialty_bid', 'An explicit false cannot qualify as conventional grain.')
+assert(reasons({ 'sale Type': false }).join() === 'not_bid', 'Reject a malformed sale type rather than treating it as an omitted field.')
 assert(reasons({ class: 'Non-GMO Yellow' }).join() === 'commodity_not_whitelisted', 'A specialty corn bid is not a conventional yellow bid.')
 assert(reasons({ price_unit: 'CWT' }).join() === 'unsupported_unit', 'Per-hundredweight prices are not per-bushel prices.')
 assert(reasons({ basis_min: -35, basis_max: 35 }).join() === 'basis_implausible', 'A single bid must not mask impossible range endpoints.')
