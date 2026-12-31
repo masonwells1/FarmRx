@@ -1,5 +1,5 @@
 import { contractPricing, type SettledQuantities, type DirectSale } from './grainPosition'
-import { sameScope, type GrainLoad, type GrainWorkspace, type PositionScope } from './grain'
+import { isCalendarDate, sameScope, type GrainLoad, type GrainWorkspace, type PositionScope } from './grain'
 
 export interface SettlementSummaryTask { kind: 'pricing' | 'delivery' | 'settlement' | 'payment' | 'offer'; date: string | null; label: string; bushels: number | null; cents: number | null }
 export interface GrainSettlementSummary {
@@ -9,6 +9,7 @@ export interface GrainSettlementSummary {
   direct: DirectSale[]
   salesByDate: Array<{ date: string; kind: 'sale' | 'contract' | 'delayed_pricing'; bushels: number }>
   contracts: Array<{ contractId: string; buyer: string; cropYear: number; commodityId: string; contractedBushels: number; deliveredBushels: number; remainingBushels: number; wetBushels: number; dryBushels: number; paidBushels: number; receivableCents: number; overdueCents: number; deliveryEnd: string | null }>
+  scheduledPayments: { date: string; cents: number }[]
   tasks: SettlementSummaryTask[]
 }
 
@@ -93,6 +94,7 @@ export function settlementSummary(workspace: GrainWorkspace, scope: PositionScop
   let deliveredUnpricedBushels = direct.reduce((sum, sale, index) =>
     sum + (directSales[index].sale_kind === 'delayed_pricing' ? sale.bushels - sale.settledBushels : 0), 0)
 
+  const scheduledPayments: GrainSettlementSummary['scheduledPayments'] = []
   const tasks: SettlementSummaryTask[] = []
   for (const contract of contracts) {
     const contractDeliveries = deliveries.filter((row) => row.grain_contract_id === contract.id)
@@ -112,6 +114,7 @@ export function settlementSummary(workspace: GrainWorkspace, scope: PositionScop
   for (const row of settlements) {
     const balance = Math.max(0, row.net_cents - (paymentBySettlement.get(row.id) ?? 0))
     const date = dueDate(row)
+    if (balance > 0 && isCalendarDate(date) && date >= asOf && row.settled_on <= asOf) scheduledPayments.push({ date, cents: balance })
     if (balance > 0 && date && dueByNextWeek(date, asOf)) tasks.push({ kind: 'payment', date, label: 'Payment due for $' + (balance / 100).toFixed(2), bushels: null, cents: balance })
   }
   for (const offer of workspace.firm_offers) if (sameScope(offer, scope) && offer.status === 'open' && offer.expires_on && dueByNextWeek(offer.expires_on, asOf)) tasks.push({ kind: 'offer', date: offer.expires_on, label: 'Firm offer expires at ' + offer.buyer, bushels: offer.bushels, cents: null })
@@ -128,6 +131,6 @@ export function settlementSummary(workspace: GrainWorkspace, scope: PositionScop
       wetBushels: linked.reduce((sum, row) => sum + row.wet_bushels, 0), dryBushels: linked.reduce((sum, row) => sum + row.dry_bushels, 0), paidBushels: linked.reduce((sum, row) => sum + row.paid_bushels, 0),
       receivableCents: Math.max(0, contractNet - contractPaid), overdueCents: linked.reduce((sum, row) => pastDue(row) ? sum + Math.max(0, row.net_cents - (paymentBySettlement.get(row.id) ?? 0)) : sum, 0), deliveryEnd: contract.delivery_end }
   })
-  return { direct, settledContracts, deliveredBushels: roundBushels(deliveredBushels), wetBushels: roundBushels(wetBushels), dryBushels: roundBushels(dryBushels), paidBushels: roundBushels(paidBushels), grossCents, checkoffCents, discountsCents, netCents, paidCents, receivableCents, overdueCents, deliveredUnpricedBushels: roundBushels(deliveredUnpricedBushels),
+  return { direct, scheduledPayments, settledContracts, deliveredBushels: roundBushels(deliveredBushels), wetBushels: roundBushels(wetBushels), dryBushels: roundBushels(dryBushels), paidBushels: roundBushels(paidBushels), grossCents, checkoffCents, discountsCents, netCents, paidCents, receivableCents, overdueCents, deliveredUnpricedBushels: roundBushels(deliveredUnpricedBushels),
     salesByDate: sourceRecords.map((row) => ({ date: row.date, kind: row.kind, bushels: roundBushels(row.bushels) })).sort((a, b) => a.date.localeCompare(b.date)), contracts: contractSummary, tasks: tasks.sort((a, b) => (a.date ?? '9999-12-31').localeCompare(b.date ?? '9999-12-31')) }
 }

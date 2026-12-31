@@ -11,7 +11,8 @@ import type { PendingPassOutcome, ProgramsRepository } from './data/programs'
 import { deliveryDefaultEstimate, grainBidFormat, type GrainRepository, type GrainWorkspace } from './data/grain'
 import type { ProfitabilityRepository, ProfitabilityWorkspace } from './data/profitability'
 import { calculateCurrentMarketingPosition, profitAtBid } from './data/currentMarketingPosition'
-import { todayCashBid, todayMarketingChoices } from './data/todayMarketing'
+import { manualCashBidsForDelivery, todayMarketingChoices } from './data/todayMarketing'
+import { nextPlannedDeliveryMonth } from './data/weeklyMarketing'
 import { todayGrainLine, todayNextUp, todayRecordTiles, todaySprayWindow, type TodayGrainLine, type TodayNextUpItem, type TodaySprayCard } from './data/today'
 import { readCachedForecast } from './data/weatherService'
 import { glyph, tileGlyphs } from './components/RecordGlyphs'
@@ -133,7 +134,11 @@ export function TodayPage({ fieldsRepository, equipmentTasksRepository, notifica
   const [marketingBudgetId, setMarketingBudgetId] = useState('')
   const marketingChoice = marketingChoices.find(choice => choice.budget.id === marketingBudgetId) ?? marketingChoices[0] ?? null
   const marketingPosition = grain && budgetWorkspace && marketingChoice ? calculateCurrentMarketingPosition({ workspace: grain, scope: marketingChoice.scope, budget: marketingChoice.budget, costLines: budgetWorkspace.cost_lines }) : null
-  const localBid = grain && marketingChoice ? todayCashBid(grain, marketingChoice.scope, today) : null
+  const quoteNow = new Date()
+  const targetDeliveryMonth = grain && marketingChoice && marketingPosition ? nextPlannedDeliveryMonth(grain, marketingChoice.scope, marketingPosition) : undefined
+  const quoteOptions = grain && marketingChoice ? manualCashBidsForDelivery(grain, marketingChoice.scope, today, quoteNow, targetDeliveryMonth) : []
+  const matchingFreshQuotes = quoteOptions.filter(row => row.fresh && row.matchesDelivery)
+  const localBid = matchingFreshQuotes[0]?.bid ?? null
   const trialBid = localBid?.cash_price ?? marketingPosition?.budgetBid ?? null
   const bidProfit = trialBid !== null && marketingPosition ? profitAtBid(marketingPosition, trialBid) : null
   const grainLine = todayGrainLine({ profile, grain, today, estimateId: marketingChoice?.estimate.id })
@@ -166,11 +171,16 @@ export function TodayPage({ fieldsRepository, equipmentTasksRepository, notifica
             <dl className="today-marketing-numbers">
               <div><dt>Breakeven</dt><dd>{pricePerBu(marketingPosition.breakevenBid)}</dd></div>
               <div><dt>Goal bid</dt><dd>{pricePerBu(marketingPosition.goalBid)}</dd></div>
-              <div><dt>{localBid ? 'Last bid' : 'Budget bid'}</dt><dd>{pricePerBu(trialBid)}</dd></div>
+              <div><dt>{localBid ? 'Fresh bid' : 'Budget bid'}</dt><dd>{pricePerBu(trialBid)}</dd></div>
             </dl>
-            {localBid && <p>{localBid.elevator} · {formatFarmDate(localBid.bid_date)}</p>}
+            {localBid && <p>{localBid.elevator} · {formatFarmDate(localBid.bid_date)}
+              {localBid.delivery_start && ' · ' + new Date(matchingFreshQuotes[0]!.deliveryMonth + '-01T12:00:00').toLocaleString('en-US', { month: 'long', year: 'numeric' }) + ' delivery'}</p>}
+            {matchingFreshQuotes.length > 1 && <p>{matchingFreshQuotes.length} current bids. Compare hauling in the plan.</p>}
+            {!localBid && quoteOptions.length > 0 && <p>{quoteOptions.some(row => row.matchesDelivery)
+              ? 'Older quote. Check a fresh bid for this delivery.'
+              : 'No current bid for the planned delivery month.'}</p>}
             <p>{marketingPosition.unpricedBushels.toLocaleString()} bu unpriced · Goal {money.format(marketingPosition.profitGoalPerAcre)}/ac</p>
-            <p>{bidProfit ? <>{localBid ? 'Profit at last bid' : 'Projected profit'} <strong>{money.format(bidProfit.perAcre)}/ac · {money.format(bidProfit.total)} total</strong></> : 'Sales exceed production. Review your commitments.'}</p>
+            <p>{bidProfit ? <>{localBid ? 'Profit at fresh bid' : 'Projected profit'} <strong>{money.format(bidProfit.perAcre)}/ac · {money.format(bidProfit.total)} total</strong></> : 'Sales exceed production. Review your commitments.'}</p>
             {grain && canEditFarmModule(profile, 'grain')
               ? <WeeklyMarketing workspace={grain} estimate={marketingChoice.estimate} position={marketingPosition} budgetId={marketingChoice.budget.id} />
               : <Link className="secondary-action" to="/grain/plan" state={{ kind: 'budget-plan', budgetId: marketingChoice.budget.id, fromToday: true }}>Review marketing plan</Link>}

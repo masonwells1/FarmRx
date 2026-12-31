@@ -3,6 +3,7 @@ import { marketingBudget } from './marketingBudget'
 import { scopeKey, scopeOf, sameScope, type GrainWorkspace, type PositionScope } from './grain'
 import type { CashBid, ProductionEstimate } from './grain'
 import type { CropBudget, ProfitabilityData } from './profitability'
+import { observationFresh } from '../../supabase/functions/_shared/grainAlertRecheck'
 
 export interface TodayMarketingChoice { scope: PositionScope; budget: CropBudget; estimate: ProductionEstimate; label: string }
 
@@ -27,4 +28,23 @@ export function todayMarketingChoices(grain: GrainWorkspace, data: Profitability
 
 export function todayCashBid(grain: GrainWorkspace, scope: PositionScope, today: string): CashBid | null {
   return cropYearBids(grain, scope).find(bid => bid.bid_date <= today && bid.cash_price !== null) ?? null
+}
+
+// A single delivery date means one day, matching cashBidEligibleForCropYear.
+export function normalizeBidDelivery(bid: CashBid): CashBid {
+  if (bid.delivery_start && !bid.delivery_end) return { ...bid, delivery_end: bid.delivery_start }
+  if (bid.delivery_end && !bid.delivery_start) return { ...bid, delivery_start: bid.delivery_end }
+  return bid
+}
+
+export function manualCashBidsForDelivery(grain: GrainWorkspace, scope: PositionScope, today: string, now: Date,
+  deliveryMonth?: string): Array<{ bid: CashBid; fresh: boolean; deliveryMonth: string; matchesDelivery: boolean }> {
+  return cropYearBids(grain, scope).filter(bid => bid.bid_date <= today && bid.cash_price !== null).map(quote => {
+    const bid = normalizeBidDelivery(quote)
+    const start = bid.delivery_start ?? bid.bid_date
+    const end = bid.delivery_end ?? start
+    const matchesDelivery = !deliveryMonth || start.slice(0, 7) <= deliveryMonth && deliveryMonth <= end.slice(0, 7)
+    return { bid, fresh: observationFresh(bid.bid_date, now) && (bid.delivery_end ?? bid.delivery_start ?? today) >= today,
+      deliveryMonth: deliveryMonth && matchesDelivery ? deliveryMonth : start.slice(0, 7), matchesDelivery }
+  })
 }
