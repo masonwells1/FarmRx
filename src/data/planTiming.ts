@@ -1,4 +1,4 @@
-import type { GrainWorkspace, MarketingPlanSettings, PositionScope } from './grain'
+import { isCalendarDate, type GrainWorkspace, type MarketingPlanSettings, type PositionScope } from './grain'
 import { planShare } from './cropTargets'
 import { settlementSummary } from './settlementSummary'
 
@@ -54,4 +54,24 @@ export function receivedBy(workspace: GrainWorkspace, scope: PositionScope, by: 
   if (!by || !workspace.capabilities?.grain_settlements) return null
   const payments = workspace.grain_settlement_payments?.filter(payment => payment.paid_on <= by)
   return settlementSummary({ ...workspace, grain_settlement_payments: payments }, scope, by).paidCents
+}
+
+export interface MarketingCashForecast {
+  receivedCents: number | null
+  confirmedDueCents: number | null
+  overdueCents: number | null
+  uncoveredCents: number | null
+}
+
+/** Use the same unpaid balances, due dates and crop scope as the settlement ledger. */
+export function marketingCashForecast(workspace: GrainWorkspace, scope: PositionScope, neededCents: number | null, by: string, today: string): MarketingCashForecast {
+  if (!workspace.capabilities?.grain_settlements || !isCalendarDate(by) || !isCalendarDate(today)) {
+    return { receivedCents: null, confirmedDueCents: null, overdueCents: null, uncoveredCents: null }
+  }
+  const payments = workspace.grain_settlement_payments?.filter(payment => payment.paid_on <= today)
+  const { paidCents, scheduledPayments, overdueCents } = settlementSummary({ ...workspace, grain_settlement_payments: payments }, scope, today)
+  const receivedCents = by < today ? receivedBy(workspace, scope, by)! : paidCents
+  const confirmedDueCents = scheduledPayments.reduce((sum, row) => row.date <= by ? sum + row.cents : sum, 0)
+  return { receivedCents, confirmedDueCents, overdueCents,
+    uncoveredCents: neededCents === null ? null : Math.max(0, neededCents - receivedCents - confirmedDueCents) }
 }

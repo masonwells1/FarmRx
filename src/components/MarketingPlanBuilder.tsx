@@ -9,9 +9,10 @@ import { farmCalendarDate } from '../data/farmDates'
 import { productionCost, planShare } from '../data/cropTargets'
 import { calculateCurrentMarketingPosition } from '../data/currentMarketingPosition'
 import { validateMarketingPlanSettings, type MarketingPlanSettingValues as PlanChecks } from '../data/marketingPlanSettings'
-import { earliestDelivery, forecastTiming, planChecks, receivedBy, timingError } from '../data/planTiming'
+import { earliestDelivery, forecastTiming, marketingCashForecast, planChecks, timingError } from '../data/planTiming'
 import { StorageOptions } from './StorageOptions'
 import { marketingLimits, nextPlannedDeliveryMonth } from '../data/weeklyMarketing'
+import { pendingFirmOfferBushels } from '../data/firmOffers'
 import { SeasonMarketingSummary } from './SeasonMarketingSummary'
 import { WeeklyMarketing } from './WeeklyMarketing'
 import { MarketingPositionSummary } from './MarketingPositionSummary'
@@ -206,7 +207,13 @@ export function MarketingPlanBuilder({
   const invalidChecks = validation.length > 0 || !!dateError || badLimit || invalidStorage || invalidCashNeed
   const timingForecast = !dateError && !invalidAmounts && !exceedsTotal
     ? forecastTiming(checks, harvestDate, months, expectedBushels ?? 0, delivery) : null
-  const paid = receivedBy(workspace, scope, cashNeededBy)
+  const cashForecast = !invalidCashNeed && cashNeededBy
+    ? marketingCashForecast(workspace, scope, cashNeed === null ? null : Math.round(cashNeed * 100), cashNeededBy,
+      farmCalendarDate(new Date(), workspace.fields.farm.time_zone)) : null
+  const cashBushelsAtBudget = cashForecast?.uncoveredCents != null && position && position.expectedBudgetPrice > 0
+    ? Math.ceil(cashForecast.uncoveredCents / 100 / position.expectedBudgetPrice) : null
+  const availableCashBushels = position ? Math.max(0, position.productionBushels - position.committedBushels
+    - pendingFirmOfferBushels(workspace, scope)) : null
   const estimatedStorageNeed = timingForecast?.storage ?? null
   const exceedsStorage = storageCapacityValue !== null && estimatedStorageNeed !== null && estimatedStorageNeed > storageCapacityValue
   const hasNewTargets = additions.length > 0
@@ -444,12 +451,19 @@ export function MarketingPlanBuilder({
           Only planned deliveries through harvest reduce this estimate. Existing contracts and inventory are separate.</p>
         {cashNeededBy && <div className="panel-note" aria-live="polite">
           <strong>Cash through {cashNeededBy}</strong>{cashNeed !== null && !invalidCashNeed && ' · Need ' + money.format(cashNeed)}
-          <p>Recorded payments for this crop: {paid === null ? 'unavailable' : money.format(paid / 100)}.</p>
-          <p>Potential target proceeds: {timingForecast?.potential == null ? 'check harvest, dates, production and prices' : money.format(timingForecast.potential)}.
-            Only targets with a delivery month and payment date by the cutoff count. No payments are assumed from pricing alone.</p>
-          {cashNeed !== null && paid !== null && paid < Math.round(cashNeed * 100) && <p>
-            {money.format((Math.round(cashNeed * 100) - paid) / 100)} still needed after recorded payments. Potential proceeds are separate.
-          </p>}
+          {cashForecast && <>
+            <p>Received by deadline: {cashForecast.receivedCents === null ? 'unavailable' : money.format(cashForecast.receivedCents / 100)}.
+              Confirmed settlement due by deadline: {cashForecast.confirmedDueCents === null ? 'unavailable' : money.format(cashForecast.confirmedDueCents / 100)}.</p>
+            {cashForecast.overdueCents != null && cashForecast.overdueCents > 0 && <p>Past-due settlement balance: {money.format(cashForecast.overdueCents / 100)}. Excluded from cash coverage.</p>}
+            {cashForecast.uncoveredCents !== null && cashForecast.uncoveredCents > 0 && <p>
+              {money.format(cashForecast.uncoveredCents / 100)} still uncovered.
+              {cashBushelsAtBudget !== null && position && <> At the budget net price of {money.format(position.expectedBudgetPrice)}/bu, that would take about {whole.format(cashBushelsAtBudget)} additional bushels.
+                {availableCashBushels !== null && availableCashBushels < cashBushelsAtBudget && ` Only ${whole.format(availableCashBushels)} bu are uncommitted after open offers, so this estimate cannot cover the gap.`}
+                {' '}This estimate uses the budget price.</>}
+            </p>}
+          </>}
+          <p>Estimated target proceeds: {timingForecast?.potential == null ? 'check harvest, dates, production and prices' : money.format(timingForecast.potential)}.
+            This assumes planned sales and deliveries. It is separate from confirmed settlement receipts.</p>
         </div>}
         {hasNewTargets && (futures !== null || basis !== null) && budgetPrice !== null && <p className="panel-note">
           Cash equivalent: {money.format(price ?? budgetPrice)}/bu. {futures !== null && basis !== null ? 'Uses both values you entered.' : futures !== null ? 'Assumed basis is ' + money.format(budgetPrice - futures) + '/bu to reach the goal.' : 'Assumed futures are ' + money.format(budgetPrice - (basis ?? 0)) + '/bu to reach the goal.'} These are planning estimates.
