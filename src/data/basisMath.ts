@@ -8,6 +8,10 @@ const marsNote = /^\[USDA MARS (\S+)(?: · ([^\]]+))?\]/
  * column existed and for cached rows. */
 export const isMarsBid = (bid: Pick<CashBid, 'notes'> & Partial<Pick<CashBid, 'feed_source'>>) => bid.feed_source === 'usda_mars' || marsNote.test(bid.notes ?? '')
 
+export function marsBidDetail(bid: Pick<CashBid, 'notes'>): string {
+  return (bid.notes ?? '').replace(marsNote, '').trim()
+}
+
 /** "USDA MARS 2850 · Iowa": the report and the geography it covers, read from the row's own provenance, never assumed.
  * The report id prefers the column (the note only ever repeats it); the geography prefers the note, because the note
  * carries the human name ("Iowa") that the fan-out wrote while the column holds the state code ("IA"). */

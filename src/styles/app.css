@@ -573,6 +573,13 @@ tbody tr:nth-child(even) td { background: var(--cream); }
 .movement-out { color: var(--warn-red); }
 .basis-entry { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); align-items: end; gap: 8px; padding: 0 20px 16px; }
 .basis-entry .secondary-action { white-space: nowrap; }
+.basis-usda { margin: 0 16px 16px; font-size: 16px; }
+.basis-usda summary { min-height: 48px; padding: 12px; border-radius: 9px; color: var(--deep-green); background: var(--light-green); font-weight: 700; cursor: pointer; }
+.basis-usda p { color: var(--matte-gray); }
+.basis-usda ul { margin: 0; padding: 0; list-style: none; }
+.basis-usda li { display: grid; grid-template-columns: 1fr auto auto; gap: 4px 16px; padding: 12px 0; border-top: 1px solid var(--hairline); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.basis-usda .basis-source { grid-column: 1 / -1; color: var(--matte-gray); }
+@media (max-width: 820px) { .basis-usda li { grid-template-columns: 1fr; } }
 .basis-list { padding: 0 20px 12px; }
 .basis-list > div { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: center; padding: 11px 0; border-top: 1px solid var(--hairline); }
 .basis-list span, .basis-list small { color: var(--matte-gray); font-size: 16px; }

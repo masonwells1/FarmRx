@@ -581,8 +581,11 @@ try {
   detected('MARS feed Deno check lane removed', 'orchestrator:frozen-usda-mars-feed-deno-check')
   reset()
   // GL-004: the once-per-day skip must be judged by report date, and the feed must never confirm a price alert.
-  mutate('supabase/functions/usda-mars-feed/index.ts', (source) => source.replace(".select('report_date').eq('report_id', reportId).eq('market_date', marketDate).eq('status', 'ok')", ".select('report_date').eq('report_id', reportId).eq('market_date', marketDate)"))
+  mutate('supabase/functions/usda-mars-feed/index.ts', (source) => source.replace(".select('report_date,fetched_rows,skipped_rows').eq('report_id', reportId).eq('market_date', marketDate).eq('status', 'ok')", ".select('report_date,fetched_rows,skipped_rows').eq('report_id', reportId).eq('market_date', marketDate)"))
   detected('MARS run-log read counts failed runs as done', 'mars-feed:run-report-dates-read')
+  reset()
+  mutate('supabase/functions/usda-mars-feed/index.ts', (source) => source.replace('.filter(row => row.fetched_rows > row.skipped_rows)', ''))
+  detected('MARS run-log read counts empty runs as done', 'mars-feed:empty-runs-retried')
   reset()
   mutate('supabase/functions/_shared/marsFeedOrchestrator.ts', (source) => source.replace('if (priorReportDates.some((reportDate) => reportDate === null || reportDate >= marketDate)) {', 'if (priorReportDates.length > 0) {'))
   detected('MARS stale-report run treated as done for the day', 'mars-feed:stale-report-refetched')

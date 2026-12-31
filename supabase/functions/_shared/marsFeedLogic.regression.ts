@@ -1,4 +1,4 @@
-import { MARS_COMMODITY_MAP, fnv1a64Hex, marketDateFor, marsDate, parseMarsReport } from './marsFeedLogic'
+import { MARS_COMMODITY_MAP, fnv1a64Hex, marketDateFor, marsDate, marsReportUrl, parseMarsReport } from './marsFeedLogic'
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message)
@@ -73,6 +73,32 @@ const equalRange = parseMarsReport([row({ basis: undefined, basis_min: '-0.30', 
 assert(equalRange.basis === -0.3 && equalRange.source_note === null, 'An equal range is the value itself.')
 const soybeans = parseMarsReport([row({ commodity: 'SOYBEANS' })], { reportId }).observations[0]!
 assert(soybeans.commodity_id === 'soybeans' && MARS_COMMODITY_MAP['soft red winter wheat'] === 'wheat', 'The whitelist is case-insensitive and names the three Farm Rx commodities.')
+
+// The public Report Detail export mixes spaces and underscores. Its basis is cents per bushel.
+assert(marsReportUrl('3192', '2027-01-02') === 'https://marsapi.ams.usda.gov/services/v3.1/reports/3192/Report%20Detail?q=report_begin_date=12/27/2026:01/02/2027', 'Fetch a bounded week of bid details across the year boundary.')
+const detail = {
+  slug_id: '3192', report_date: '12/30/2026', market_location_name: 'Grain - Illinois',
+  trade_loc: 'Little Egypt', delivery_point: 'Country Elevators', commodity: 'Corn', class: 'Yellow',
+  'sale Type': 'Bid', basis_unit: '¢/Bu', 'basis Min': '-40', 'basis Max': '17',
+  price_unit: '$ Per Bushel', 'price Min': '4.04', 'price Max': '4.61', avg_price: '4.2425',
+}
+const details = parseMarsReport({ results: [
+  detail,
+  { ...detail, delivery_point: 'Terminal Elevators' },
+  { ...detail, trade_loc: 'Southwest', 'basis Min': '-1', 'basis Max': '3' },
+  { ...detail, report_date: '12/29/2026' },
+  { ...detail, slug_id: '2850', report_date: '12/31/2026' },
+  { ...detail, report_date: '01/01/2027' },
+  { ...detail, current: 'No' },
+  { ...detail, basis_unit: null },
+  { ...detail, 'sale Type': 'Trade' },
+  { ...detail, conventional: 'Organic' },
+  { ...detail, 'basis Max': '301' },
+] }, { reportId: '3192', marketDate: '2026-12-30' })
+const spot = details.observations[0]!
+assert(spot?.elevator === 'Little Egypt · Country Elevators' && spot.basis === -0.115 && spot.cash_price === 4.2425 && spot.source_note === 'basis range -0.4 to 0.17', 'Preserve the trade area and published average, converting both basis endpoints to dollars before taking the midpoint.')
+assert(details.observations.length === 3 && details.observations[2]?.basis === 0.01, 'Small amounts are cents too. Areas and delivery points must not collapse into one statewide bid.')
+assert(details.skipped.sort((a, b) => a.index - b.index).map(s => s.reason).join() === 'earlier_report,wrong_report,future_report,delivery_missing,missing_basis_unit,not_bid,specialty_bid,basis_implausible', 'Do not import historical, mismatched or implausible rows.')
 
 // 5. The key is deterministic, order-independent, and bounded.
 const first = parseMarsReport([row(), row({ market_location_name: 'Ames' })], { reportId }).observations.map((item) => item.observation_key)

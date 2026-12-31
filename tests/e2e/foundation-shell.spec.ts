@@ -3317,6 +3317,37 @@ test('Today opens by default with record tiles and Next up, and hands the Rain a
   expect(unexpected).toEqual([])
 })
 
+test('Bins & basis shows the latest Illinois USDA bids separately from farm bids', async ({ page, context }) => {
+  await seedSession(context)
+  const farm = farms[0]!
+  const rows = todayRows(farm)
+  const spot = { ...rows.cash_bids![0] as object, id: '00000000-0000-4000-8000-000000000091', farm_id: farm.id, commodity_id: commodityId,
+    elevator: 'Little Egypt · Country Elevators', bid_date: '2026-12-30', basis: -0.115, cash_price: 4.2425, delivery_start: null, delivery_end: null,
+    notes: '[USDA MARS 3192 · Illinois] basis range -0.4 to 0.17', feed_source: 'usda_mars', feed_report_id: '3192', feed_geography: 'IL' }
+  const unexpected = await mockSupabase(page, [farm], [], true, 1, ownerProfile, userId, {}, {
+    ...rows,
+    cash_bids: [...rows.cash_bids!, spot,
+      { ...spot, id: '00000000-0000-4000-8000-000000000092', delivery_start: '2027-01-01', delivery_end: '2027-01-01', basis: -0.03, cash_price: 4.3, notes: '[USDA MARS 3192 · Illinois] basis range -0.3 to 0.24' },
+      { ...spot, id: '00000000-0000-4000-8000-000000000093', bid_date: '2026-12-29' }],
+    usda_market_reports: [{ report_id: '3192', name: 'Illinois Grain Bids', geography: 'IL', geography_label: 'Illinois', verified_at: now, verification_note: null, created_at: now, updated_at: now }],
+  })
+  farmRegions[farm.id] = 'IL'
+  await page.goto('/grain/storage')
+  const panel = page.locator('.basis-usda')
+  await panel.getByText(/USDA bids for Corn/).click()
+  await expect(panel.getByRole('listitem')).toHaveCount(2)
+  const current = panel.getByRole('listitem').first()
+  await expect(current).toContainText('Little Egypt · Country Elevators')
+  await expect(current).toContainText('Spot')
+  await expect(current).toContainText('Cash $4.2425 · Basis -$0.115')
+  await expect(current).toContainText('USDA basis range -0.4 to 0.17')
+  await expect(panel.getByRole('listitem').last()).toContainText('Jan 2027')
+  await expect(page.locator('.basis-list')).not.toContainText('Little Egypt')
+  await expect(page.locator('#grain-bid-elevator')).toHaveValue('')
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  expect(unexpected).toEqual([])
+})
+
 // Grain trust repair: a finished basis contract stores a cash price that already includes its premium, so the
 // screens must count that premium once; a crop that is all under contract is never called unpriced; and a bid
 // can be entered for a later delivery month, which is what lets a new-crop HTA be valued at a new-crop basis.

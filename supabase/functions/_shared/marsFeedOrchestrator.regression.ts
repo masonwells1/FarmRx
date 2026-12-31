@@ -98,6 +98,25 @@ function fakeDatabase(options: { reports: MarsFeedReport[]; successfulRuns?: Rec
   assert(result.failed === 1 && result.reports[0]!.reason === 'unrecognized_shape' && calls.ingested.length === 0 && calls.finished[0]!.status === 'failed', 'An unrecognized body is a recorded failure with nothing written.')
 }
 
+// The bare report endpoint returned only headers and previously marked the whole market day complete.
+for (const results of [[], [{ slug_id: '2850', market_location_name: 'Grain - Iowa', report_date: '07/15/2026' }]]) {
+  const { database, calls } = fakeDatabase({ reports: [iowa] })
+  const result = await runMarsFeed({ now, database, fetchReport: async () => ({ results }) })
+  const record = calls.finished[0]!
+  assert(marsFeedRunHasFailures(result) && record.status === 'failed' && calls.ingested.length === 0, 'An empty or header-only response fails before ingestion so the next run can retry.')
+  assert(record.fetchedRows === results.length && record.skippedRows === results.length && (!results.length || JSON.stringify(record.detail).includes('missing_commodity')), 'Keep the skip evidence on the failed run.')
+}
+{
+  const { database, calls } = fakeDatabase({ reports: [iowa], ingestResult: () => ({ status: 'ok', valid_observations: 0, skipped_observations: 1 }) })
+  const result = await runMarsFeed({ now, database, fetchReport: async () => goodBody })
+  assert(result.failed === 1 && calls.finished[0]?.status === 'failed', 'A database that rejected every observation did not complete the market day.')
+}
+{
+  const { database } = fakeDatabase({ reports: [iowa], ingestResult: () => ({ status: 'ok', valid_observations: 1, farms_eligible: 0, written_rows: 0 }) })
+  const result = await runMarsFeed({ now, database, fetchReport: async () => goodBody })
+  assert(result.ok === 1, 'Valid bids with no enrolled farms are a successful fetch.')
+}
+
 // 6. A slow provider hits the fetch deadline: recorded as a failure, nothing written.
 {
   const { database, calls } = fakeDatabase({ reports: [iowa] })

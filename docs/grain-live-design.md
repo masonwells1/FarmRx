@@ -141,7 +141,8 @@ The old key may remain untouched for rollback during the first release, but the 
 
 ### Source and ingestion
 
-- Pilot endpoint: `GET https://marsapi.ams.usda.gov/services/v1.2/reports/2850` (Iowa Daily Cash Grain Bids), authenticated with the free MARS API key via HTTP Basic auth.
+- Read `GET https://marsapi.ams.usda.gov/services/v3.1/reports/{report_id}/Report%20Detail?q=report_begin_date=MM/DD/YYYY:MM/DD/YYYY` with the MARS key via HTTP Basic auth. The bare report returns headers. Request seven days ending on the Chicago market date and use the newest published day. The [USDA public data viewer](https://mymarketnews.ams.usda.gov/public_data) provides the matching Report Detail export for Illinois (3192) and Iowa (2850).
+- Keep the trade region and delivery point together. Convert explicitly labeled ¢/Bu basis to dollars per bushel, use the midpoint of a basis range, and keep the published average cash price. Empty or wholly rejected reports fail and remain eligible for retry. The latest matching bids appear separately from farm entries under Grain → Bins & basis.
 - The API key stays in a Supabase Edge Function secret; never ship it to the browser. Report `2850` is an Iowa pilot and must be labeled as such, not represented as a local Illinois bid. Additional report IDs can be added later as server configuration after their geography is verified.
 - Poll once on USDA business days after the EOD report is expected, recommended `4:30 PM America/Chicago`, with one retry around `7:00 PM`. This is daily cash/basis data, not an intraday futures feed; faster polling adds no honest freshness.
 - The scheduled Edge Function maps only an explicit commodity whitelist to Farm Rx commodity IDs. Unknown commodities, units, locations, or malformed/non-finite values are skipped and logged, never guessed.
