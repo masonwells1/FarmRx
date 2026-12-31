@@ -53,11 +53,11 @@ assert.equal(marketingCashForecast(directSale, scope, 2_500_000, '2027-06-30', '
 const futureDue = { ...paid, grain_settlement_payments: [], grain_settlements: paid.grain_settlements!.map(row => ({ ...row, payment_due_on: '2027-11-01' })) }
 assert.equal(marketingCashForecast(futureDue, scope, 2_500_000, '2027-06-30', '2027-06-24').confirmedDueCents, 0,
   'A payment date after the cutoff never covers the earlier cash goal.')
-const deferred = { ...futureDue, grain_contracts: futureDue.grain_contracts.map(row => ({ ...row, deferred_payment_date: '2027-12-15' })),
+const december = { ...futureDue, grain_contracts: futureDue.grain_contracts.map(row => ({ ...row, deferred_payment_date: '2027-12-15' })),
   grain_settlements: futureDue.grain_settlements.map(row => ({ ...row, payment_due_on: null })) }
-assert.equal(marketingCashForecast(deferred, scope, 2_500_000, '2027-11-01', '2027-06-24').uncoveredCents, 2_500_000)
-assert.equal(marketingCashForecast(deferred, scope, 2_500_000, '2027-12-15', '2027-06-24').confirmedDueCents, 2_500_000)
-assert.equal(marketingCashForecast(deferred, scope, 2_500_000, '2027-12-15', '2027-06-19').confirmedDueCents, 0, 'A future settlement is not a confirmed receipt.')
+assert.equal(marketingCashForecast(december, scope, 2_500_000, '2027-11-01', '2027-06-24').uncoveredCents, 2_500_000)
+assert.equal(marketingCashForecast(december, scope, 2_500_000, '2027-12-15', '2027-06-24').confirmedDueCents, 2_500_000)
+assert.equal(marketingCashForecast(december, scope, 2_500_000, '2027-12-15', '2027-06-19').confirmedDueCents, 0, 'A future settlement is not a confirmed receipt.')
 const undated = { ...paid, grain_settlement_payments: [], grain_settlements: paid.grain_settlements!.map(row => ({ ...row, payment_due_on: null })) }
 assert.equal(marketingCashForecast(undated, scope, 2_500_000, '2027-06-30', '2027-06-24').confirmedDueCents, 0,
   'A settlement without an explicit due date is not presented as scheduled cash.')
