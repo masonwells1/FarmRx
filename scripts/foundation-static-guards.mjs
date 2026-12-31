@@ -566,8 +566,8 @@ export function foundationStaticGuard(root = process.cwd()) {
   requireText(errors, marsFunction, "if (!expected || !sameSecret(expected, supplied)) return json(401, { error: 'scheduler authorization failed' })", 'mars-feed:function-scheduler-auth')
   if (/console\.(?:info|error|log)\([^\n]*marsKey/.test(marsFunction)) errors.push('mars-feed:key-never-logged')
   // GL-004: a market day counts as done only through an ok run's report date, judged by the orchestrator; the feed never confirms a price alert.
-  requireText(errors, marsFunction, "await admin.from('usda_market_report_runs').select('report_date,fetched_rows,skipped_rows').eq('report_id', reportId).eq('market_date', marketDate).eq('status', 'ok').abortSignal(signal)", 'mars-feed:run-report-dates-read')
-  requireText(errors, marsFunction, '.filter(row => row.fetched_rows > row.skipped_rows)', 'mars-feed:empty-runs-retried')
+  requireText(errors, marsFunction, "await admin.from('usda_market_report_runs').select('report_date,written_rows,unchanged_rows,detail').eq('report_id', reportId).eq('market_date', marketDate).eq('status', 'ok').abortSignal(signal)", 'mars-feed:run-report-dates-read')
+  requireText(errors, marsFunction, '.filter(hasAcceptedMarsBids)', 'mars-feed:empty-runs-retried')
   const marsOrchestrator = read(root, 'supabase/functions/_shared/marsFeedOrchestrator.ts')
   requireText(errors, marsOrchestrator, 'if (priorReportDates.some((reportDate) => reportDate === null || reportDate >= marketDate)) {', 'mars-feed:stale-report-refetched')
   const grainAlerts = read(root, 'src/data/grainAlerts.ts')

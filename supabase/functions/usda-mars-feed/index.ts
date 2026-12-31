@@ -1,5 +1,5 @@
 import { createClient } from 'jsr:@supabase/supabase-js@2'
-import { marsFeedRunHasFailures, runMarsFeed, type MarsFeedReport, type MarsFeedRunRecord } from '../_shared/marsFeedOrchestrator.ts'
+import { hasAcceptedMarsBids, marsFeedRunHasFailures, runMarsFeed, type MarsFeedReport, type MarsFeedRunRecord } from '../_shared/marsFeedOrchestrator.ts'
 import { marsReportUrl, type MarsObservation } from '../_shared/marsFeedLogic.ts'
 
 // GL-1: the scheduled USDA MARS basis feed. Invoked by the GitHub Actions cron with the
@@ -34,10 +34,9 @@ Deno.serve(async (request) => {
           return (data ?? []) as MarsFeedReport[]
         },
         async successfulRunReportDates(reportId, marketDate, signal) {
-          const { data, error } = await admin.from('usda_market_report_runs').select('report_date,fetched_rows,skipped_rows').eq('report_id', reportId).eq('market_date', marketDate).eq('status', 'ok').abortSignal(signal)
+          const { data, error } = await admin.from('usda_market_report_runs').select('report_date,written_rows,unchanged_rows,detail').eq('report_id', reportId).eq('market_date', marketDate).eq('status', 'ok').abortSignal(signal)
           if (error) throw error
-          // Earlier versions recorded header-only replies as successful, with every row skipped.
-          return (data ?? []).filter(row => row.fetched_rows > row.skipped_rows).map(row => row.report_date)
+          return (data ?? []).filter(hasAcceptedMarsBids).map(row => row.report_date)
         },
         async beginRun(input, signal) {
           const { data, error } = await admin.from('usda_market_report_runs').insert({ report_id: input.reportId, market_date: input.marketDate, status: 'started' }).select('id').abortSignal(signal).single()

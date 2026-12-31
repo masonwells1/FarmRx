@@ -84,6 +84,12 @@ const count = (value: unknown, key: string) => {
   return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? Math.trunc(raw) : 0
 }
 const field = (value: unknown, key: string) => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>)[key] : undefined)
+
+// Old runs predate validObservations. Only writes or unchanged bids prove they succeeded.
+export function hasAcceptedMarsBids(run: unknown) {
+  return count(run, 'written_rows') > 0 || count(run, 'unchanged_rows') > 0 || count(field(run, 'detail'), 'validObservations') > 0
+}
+
 const failureName = (error: unknown) => (error instanceof Error && error.name ? error.name : 'Error')
 /** Error text is kept short and never echoes a header or URL, where a credential could sit. */
 const failureMessage = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/https?:\/\/\S+/g, '[url]').replace(/basic\s+\S+/gi, '[auth]').slice(0, 300)
@@ -169,7 +175,7 @@ export async function runMarsFeed(dependencies: MarsFeedDependencies): Promise<M
         const status = validObservations > 0 ? 'ok' : 'failed'
         const reason = status === 'failed' ? 'no_accepted_bids' : null
         const counts = { reportDate: parsed.reportDate, fetchedRows: parsed.rowCount, writtenRows, unchangedRows, skippedRows }
-        await dependencies.database.finishRun({ runId, status, ...counts, farmsWritten: writtenRows ? farmsEligible : 0, detail: { reason, columns: parsed.columns, skipReasons, ingestSkips: field(ingested, 'skips') ?? [] } }, signal)
+        await dependencies.database.finishRun({ runId, status, ...counts, farmsWritten: writtenRows ? farmsEligible : 0, detail: { reason, validObservations, columns: parsed.columns, skipReasons, ingestSkips: field(ingested, 'skips') ?? [] } }, signal)
         result.reports.push({ reportId: report.report_id, status, reason, ...counts, validObservations, farmsEligible, columns: parsed.columns })
         result[status] += 1
       } catch (error) {

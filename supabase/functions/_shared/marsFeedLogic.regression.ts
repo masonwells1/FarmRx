@@ -82,6 +82,11 @@ const detail = {
   'sale Type': 'Bid', basis_unit: '¢/Bu', 'basis Min': '-40', 'basis Max': '17',
   price_unit: '$ Per Bushel', 'price Min': '4.04', 'price Max': '4.61', avg_price: '4.2425',
 }
+const forward = parseMarsReport([{
+  ...detail, current: 'No', delivery_start: '2027-01-01', delivery_end: '2027-01-01',
+  'basis Min': '-30', 'basis Max': '24', 'price Min': '4.14', 'price Max': '4.68', avg_price: '4.3000',
+}], { reportId: '3192' }).observations[0]
+assert(forward?.delivery_start === '2027-01-01' && forward.delivery_end === '2027-01-01' && forward.cash_price === 4.30 && forward.basis === -0.03, 'The Dec 30 Illinois report lists a January bid separately from spot delivery.')
 const details = parseMarsReport({ results: [
   detail,
   { ...detail, delivery_point: 'Terminal Elevators' },

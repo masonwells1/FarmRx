@@ -1,4 +1,4 @@
-import { marsFeedRunHasFailures, runMarsFeed, type MarsFeedDatabase, type MarsFeedReport, type MarsFeedRunRecord } from './marsFeedOrchestrator'
+import { hasAcceptedMarsBids, marsFeedRunHasFailures, runMarsFeed, type MarsFeedDatabase, type MarsFeedReport, type MarsFeedRunRecord } from './marsFeedOrchestrator'
 import type { MarsObservation } from './marsFeedLogic'
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -112,9 +112,12 @@ for (const results of [[], [{ slug_id: '2850', market_location_name: 'Grain - Io
   assert(result.failed === 1 && calls.finished[0]?.status === 'failed', 'A database that rejected every observation did not complete the market day.')
 }
 {
-  const { database } = fakeDatabase({ reports: [iowa], ingestResult: () => ({ status: 'ok', valid_observations: 1, farms_eligible: 0, written_rows: 0 }) })
+  const oldRun = { fetched_rows: 5, skipped_rows: 1, written_rows: 0, unchanged_rows: 0, detail: {} }
+  assert(!hasAcceptedMarsBids(oldRun), 'An old success with no proof of accepted bids must retry.')
+  assert(hasAcceptedMarsBids({ ...oldRun, written_rows: 1 }) && hasAcceptedMarsBids({ ...oldRun, unchanged_rows: 1 }), 'Written and unchanged bids both prove a successful import.')
+  const { database, calls } = fakeDatabase({ reports: [iowa], ingestResult: () => ({ status: 'ok', valid_observations: 1, farms_eligible: 0, written_rows: 0 }) })
   const result = await runMarsFeed({ now, database, fetchReport: async () => goodBody })
-  assert(result.ok === 1, 'Valid bids with no enrolled farms are a successful fetch.')
+  assert(result.ok === 1 && hasAcceptedMarsBids({ detail: calls.finished[0]?.detail }), 'Valid bids with no enrolled farms are a successful fetch.')
 }
 
 // 6. A slow provider hits the fetch deadline: recorded as a failure, nothing written.

@@ -195,6 +195,7 @@ export function parseMarsReport(body: unknown, options: { reportId: string; mark
     const deliveryStart = deliveryStartRaw === undefined || deliveryStartRaw === null || deliveryStartRaw === '' ? null : marsDate(deliveryStartRaw)
     const deliveryEnd = deliveryEndRaw === undefined || deliveryEndRaw === null || deliveryEndRaw === '' ? null : marsDate(deliveryEndRaw)
     if ((deliveryStartRaw !== undefined && deliveryStartRaw !== null && deliveryStartRaw !== '' && deliveryStart === null) || (deliveryEndRaw !== undefined && deliveryEndRaw !== null && deliveryEndRaw !== '' && deliveryEnd === null)) return skip('delivery_malformed')
+    // USDA 3192 marks forward bids "No" for current delivery. Keep them tied to their delivery window.
     if (textValue(row.current)?.toLowerCase() === 'no' && (!deliveryStart || !deliveryEnd)) return skip('delivery_missing')
     if (deliveryStart && deliveryEnd && deliveryEnd < deliveryStart) return skip('delivery_order')
     const deliveryPeriod = textValue(row.delivery_period)
