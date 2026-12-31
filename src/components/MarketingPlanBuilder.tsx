@@ -4,7 +4,7 @@ import type { GrainServices, GrainWorkspace, PositionScope } from '../data/grain
 import { grainBidFormat, sameScope } from '../data/grain'
 import type { MarketingPlanSettings, MarketingPlanTarget } from '../data/grain'
 import { marketingBudget, missingMarketingCosts } from '../data/marketingBudget'
-import { manualCashBidsForDelivery, todayCashBid } from '../data/todayMarketing'
+import { manualCashBidsForDelivery } from '../data/todayMarketing'
 import { farmCalendarDate } from '../data/farmDates'
 import { productionCost, planShare } from '../data/cropTargets'
 import { calculateCurrentMarketingPosition } from '../data/currentMarketingPosition'
@@ -122,8 +122,6 @@ export function MarketingPlanBuilder({
   const quoteNow = new Date()
   const targetDeliveryMonth = position ? nextPlannedDeliveryMonth(workspace, scope, position) : undefined
   const bidOptions = manualCashBidsForDelivery(workspace, scope, farmCalendarDate(quoteNow, workspace.fields.farm.time_zone), quoteNow, targetDeliveryMonth)
-  const localBid = fromToday ? todayCashBid(workspace, scope, farmCalendarDate(new Date(), workspace.fields.farm.time_zone))
-    : recordedBidId && limits?.freshBid?.id === recordedBidId ? limits.freshBid : null
   const budgetPrice = position?.goalBid ?? null
   let priceError = ''
   if (total <= 0) priceError = 'Add production costs to this budget before setting a marketing price.'
@@ -331,7 +329,7 @@ export function MarketingPlanBuilder({
     <fieldset disabled={saving} className="grain-section marketing-plan-builder" aria-labelledby="marketing-plan-builder-title"
       onChange={() => { setNotice(''); setFormError('') }}>
       {position && estimate && <WeeklyMarketing workspace={workspace} estimate={estimate} position={position} />}
-      {position && limits && <MarketingPositionSummary position={position} localBid={localBid} limits={limits} bidOptions={bidOptions} preferredBidId={localBid?.id} targetDeliveryMonth={targetDeliveryMonth} />}
+      {position && limits && estimate && <MarketingPositionSummary estimate={estimate} position={position} limits={limits} bidOptions={bidOptions} preferredBidId={recordedBidId} targetDeliveryMonth={targetDeliveryMonth} />}
       <div className="section-heading"><div><h2 id="marketing-plan-builder-title">{preview ? 'Build plan from budget' : 'Your saved targets'}</h2>
         <p>{budget.name} · {money.format(total)}/ac costs · {money.format(delivery)}/bu extra delivery</p></div></div>
       {costReminder && <strong className="panel-note">{costReminder}</strong>}

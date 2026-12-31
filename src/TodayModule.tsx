@@ -138,9 +138,7 @@ export function TodayPage({ fieldsRepository, equipmentTasksRepository, notifica
   const targetDeliveryMonth = grain && marketingChoice && marketingPosition ? nextPlannedDeliveryMonth(grain, marketingChoice.scope, marketingPosition) : undefined
   const quoteOptions = grain && marketingChoice ? manualCashBidsForDelivery(grain, marketingChoice.scope, today, quoteNow, targetDeliveryMonth) : []
   const matchingFreshQuotes = quoteOptions.filter(row => row.fresh && row.matchesDelivery)
-  const soleQuote = matchingFreshQuotes.length === 1
-    && matchingFreshQuotes[0]!.deliveryMonth === (matchingFreshQuotes[0]!.bid.delivery_end ?? matchingFreshQuotes[0]!.bid.delivery_start ?? matchingFreshQuotes[0]!.bid.bid_date).slice(0, 7)
-  const localBid = soleQuote ? matchingFreshQuotes[0]!.bid : null
+  const localBid = matchingFreshQuotes[0]?.bid ?? null
   const trialBid = localBid?.cash_price ?? marketingPosition?.budgetBid ?? null
   const bidProfit = trialBid !== null && marketingPosition ? profitAtBid(marketingPosition, trialBid) : null
   const grainLine = todayGrainLine({ profile, grain, today, estimateId: marketingChoice?.estimate.id })
@@ -175,8 +173,12 @@ export function TodayPage({ fieldsRepository, equipmentTasksRepository, notifica
               <div><dt>Goal bid</dt><dd>{pricePerBu(marketingPosition.goalBid)}</dd></div>
               <div><dt>{localBid ? 'Fresh bid' : 'Budget bid'}</dt><dd>{pricePerBu(trialBid)}</dd></div>
             </dl>
-            {localBid && <p>{localBid.elevator} · {quoteOptions[0]!.deliveryMonth} delivery · {formatFarmDate(localBid.bid_date)}</p>}
-            {!localBid && quoteOptions.length > 0 && <p>{matchingFreshQuotes.length > 1 ? `${matchingFreshQuotes.length} current bids match ${targetDeliveryMonth ? new Date(`${targetDeliveryMonth}-01T12:00:00`).toLocaleString('en-US', { month: 'long', year: 'numeric' }) : 'the crop'} delivery; compare them in the marketing plan.` : matchingFreshQuotes.length === 1 ? `More than one delivery month may be covered by this quote. Review its window in the marketing plan.` : quoteOptions.some(row => !row.fresh) ? `Older quote · ${quoteOptions.find(row => !row.fresh)!.deliveryMonth} delivery. Get a current bid before using it.` : `No current bid matches the planned delivery. Compare available months in the marketing plan.`}</p>}
+            {localBid && <p>{localBid.elevator} · {formatFarmDate(localBid.bid_date)}
+              {localBid.delivery_start && ' · ' + new Date(localBid.delivery_start + 'T12:00:00').toLocaleString('en-US', { month: 'long', year: 'numeric' }) + ' delivery'}</p>}
+            {matchingFreshQuotes.length > 1 && <p>{matchingFreshQuotes.length} current bids. Compare hauling in the plan.</p>}
+            {!localBid && quoteOptions.length > 0 && <p>{quoteOptions.some(row => row.matchesDelivery)
+              ? 'Older quote. Check a fresh bid for this delivery.'
+              : 'No current bid for the planned delivery month.'}</p>}
             <p>{marketingPosition.unpricedBushels.toLocaleString()} bu unpriced · Goal {money.format(marketingPosition.profitGoalPerAcre)}/ac</p>
             <p>{bidProfit ? <>{localBid ? 'Profit at fresh bid' : 'Projected profit'} <strong>{money.format(bidProfit.perAcre)}/ac · {money.format(bidProfit.total)} total</strong></> : 'Sales exceed production. Review your commitments.'}</p>
             {grain && canEditFarmModule(profile, 'grain')

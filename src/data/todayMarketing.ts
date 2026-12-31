@@ -35,7 +35,7 @@ export function manualCashBidsForDelivery(grain: GrainWorkspace, scope: Position
   return cropYearBids(grain, scope).filter(bid => bid.bid_date <= today && bid.cash_price !== null).map(bid => {
     const start = bid.delivery_start ?? bid.bid_date
     const end = bid.delivery_end ?? start
-    return { bid, fresh: observationFresh(bid.bid_date, now), deliveryMonth: (bid.delivery_start ?? bid.bid_date).slice(0, 7),
+    return { bid, fresh: observationFresh(bid.bid_date, now) && (bid.delivery_end ?? bid.delivery_start ?? today) >= today, deliveryMonth: (bid.delivery_start ?? bid.bid_date).slice(0, 7),
       matchesDelivery: !deliveryMonth || start.slice(0, 7) <= deliveryMonth && deliveryMonth <= end.slice(0, 7) }
   })
 }

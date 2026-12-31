@@ -17,7 +17,7 @@ export interface WeeklyAction {
 
 const bu = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' bu'
 const price = (n: number) => grainBidFormat.format(n) + '/bu'
-const month = (date: string) => new Date(date + 'T12:00:00').toLocaleString('en-US', { month: 'long', year: 'numeric' })
+const month = (date: string) => new Date(date.slice(0, 7) + '-01T12:00:00').toLocaleString('en-US', { month: 'long', year: 'numeric' })
 
 export function marketingLimits(workspace: GrainWorkspace, scope: PositionScope, crop: number, now = new Date()) {
   const today = farmCalendarDate(now, workspace.fields.farm.time_zone)
@@ -33,18 +33,22 @@ export function marketingLimits(workspace: GrainWorkspace, scope: PositionScope,
   return { pending, settings, limit, ceiling, freshBid }
 }
 
-export function nextPlannedDeliveryMonth(workspace: GrainWorkspace, scope: PositionScope, position: CurrentMarketingPosition): string | undefined {
+function planProgress(workspace: GrainWorkspace, scope: PositionScope, position: CurrentMarketingPosition) {
   const targets = workspace.marketing_plan_targets.filter(row => sameScope(row, scope) && row.target_pct_of_production > 0)
     .sort((a, b) => a.target_month.localeCompare(b.target_month))
-  const settings = workspace.marketing_plan_settings.find(row => sameScope(row, scope))
   let planned = 0
-  for (const target of targets) {
+  const remaining = targets.flatMap(target => {
     planned += target.target_pct_of_production
-    if (position.productionBushels * planned / 100 - position.committedBushels > 0) {
-      return settings?.timing_by_month[target.target_month]?.delivery_month?.slice(0, 7)
-    }
-  }
-  return undefined
+    const gap = Math.round((position.productionBushels * planned / 100 - position.committedBushels) * 100) / 100
+    return gap > 0 ? [{ target, gap }] : []
+  })
+  return { targets, remaining }
+}
+
+export function nextPlannedDeliveryMonth(workspace: GrainWorkspace, scope: PositionScope, position: CurrentMarketingPosition) {
+  const first = planProgress(workspace, scope, position).remaining[0]
+  const settings = workspace.marketing_plan_settings?.find(row => sameScope(row, scope))
+  return first ? settings?.timing_by_month[first.target.target_month]?.delivery_month?.slice(0, 7) : undefined
 }
 
 export function weeklyMarketingActions(workspace: GrainWorkspace, scope: PositionScope, position: CurrentMarketingPosition,
@@ -78,20 +82,13 @@ export function weeklyMarketingActions(workspace: GrainWorkspace, scope: Positio
   if (committed >= crop) return actions
 
   // Compare cumulative commitments with saved months. A basis contract counts once even while its price is open.
-  const targets = workspace.marketing_plan_targets.filter(row => sameScope(row, scope) && row.target_pct_of_production > 0)
-    .sort((a, b) => a.target_month.localeCompare(b.target_month))
+  const { targets, remaining } = planProgress(workspace, scope, position)
   if (!targets.length) {
     actions.push({ kind: 'plan', title: 'Set your first monthly target', detail: 'Choose a month, bushels and cash price in your marketing plan.' })
     if (!bid && committed + pending < ceiling) actions.push({ kind: 'bid', title: 'Check a fresh cash bid',
       detail: 'Ask your elevator for a ' + scope.crop_year + '-crop bid and its delivery month.' })
     return actions
   }
-  let planned = 0
-  const remaining = targets.flatMap(target => {
-    planned += target.target_pct_of_production
-    const gap = Math.round((crop * planned / 100 - committed) * 100) / 100
-    return gap > 0 ? [{ target, gap }] : []
-  })
   const first = remaining[0]
   if (!first) return actions
   const { target, gap } = first
@@ -128,7 +125,7 @@ export function weeklyMarketingActions(workspace: GrainWorkspace, scope: Positio
     const comparison = targetBid.cash_price! >= saved ? 'meets' : 'is below'
     const difference = goalBid !== null && goalBid > targetBid.cash_price! && targetBid.cash_price! >= saved
       ? ' Still ' + price(goalBid - targetBid.cash_price!) + ' below the ' + price(goalBid) + ' goal.' : goal
-    const bidDeliveryMonth = targetBid.delivery_start?.slice(0, 7) ?? targetBid.bid_date.slice(0, 7)
+    const bidDeliveryMonth = delivery ?? targetBid.delivery_start ?? targetBid.bid_date
     actions.push({ kind: 'plan', title,
       detail: `${pace} ${targetBid.elevator} at ${price(targetBid.cash_price!)} (${month(bidDeliveryMonth)} delivery · bid ${formatFarmDate(targetBid.bid_date)}) ${comparison} your ${price(saved)} target.${difference}` })
   }

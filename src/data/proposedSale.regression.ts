@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { calculateCurrentMarketingPosition } from './currentMarketingPosition'
+import { calculateCurrentMarketingPosition, profitAtBid } from './currentMarketingPosition'
 import type { GrainWorkspace } from './grain'
 import type { BudgetCostLine, CropBudget } from './profitability'
 import { proposedSale } from './proposedSale'
@@ -22,6 +22,9 @@ function position(contracts: unknown[] = [], estimate = 200_000) {
 const sale = proposedSale(position([contract]), 20_000, 5.1, 4.6, 0)!
 assert.deepEqual(sale, { gross: 102_000, committedBushels: 60_000, unpricedBushels: 140_000,
   goalBid: 5.08, breakevenBid: 4.72, profitTotal: -16_000, profitPerAcre: -16 })
+assert.equal(profitAtBid(position([contract]), 5.25, 0.34)?.total, 47_600, 'Do not reprice hauling on earlier sales.')
+assert.equal(proposedSale(position([contract]), 20_000, 5.25, 4.75, 0, 0.34)?.profitTotal, 4_200)
+assert.equal(proposedSale(position([contract]), 20_000, 5.25, 4.75, 0, -0.01), null)
 const higherHauling = proposedSale(position([contract]), 20_000, 5.1, 4.6, 0, 0.30)!
 assert.equal(higherHauling.gross, sale.gross, 'The displayed gross stays the elevator quote.')
 assert.equal(higherHauling.profitTotal, sale.profitTotal - 3_000, 'Hauling above the budget rate reduces only this sale preview by the extra cost.')

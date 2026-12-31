@@ -1464,7 +1464,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
             workspace={workspace}
             scope={selectedScope}
             services={services}
-            saleReview={activeSaleReviewDraft && activeSaleReviewDraft.estimateId === selectedEstimate.id ? saleReview : undefined}
+            saleReview={saleReview}
             saleLimit={saleLimits[scopeKey(selectedScope)] ?? null}
             onSaved={async () => {
               setSaleReviewDraft(null);
@@ -4159,7 +4159,7 @@ export function ContractEntry({
   const [submitting, setSubmitting] = useState(false);
   // Controlled, so a problem with a field inside it (a delivery date, the premium) can open it to show
   // that field rather than reporting a box the farmer cannot see.
-  const [detailsOpen, setDetailsOpen] = useState(!!initialOffer);
+  const [detailsOpen, setDetailsOpen] = useState(!!initialOffer || !!saleReview?.deliveryStart || !!saleReview?.deliveryEnd);
   const pendingContract = useRef<GrainContract | null>(null);
   const submitLock = useRef(createSubmitLock());
   const contracted = directSaleBushels(workspace, scope) + scopeRows(workspace.grain_contracts, scope).reduce((sum, item) => sum + item.bushels, 0);
@@ -4295,7 +4295,7 @@ export function ContractEntry({
     <form className="contract-entry" onSubmit={(event) => void submit(event)}>
       {/* The crop and year picker sits above this form, so the form names where the sale goes. */}
       {!initialOffer && <p className="contract-entry-scope">New sale for <strong>{scopeLabel(workspace, scope)}</strong></p>}
-      {saleReview && !initialOffer && <p className="panel-note" role="status">Reviewing a proposed sale from your marketing plan. Check the bushels, cash price and buyer. Nothing is recorded until you save this contract.</p>}
+      {saleReview && !initialOffer && <p className="panel-note" role="status">Check the buyer, price and delivery dates. Only add this contract if you made the sale.</p>}
       <label>
         <span>Buyer</span>
         <input

@@ -1,25 +1,28 @@
 import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router'
+import { useOptionalFarmAccess } from '../auth/FarmAccessContext'
+import { canEditFarmModule } from '../auth/farmContext'
+import { createGrainSaleReviewIntent } from '../data/grainSaleReviewDraft'
 import { inputAmount } from '../data/decimal'
 import { proposedSale } from '../data/proposedSale'
 import type { marketingLimits } from '../data/weeklyMarketing'
-import { grainBidFormat, type CashBid } from '../data/grain'
+import { grainBidFormat, type CashBid, type ProductionEstimate } from '../data/grain'
 import { formatFarmDate } from '../lib/farmDate'
 import { profitAtBid, type CurrentMarketingPosition } from '../data/currentMarketingPosition'
 import type { manualCashBidsForDelivery } from '../data/todayMarketing'
 
 const whole = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const moneyPerBu = (value: number) => grainBidFormat.format(value) + '/bu'
 const dollarsPerBu = (value: number | null) => value === null ? '—' : money.format(value) + '/bu'
 
-type SaleProps = { position: CurrentMarketingPosition; limits: ReturnType<typeof marketingLimits> }
+type SaleProps = { estimate: ProductionEstimate; position: CurrentMarketingPosition; limits: ReturnType<typeof marketingLimits> }
 
 type BidOption = ReturnType<typeof manualCashBidsForDelivery>[number]
-export function MarketingPositionSummary({ position, limits, bidOptions = [], preferredBidId, targetDeliveryMonth }: SaleProps & { localBid?: CashBid | null; bidOptions?: BidOption[]; preferredBidId?: string | null; targetDeliveryMonth?: string }) {
+export function MarketingPositionSummary({ estimate, position, limits, bidOptions = [], preferredBidId, targetDeliveryMonth }: SaleProps & { bidOptions?: BidOption[]; preferredBidId?: string | null; targetDeliveryMonth?: string }) {
   const [trial, setTrial] = useState<string | null>(null)
-  const unambiguous = bidOptions.filter(row => row.fresh && row.matchesDelivery && row.deliveryMonth && row.deliveryMonth === (row.bid.delivery_end ?? row.bid.delivery_start ?? row.bid.bid_date).slice(0, 7))
-  const preferred = preferredBidId ? bidOptions.find(row => row.bid.id === preferredBidId && row.fresh && row.matchesDelivery) : null
-  const matchingFreshOptions = bidOptions.filter(row => row.fresh && row.matchesDelivery)
-  const initial = preferred ?? (matchingFreshOptions.length === 1 && unambiguous.length === 1 ? unambiguous[0] : null)
+  const matching = bidOptions.filter(row => row.fresh && row.matchesDelivery)
+  const initial = matching.find(row => row.bid.id === preferredBidId) ?? matching[0]
   const [selectedId, setSelectedId] = useState<string | null>(() => initial?.bid.id ?? null)
   const [hauling, setHauling] = useState<Record<string, string>>({})
   const selected = bidOptions.find(row => row.bid.id === selectedId && row.fresh) ?? null
@@ -33,8 +36,7 @@ export function MarketingPositionSummary({ position, limits, bidOptions = [], pr
   const accounted = position.committedBushels
   const remainingLimit = Math.max(0, Math.floor((limits.ceiling - accounted - pending) * 100) / 100)
   const progressPct = position.productionBushels ? Math.min(100, Math.max(0, accounted / position.productionBushels * 100)) : 0
-  const capLabel = limits.ceiling === position.productionBushels ? limits.limit !== null && limits.ceiling === limits.limit ? 'sale limit' : 'crop total' : 'preharvest limit'
-  const moneyPerBu = (value: number) => money.format(value) + '/bu'
+  const capLabel = limits.ceiling === limits.limit ? 'sale limit' : limits.ceiling < position.productionBushels ? 'preharvest limit' : 'crop total'
   return <aside className="marketing-position-summary" aria-label="Current marketing position">
     <p className="marketing-position-summary-heading">{position.actual ? 'Actual crop' : 'Current crop estimate'} · {whole.format(position.productionBushels)} bu on {whole.format(position.acres)} acres</p>
     <dl>
@@ -71,25 +73,27 @@ export function MarketingPositionSummary({ position, limits, bidOptions = [], pr
               onChange={event => setHauling(current => ({ ...current, [option.bid.id]: event.target.value }))} /></label>
             <p>Bid {moneyPerBu(option.bid.cash_price ?? 0)} · Net {net === null ? 'enter a valid cost' : moneyPerBu(net)}</p>
             <button type="button" className="secondary-action" disabled={!option.fresh || haul === null}
-              aria-pressed={selected?.bid.id === option.bid.id} onClick={() => { setSelectedId(option.bid.id); setTrial(null) }}>
-              {selected?.bid.id === option.bid.id ? 'Selected' : option.fresh ? `Use ${monthName(option.deliveryMonth)} bid` : 'Not current'}
+              aria-pressed={trial === null && selected?.bid.id === option.bid.id} onClick={() => { setSelectedId(option.bid.id); setTrial(null) }}>
+              {trial === null && selected?.bid.id === option.bid.id ? 'Selected' : option.fresh ? `Use ${monthName(option.deliveryMonth)} bid` : 'Not current'}
             </button>
           </section>
         })}</div>
       </details>}
       {position.unpricedBushels > 0 && bidText && bid === null ? <p role="alert">Use up to six decimals for a bid from $0 to less than $1,000,000.</p> :
         <p className="marketing-position-note" aria-live="polite">
-          {!position.unpricedBushels ? 'All grain priced' : example ? 'At your ' + grainBidFormat.format(Number(bidText) - (selected && trial === null ? selectedHaul ?? 0 : 0)) + '/bu net bid' : 'At the budget’s ' + grainBidFormat.format(position.expectedBudgetPrice) + '/bu net price'}
+          {!position.unpricedBushels ? 'All grain priced' : example ? 'At your ' + grainBidFormat.format(Number(bidText)) + '/bu bid' : 'At the budget’s ' + grainBidFormat.format(position.expectedBudgetPrice) + '/bu net price'}
           {' · '}<strong>{money.format(example?.perAcre ?? position.projectedProfitPerAcre)}/ac ({money.format(example?.total ?? position.projectedProfitTotal)} total)</strong>.
           {' '}Includes priced sales, fees and settlement deductions.
         </p>}
-      {position.unpricedBushels > 0 && <SalePreview position={position} limits={limits} selectedQuote={trial === null && selected && selectedHaul !== null ? { bid: selected.bid, haulingPerBushel: selectedHaul } : null}
+      {position.unpricedBushels > 0 && <SalePreview estimate={estimate} position={position} limits={limits} selectedQuote={trial === null && selected && selectedHaul !== null ? { bid: selected.bid, haulingPerBushel: selectedHaul } : null}
         defaultBid={trial ?? (selectedHaul === null ? '' : String(selected?.bid.cash_price ?? ''))} />}
     </>}
   </aside>
 }
 
-function SalePreview({ position, limits, defaultBid, selectedQuote }: SaleProps & { defaultBid: string; selectedQuote: { bid: CashBid; haulingPerBushel: number } | null }) {
+function SalePreview({ estimate, position, limits, defaultBid, selectedQuote }: SaleProps & { defaultBid: string; selectedQuote: { bid: CashBid; haulingPerBushel: number } | null }) {
+  const navigate = useNavigate()
+  const profile = useOptionalFarmAccess()?.profile
   const [quantity, setQuantity] = useState('')
   const [offer, setOffer] = useState<string | null>(null)
   useEffect(() => { setOffer(null) }, [selectedQuote?.bid.id])
@@ -135,6 +139,16 @@ function SalePreview({ position, limits, defaultBid, selectedQuote }: SaleProps 
           </dl>}
         </> : quantity && <p>{error ?? 'Check your proposed bushels and bid.'}</p>}
       </div>
+      {sale && amount && bid && profile?.farmId === estimate.farm_id && canEditFarmModule(profile, 'grain') ? <>
+        {appliedQuote && appliedQuote.haulingPerBushel !== position.deliveryCostPerBushel &&
+          <p>Hauling is a comparison estimate. Saved sales use the budget’s {dollarsPerBu(position.deliveryCostPerBushel)} plus any fees you record.</p>}
+        <button type="button" className="primary-action" onClick={() => {
+          const state = createGrainSaleReviewIntent({ userId: profile.userId, farmId: profile.farmId, estimateId: estimate.id,
+            bushels: amount, cashPrice: bid, cashBidId: appliedQuote?.bid.id }, estimate)
+          if (state) void navigate('/grain/contracts', { state })
+        }}>Review sale</button>
+        <p>Check the details before you add the contract. Nothing has been saved.</p>
+      </> : null}
     </>}
   </details>
 }

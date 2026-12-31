@@ -5,7 +5,7 @@ import { canAccessFarmModule } from '../auth/farmContext'
 import { grainServices } from '../data'
 import { hasBundledNonLandCosts, isIncompleteBudget, isNonLandBundle } from '../data/budgetInputCosts'
 import { cropResult, elevatorPrice, productionCost, targetBid, type PricedCrop, type ProfitUnit } from '../data/cropTargets'
-import { sameScope } from '../data/grain'
+import { sameScope, type ProductionEstimate } from '../data/grain'
 import { calculateCurrentMarketingPosition, type CurrentMarketingPosition } from '../data/currentMarketingPosition'
 import { inputAmount } from '../data/decimal'
 import { marketingLimits, nextPlannedDeliveryMonth } from '../data/weeklyMarketing'
@@ -35,7 +35,7 @@ type Props = {
   children: ReactNode
 }
 
-type CurrentCrop = PricedCrop & { bushels: number; actual: boolean; summary: CurrentMarketingPosition; limits: ReturnType<typeof marketingLimits>; bidOptions: ReturnType<typeof manualCashBidsForDelivery>; targetDeliveryMonth?: string }
+type CurrentCrop = PricedCrop & { estimate: ProductionEstimate; bushels: number; actual: boolean; summary: CurrentMarketingPosition; limits: ReturnType<typeof marketingLimits>; bidOptions: ReturnType<typeof manualCashBidsForDelivery>; targetDeliveryMonth?: string }
 
 function usePricedCrop(budget: CropBudget, costLines: BudgetCostLine[], enabled: boolean) {
   const { profile } = useFarmAccess()
@@ -58,7 +58,7 @@ function usePricedCrop(budget: CropBudget, costLines: BudgetCostLine[], enabled:
       const today = farmCalendarDate(now, grain.fields.farm.time_zone)
       const targetDeliveryMonth = nextPlannedDeliveryMonth(grain, budget, summary)
       return {
-        summary, limits: marketingLimits(grain, budget, summary.productionBushels), bidOptions: manualCashBidsForDelivery(grain, budget, today, now, targetDeliveryMonth), targetDeliveryMonth, bushels: summary.productionBushels, actual: summary.actual, acres: summary.acres,
+        estimate, summary, limits: marketingLimits(grain, budget, summary.productionBushels), bidOptions: manualCashBidsForDelivery(grain, budget, today, now, targetDeliveryMonth), targetDeliveryMonth, bushels: summary.productionBushels, actual: summary.actual, acres: summary.acres,
         priced: summary.pricedBushels, committed: summary.committedBushels, revenue: summary.pricedRevenue,
         deductionsCents: summary.deductionsCents,
       }
@@ -150,7 +150,7 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
         <p>{show(cost)}/ac at {amount.format(expected)} bu/ac · {edit}</p></div>
     </div>
     {saved && selected && canSeeGrain && (typeof position === 'string'
-      ? <p role="status">{position}</p> : <MarketingPositionSummary position={position.summary} limits={position.limits} bidOptions={position.bidOptions} targetDeliveryMonth={position.targetDeliveryMonth} />)}
+      ? <p role="status">{position}</p> : <MarketingPositionSummary key={position.estimate.id} estimate={position.estimate} position={position.summary} limits={position.limits} bidOptions={position.bidOptions} targetDeliveryMonth={position.targetDeliveryMonth} />)}
     <div className="target-inputs">
       <label>Profit goal ($/ac)<input inputMode="decimal" value={goalText} disabled={saving} onChange={e => setGoal(e.target.value)} /></label>
       <label>Extra hauling &amp; fees ($/bu)<input inputMode="decimal" value={deliveryText} disabled={saving} onChange={e => { setDelivery(e.target.value); pick(null) }} /></label>
