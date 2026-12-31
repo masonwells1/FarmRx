@@ -2,10 +2,11 @@ import { farmCalendarDate } from '../data/farmDates'
 import { grainBidFormat, sameScope, type GrainWorkspace, type ProductionEstimate } from '../data/grain'
 import { scopeLabel } from '../data/grainScopeLabel'
 import { planShare } from '../data/cropTargets'
-import { planChecks, receivedBy } from '../data/planTiming'
+import { marketingCashForecast, planChecks, receivedBy } from '../data/planTiming'
 import type { CurrentMarketingPosition } from '../data/currentMarketingPosition'
 import { settlementSummary } from '../data/settlementSummary'
 import { formatFarmDate } from '../lib/farmDate'
+import { pendingFirmOfferBushels } from '../data/firmOffers'
 
 const quantity = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
@@ -21,6 +22,8 @@ export function SeasonMarketingSummary({ workspace, estimate, position, budgetNa
   const checks = planChecks(workspace.marketing_plan_settings?.find(row => sameScope(row, estimate)))
   const today = farmCalendarDate(new Date(), workspace.fields.farm.time_zone)
   const paid = receivedBy(workspace, estimate, today)
+  const cashForecast = checks.cash_needed_by
+    ? marketingCashForecast(workspace, estimate, checks.cash_need_amount === null ? null : Math.round(checks.cash_need_amount * 100), checks.cash_needed_by, today) : null
   const ledger = settlementSummary(workspace, estimate, today)
   const contracts = workspace.grain_contracts.filter(row => sameScope(row, estimate))
   const actual = new Map<string, number>()
@@ -69,15 +72,28 @@ export function SeasonMarketingSummary({ workspace, estimate, position, budgetNa
       </table> : <p>No monthly targets or dated sales recorded.</p>}
       {undated > 0 && <p>{quantity.format(undated)} bu in signed contracts have no sale date.</p>}
       <section className="season-marketing-receipts">
-        <h4>Expected payments at saved targets</h4>
-        {checks.cash_needed_by && checks.cash_need_amount !== null &&
-          <p>Cash needed by {formatFarmDate(checks.cash_needed_by)} · {dollars.format(checks.cash_need_amount)}</p>}
+        <h4>Cash plan</h4>
+        {checks.cash_needed_by &&
+          <>
+            <p>Deadline {formatFarmDate(checks.cash_needed_by)}{checks.cash_need_amount === null ? ' · No amount set' : ' · Goal ' + dollars.format(checks.cash_need_amount)}</p>
+            <p>Received by deadline: {cashForecast?.receivedCents === null || !cashForecast ? 'unavailable' : dollars.format(cashForecast.receivedCents / 100)}</p>
+            <p>Confirmed settlement due by deadline: {cashForecast?.confirmedDueCents === null || !cashForecast ? 'unavailable' : dollars.format(cashForecast.confirmedDueCents / 100)}.</p>
+            {cashForecast?.overdueCents != null && cashForecast.overdueCents > 0 && <p>Past due, not counted: {dollars.format(cashForecast.overdueCents / 100)}.</p>}
+            {cashForecast?.uncoveredCents !== null && cashForecast && <>
+              <p>Still uncovered: {dollars.format(cashForecast.uncoveredCents / 100)}.</p>
+              {cashForecast.uncoveredCents > 0 && position.expectedBudgetPrice > 0 && <p>
+                At the {dollars.format(position.expectedBudgetPrice)}/bu budget net price, about {quantity.format(Math.ceil(cashForecast.uncoveredCents / 100 / position.expectedBudgetPrice))} more bu are needed.
+                {Math.max(0, position.productionBushels - position.committedBushels - pendingFirmOfferBushels(workspace, estimate)) < Math.ceil(cashForecast.uncoveredCents / 100 / position.expectedBudgetPrice) && ' That exceeds bushels left after contracts and open offers.'}
+              </p>}
+            </>}
+          </>}
+        <h4>Hypothetical proceeds at saved targets</h4>
         {dates.map(date => {
           const proceeds = planShare(position.productionBushels, position.acres, position.costPerAcre,
             position.deliveryCostPerBushel, scheduled.filter(row => row.date === date))
           return <p key={date}>{formatFarmDate(date)} · {proceeds ? dollars.format(proceeds.netProceeds) + ' after hauling' : 'Check target prices'}</p>
         })}
-        <p>{dates.length ? 'These estimates assume the planned sales and deliveries. Only recorded payments count as cash received.'
+        <p>{dates.length ? 'Target sales and delivery estimates, separate from confirmed settlements.'
           : 'Add delivery and payment dates to estimate cash receipts.'}</p>
       </section>
     </div>

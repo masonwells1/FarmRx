@@ -1,10 +1,11 @@
 import { observationFresh } from '../../supabase/functions/_shared/grainAlertRecheck'
+import { elevatorPrice } from './cropTargets'
 import { formatFarmDate } from '../lib/farmDate'
 import type { CurrentMarketingPosition } from './currentMarketingPosition'
 import { farmCalendarDate } from './farmDates'
 import { pendingFirmOfferBushels } from './firmOffers'
 import { grainBidFormat, sameScope, type GrainWorkspace, type PositionScope } from './grain'
-import { todayCashBid } from './todayMarketing'
+import { manualCashBidsForDelivery, todayCashBid } from './todayMarketing'
 import { settlementSummary } from './settlementSummary'
 import { weeklyPlanTiming } from './weeklyPlanTiming'
 
@@ -17,7 +18,7 @@ export interface WeeklyAction {
 
 const bu = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' bu'
 const price = (n: number) => grainBidFormat.format(n) + '/bu'
-const month = (date: string) => new Date(date + 'T12:00:00').toLocaleString('en-US', { month: 'long', year: 'numeric' })
+const month = (date: string) => new Date(date.slice(0, 7) + '-01T12:00:00').toLocaleString('en-US', { month: 'long', year: 'numeric' })
 
 export function marketingLimits(workspace: GrainWorkspace, scope: PositionScope, crop: number, now = new Date()) {
   const today = farmCalendarDate(now, workspace.fields.farm.time_zone)
@@ -25,12 +26,30 @@ export function marketingLimits(workspace: GrainWorkspace, scope: PositionScope,
   const settings = workspace.marketing_plan_settings?.find(row => sameScope(row, scope))
   const limit = workspace.grain_sale_limits.find(row => sameScope(row, scope))?.sale_limit_bushels ?? null
   const beforeHarvest = settings?.harvest_month && today < `${scope.crop_year}-${String(settings.harvest_month).padStart(2, '0')}-01`
-  const cap = beforeHarvest && settings.pre_harvest_limit_pct !== null ? crop * settings.pre_harvest_limit_pct / 100 : crop
-  const ceiling = Math.min(cap, limit ?? crop)
+  const preHarvestLimit = beforeHarvest && settings.pre_harvest_limit_pct !== null ? crop * settings.pre_harvest_limit_pct / 100 : null
+  const ceiling = Math.min(crop, preHarvestLimit ?? crop, limit ?? crop)
   const bid = todayCashBid(workspace, scope, today)
   const freshBid = bid && bid.cash_price !== null && observationFresh(bid.bid_date, now)
     && (bid.delivery_end ?? bid.delivery_start ?? today) >= today ? bid : null
-  return { pending, settings, limit, ceiling, freshBid }
+  return { pending, settings, limit, preHarvestLimit, ceiling, freshBid }
+}
+
+function planProgress(workspace: GrainWorkspace, scope: PositionScope, position: CurrentMarketingPosition) {
+  const targets = workspace.marketing_plan_targets.filter(row => sameScope(row, scope) && row.target_pct_of_production > 0)
+    .sort((a, b) => a.target_month.localeCompare(b.target_month))
+  let planned = 0
+  const remaining = targets.flatMap(target => {
+    planned += target.target_pct_of_production
+    const gap = Math.round((position.productionBushels * planned / 100 - position.committedBushels) * 100) / 100
+    return gap > 0 ? [{ target, gap }] : []
+  })
+  return { targets, remaining }
+}
+
+export function nextPlannedDeliveryMonth(workspace: GrainWorkspace, scope: PositionScope, position: CurrentMarketingPosition) {
+  const first = planProgress(workspace, scope, position).remaining[0]
+  const settings = workspace.marketing_plan_settings?.find(row => sameScope(row, scope))
+  return first ? settings?.timing_by_month[first.target.target_month]?.delivery_month?.slice(0, 7) : undefined
 }
 
 export function weeklyMarketingActions(workspace: GrainWorkspace, scope: PositionScope, position: CurrentMarketingPosition,
@@ -64,20 +83,13 @@ export function weeklyMarketingActions(workspace: GrainWorkspace, scope: Positio
   if (committed >= crop) return actions
 
   // Compare cumulative commitments with saved months. A basis contract counts once even while its price is open.
-  const targets = workspace.marketing_plan_targets.filter(row => sameScope(row, scope) && row.target_pct_of_production > 0)
-    .sort((a, b) => a.target_month.localeCompare(b.target_month))
+  const { targets, remaining } = planProgress(workspace, scope, position)
   if (!targets.length) {
     actions.push({ kind: 'plan', title: 'Set your first monthly target', detail: 'Choose a month, bushels and cash price in your marketing plan.' })
     if (!bid && committed + pending < ceiling) actions.push({ kind: 'bid', title: 'Check a fresh cash bid',
       detail: 'Ask your elevator for a ' + scope.crop_year + '-crop bid and its delivery month.' })
     return actions
   }
-  let planned = 0
-  const remaining = targets.flatMap(target => {
-    planned += target.target_pct_of_production
-    const gap = Math.round((crop * planned / 100 - committed) * 100) / 100
-    return gap > 0 ? [{ target, gap }] : []
-  })
   const first = remaining[0]
   if (!first) return actions
   const { target, gap } = first
@@ -104,19 +116,22 @@ export function weeklyMarketingActions(workspace: GrainWorkspace, scope: Positio
     actions.push({ kind: 'plan', title: 'Review the delivery date', detail: pace + ' Planned delivery in ' + month(delivery) + ' has passed.' })
     return actions
   }
-  const start = bid?.delivery_start ?? bid?.delivery_end ?? bid?.bid_date
-  const end = bid?.delivery_end ?? start
-  const matches = !delivery || (start && end && start.slice(0, 7) <= delivery.slice(0, 7) && delivery.slice(0, 7) <= end.slice(0, 7))
-  if (!bid || bid.cash_price === null || !matches) {
+  const targetBid = manualCashBidsForDelivery(workspace, scope, today, now, delivery?.slice(0, 7))
+    .find(row => row.fresh && row.matchesDelivery)?.bid ?? null
+  if (!targetBid) {
     actions.push({ kind: 'bid', title: 'Check a fresh cash bid',
       deliveryMonth: delivery?.slice(0, 7),
       detail: `${pace} Get ${delivery ? 'an updated bid for ' + month(delivery) + ' delivery' : 'a ' + scope.crop_year + '-crop bid'}. Saved target ${price(saved)}.${goal}` })
   } else {
-    const comparison = bid.cash_price >= saved ? 'meets' : 'is below'
-    const difference = goalBid !== null && goalBid > bid.cash_price && bid.cash_price >= saved
-      ? ' Still ' + price(goalBid - bid.cash_price) + ' below the ' + price(goalBid) + ' goal.' : goal
+    // Both saved targets and local bids are elevator prices. Subtract the same budget hauling from each.
+    const net = elevatorPrice(targetBid.cash_price!, -position.deliveryCostPerBushel)
+    const netTarget = elevatorPrice(saved, -position.deliveryCostPerBushel)
+    const comparison = net >= netTarget ? 'meets' : 'is below'
+    const difference = goalBid !== null && goalBid > targetBid.cash_price! && targetBid.cash_price! >= saved
+      ? ' Still ' + price(goalBid - targetBid.cash_price!) + ' below the ' + price(goalBid) + ' goal.' : goal
+    const bidDeliveryMonth = delivery ?? targetBid.delivery_start ?? targetBid.bid_date
     actions.push({ kind: 'plan', title,
-      detail: `${pace} ${bid.elevator} at ${price(bid.cash_price)} (${formatFarmDate(bid.bid_date)}) ${comparison} your ${price(saved)} target.${difference}` })
+      detail: `${pace} ${targetBid.elevator} at ${price(targetBid.cash_price!)} (${month(bidDeliveryMonth)} delivery · bid ${formatFarmDate(targetBid.bid_date)}) ${comparison} your ${price(saved)} target.${difference} Net ${price(net)} after budget hauling.` })
   }
   return actions
 }
