@@ -1,3 +1,4 @@
+import { elevatorCost, withElevatorCost, validateElevatorCost, type ElevatorCost } from './elevatorCosts'
 import { settlementGross } from './settlementSummary'
 import { amendPreview, type Amendment } from './grainAmendments'
 import type { FieldsRepository } from './fields'
@@ -31,7 +32,13 @@ export function readGrain(value: unknown): GrainData | null {
       isRecord(row) && Number.isInteger(row.crop_year) && !validateMarketingPlanSettings(row as unknown as MarketingPlanSettings, Number(row.crop_year)).length)
     : []
   // Explicit projection discards the old bad nested `fields` copy on read.
-  return { marketing_plan_settings, ...Object.fromEntries(requiredGrainArrays.map((key) => [key, key === 'grain_contracts' ? (value[key] as GrainContract[]).map(contractDefaults) : value[key]])), grain_settlements: Array.isArray(value.grain_settlements) ? value.grain_settlements as NonNullable<GrainData['grain_settlements']> : [], grain_settlement_payments: Array.isArray(value.grain_settlement_payments) ? value.grain_settlement_payments as NonNullable<GrainData['grain_settlement_payments']> : [], grain_contract_attachments: Array.isArray(value.grain_contract_attachments) ? value.grain_contract_attachments as GrainContractAttachment[] : [], grain_contract_deliveries: Array.isArray(value.grain_contract_deliveries) ? value.grain_contract_deliveries as GrainContractDelivery[] : [], grain_loads: Array.isArray(value.grain_loads) ? value.grain_loads as GrainLoad[] : [], bin_transactions: Array.isArray(value.bin_transactions) ? value.bin_transactions as BinTransaction[] : [], usda_market_reports: Array.isArray(value.usda_market_reports) ? value.usda_market_reports as UsdaMarketReport[] : [], firm_offers: Array.isArray(value.firm_offers) ? value.firm_offers as FirmOffer[] : [], usda_report_dates: Array.isArray(value.usda_report_dates) ? value.usda_report_dates : [], grain_alert_settings: value.grain_alert_settings && isRecord(value.grain_alert_settings) ? value.grain_alert_settings as unknown as GrainAlertSettings : null, grain_sale_limits: Array.isArray(value.grain_sale_limits) ? value.grain_sale_limits as GrainSaleLimit[] : [], grain_carry_settings: value.grain_carry_settings && isRecord(value.grain_carry_settings) ? value.grain_carry_settings as unknown as GrainCarrySettings : null, grain_carry_grids: Array.isArray(value.grain_carry_grids) ? value.grain_carry_grids as GrainCarryGrid[] : [], capabilities: { bin_movements: true, contract_price_finalization: true, contract_deliveries: true, persisted_settings: true, marketing_plan_settings: true, grain_settlements: true, contract_details: true, contract_documents: false } } as GrainData
+  const grain_elevator_costs = Array.isArray(value.grain_elevator_costs) ? value.grain_elevator_costs.filter((row): row is ElevatorCost => {
+    if (!isRecord(row) || typeof row.farm_id !== 'string' || typeof row.elevator_key !== 'string' ||
+        typeof row.updated_at !== 'string' || !Number.isFinite(Date.parse(row.updated_at)) ||
+        (row.cost_per_bushel !== null && typeof row.cost_per_bushel !== 'number')) return false
+    try { validateElevatorCost(row.elevator_key, row.cost_per_bushel); return true } catch { return false }
+  }) : []
+  return { grain_elevator_costs, marketing_plan_settings, ...Object.fromEntries(requiredGrainArrays.map((key) => [key, key === 'grain_contracts' ? (value[key] as GrainContract[]).map(contractDefaults) : value[key]])), grain_settlements: Array.isArray(value.grain_settlements) ? value.grain_settlements as NonNullable<GrainData['grain_settlements']> : [], grain_settlement_payments: Array.isArray(value.grain_settlement_payments) ? value.grain_settlement_payments as NonNullable<GrainData['grain_settlement_payments']> : [], grain_contract_attachments: Array.isArray(value.grain_contract_attachments) ? value.grain_contract_attachments as GrainContractAttachment[] : [], grain_contract_deliveries: Array.isArray(value.grain_contract_deliveries) ? value.grain_contract_deliveries as GrainContractDelivery[] : [], grain_loads: Array.isArray(value.grain_loads) ? value.grain_loads as GrainLoad[] : [], bin_transactions: Array.isArray(value.bin_transactions) ? value.bin_transactions as BinTransaction[] : [], usda_market_reports: Array.isArray(value.usda_market_reports) ? value.usda_market_reports as UsdaMarketReport[] : [], firm_offers: Array.isArray(value.firm_offers) ? value.firm_offers as FirmOffer[] : [], usda_report_dates: Array.isArray(value.usda_report_dates) ? value.usda_report_dates : [], grain_alert_settings: value.grain_alert_settings && isRecord(value.grain_alert_settings) ? value.grain_alert_settings as unknown as GrainAlertSettings : null, grain_sale_limits: Array.isArray(value.grain_sale_limits) ? value.grain_sale_limits as GrainSaleLimit[] : [], grain_carry_settings: value.grain_carry_settings && isRecord(value.grain_carry_settings) ? value.grain_carry_settings as unknown as GrainCarrySettings : null, grain_carry_grids: Array.isArray(value.grain_carry_grids) ? value.grain_carry_grids as GrainCarryGrid[] : [], capabilities: { bin_movements: true, contract_price_finalization: true, contract_deliveries: true, persisted_settings: true, marketing_plan_settings: true, elevator_costs: true, grain_settlements: true, contract_details: true, contract_documents: false } } as GrainData
 }
 
 function seedGrain(farmId: string): Omit<GrainData, 'bin_transactions' | 'grain_contract_deliveries'> {
@@ -57,7 +64,7 @@ function reconcileProduction(fields: GrainWorkspace['fields'], data: GrainData):
 async function load(fieldsRepository: FieldsRepository): Promise<GrainWorkspace> {
   const fields = await fieldsRepository.getData()
   try { const saved = localStorage.getItem(STORAGE_KEY); if (saved) { const envelope = JSON.parse(saved) as Envelope; const grain = envelope.version === STORAGE_VERSION ? readGrain(envelope.grain) : null; if (grain) { const updated = grain.usda_report_dates.length ? grain : { ...grain, usda_report_dates: seedGrain(fields.farm.id).usda_report_dates }; return { ...reconcileProduction(fields, updated), fields } } } } catch { /* seed without compromising the authoritative Fields slice */ }
-  const grain = reconcileProduction(fields, { ...seedGrain(fields.farm.id), marketing_plan_settings: [], bin_transactions: [], grain_contract_deliveries: [], capabilities: { bin_movements: true, contract_price_finalization: true, contract_deliveries: true, persisted_settings: true, marketing_plan_settings: true, grain_settlements: true, contract_details: true, contract_documents: false } }); persist(grain); return { ...grain, fields }
+  const grain = reconcileProduction(fields, { ...seedGrain(fields.farm.id), marketing_plan_settings: [], bin_transactions: [], grain_contract_deliveries: [], capabilities: { bin_movements: true, contract_price_finalization: true, contract_deliveries: true, persisted_settings: true, marketing_plan_settings: true, elevator_costs: true, grain_settlements: true, contract_details: true, contract_documents: false } }); persist(grain); return { ...grain, fields }
 }
 
 export function writeGrainEnvelope(existing: string | null, grain: GrainData & { fields?: unknown }): string {
@@ -659,6 +666,17 @@ export class MockGrainRepository implements GrainRepository {
     const existing = workspace.grain_sale_limits.find((row) => row.id === limit.id)
     const saved = existing ? { ...limit, created_at: existing.created_at, updated_at: now() } : { ...limit, created_at: now(), updated_at: now() }
     persist({ ...grainSlice(workspace), grain_sale_limits: existing ? workspace.grain_sale_limits.map((row) => row.id === existing.id ? saved : row) : [...workspace.grain_sale_limits, saved] })
+    return saved
+  }
+  async saveElevatorCost(farmId: string, key: string, cost: number | null, expectedUpdatedAt: string | null) {
+    const workspace = await load(this.fieldsRepository)
+    if (workspace.fields.farm.id !== farmId) throw new Error('SETTINGS_CONTEXT_CHANGED')
+    validateElevatorCost(key, cost)
+    const current = elevatorCost(workspace, key)
+    if ((current?.updated_at ?? null) !== expectedUpdatedAt) throw new Error('FARM_RX_ELEVATOR_COST_CHANGED')
+    const updated_at = new Date(Math.max(Date.now(), current ? Date.parse(current.updated_at) + 1 : 0)).toISOString()
+    const saved = { farm_id: farmId, elevator_key: key, cost_per_bushel: cost, updated_at }
+    persist(withElevatorCost(workspace, saved))
     return saved
   }
   async saveMarketingPlanSettings(scope: PositionScope, settings: MarketingPlanSettingValues, expectedUpdatedAt: string | null): Promise<MarketingPlanSettings> {

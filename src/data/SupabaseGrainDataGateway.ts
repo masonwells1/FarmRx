@@ -33,14 +33,14 @@ export const HARVEST_LOAD_SUM_LIMIT = 5000
  * order; a caller that needs another order sorts them. */
 export const READ_PAGE_SIZE = 1000
 type PageResult = { data: unknown; error: unknown; count?: number | null }
-export async function readAllPages<T extends PageResult>(page: (afterId: string | null) => PromiseLike<T>, stopAfter = Number.POSITIVE_INFINITY): Promise<T> {
+export async function readAllPages<T extends PageResult>(page: (afterId: string | null) => PromiseLike<T>, stopAfter = Number.POSITIVE_INFINITY, cursor: 'id' | 'elevator_key' = 'id'): Promise<T> {
   const all: unknown[] = []
   let afterId: string | null = null
   for (;;) {
     const result = await page(afterId)
     if (result.error || !Array.isArray(result.data)) return result
     all.push(...result.data)
-    const lastId = (result.data.at(-1) as { id?: unknown } | undefined)?.id
+    const lastId = (result.data.at(-1) as Record<string, unknown> | undefined)?.[cursor]
     const remaining = typeof result.count === 'number' ? result.count : null
     const done = typeof lastId !== 'string' || (remaining === null ? result.data.length < READ_PAGE_SIZE : result.data.length >= remaining)
     if (done || all.length > stopAfter) return { ...result, data: all }
@@ -164,7 +164,7 @@ async function confirmDelete(table: 'marketing_alert_rules' | 'firm_offers', far
 
 export class SupabaseGrainDataGateway implements GrainDataGateway {
   async loadWorkspace(farmId: string): Promise<GrainRowBundle> {
-    const [permission, production_estimates, grain_contracts, grain_contract_deliveries, marketing_plan_targets, insurance_units, grain_bins, bin_inventory, bin_transactions, cash_bids, manual_cash_bids, per_commodity_cash_bids, usda_report_dates, usda_market_reports, marketing_alert_rules, firm_offers, grain_alert_settings, grainEmailOwner, grain_sale_limits, grain_carry_settings, grain_carry_grids, contract_audit_probe, load_effects_probe, bin_lots_probe, grain_loads, grain_settlements, grain_settlement_payments, contract_details_probe, grain_contract_attachments, marketing_plan_settings] = await Promise.all([
+    const [permission, production_estimates, grain_contracts, grain_contract_deliveries, marketing_plan_targets, insurance_units, grain_bins, bin_inventory, bin_transactions, cash_bids, manual_cash_bids, per_commodity_cash_bids, usda_report_dates, usda_market_reports, marketing_alert_rules, firm_offers, grain_alert_settings, grainEmailOwner, grain_sale_limits, grain_carry_settings, grain_carry_grids, contract_audit_probe, load_effects_probe, bin_lots_probe, grain_loads, grain_settlements, grain_settlement_payments, contract_details_probe, grain_contract_attachments, marketing_plan_settings, elevatorCosts] = await Promise.all([
       supabase.rpc('can_read_private_financials', { target_farm_id: farmId }),
       supabase.from('production_estimates').select('*').eq('farm_id', farmId).order('crop_year').order('commodity_id').order('id'),
       readAllPages((afterId) => afterIdPage(supabase.from('grain_contracts').select('*', { count: 'exact' }).eq('farm_id', farmId), afterId)),
@@ -228,6 +228,10 @@ export class SupabaseGrainDataGateway implements GrainDataGateway {
       supabase.from('grain_contracts').select('sale_date,futures_month,pricing_deadline,delivery_location,fee_cents,marketing_type,minimum_price,deferred_payment_date,landlord_name,landlord_share_pct').eq('farm_id', farmId).limit(1),
       supabase.from('grain_contract_attachments').select('*').eq('farm_id', farmId),
       supabase.from('marketing_plan_settings').select('*').eq('farm_id', farmId).order('crop_year').order('commodity_id').order('id'),
+      readAllPages(afterKey => {
+        const page = supabase.from('grain_elevator_costs').select('*', { count: 'exact' }).eq('farm_id', farmId).order('elevator_key').limit(READ_PAGE_SIZE)
+        return afterKey === null ? page : page.gt('elevator_key', afterKey)
+      }, Infinity, 'elevator_key'),
     ])
     if (permission.error) throw permission.error
     if (permission.data !== true) throw new Error('GRAIN_PRIVATE_ACCESS_DENIED')
@@ -248,11 +252,13 @@ export class SupabaseGrainDataGateway implements GrainDataGateway {
     if (!settlementsUnavailable && (grain_settlements.error || grain_settlement_payments.error)) throw grain_settlements.error || grain_settlement_payments.error
     const contractAttachmentsUnavailable = tableMissing(grain_contract_attachments.error)
     if (grain_contract_attachments.error && !contractAttachmentsUnavailable) throw grain_contract_attachments.error
+    const costsUnavailable = tableMissing(elevatorCosts.error)
     const marketingPlanSettingsUnavailable = tableMissing(marketing_plan_settings.error)
     if (marketing_plan_settings.error && !marketingPlanSettingsUnavailable) throw marketing_plan_settings.error
     if (contract_details_probe.error && !columnMissing(contract_details_probe.error)) throw contract_details_probe.error
     const settingsSlices = settingsSlicesFromResults(grain_sale_limits, grain_carry_settings, grain_carry_grids)
-    return { production_estimates: rows(production_estimates.data, production_estimates.error), grain_contracts: rows(grain_contracts.data, grain_contracts.error), grain_contract_deliveries: deliveriesUnavailable ? [] : rows(grain_contract_deliveries.data, grain_contract_deliveries.error), grain_settlements: settlementsUnavailable ? [] : rows(grain_settlements.data, grain_settlements.error), grain_settlement_payments: settlementsUnavailable ? [] : rows(grain_settlement_payments.data, grain_settlement_payments.error), grain_contract_attachments: contractAttachmentsUnavailable ? [] : rows(grain_contract_attachments.data, grain_contract_attachments.error), marketing_plan_targets: rows(marketing_plan_targets.data, marketing_plan_targets.error), marketing_plan_settings: marketingPlanSettingsUnavailable ? undefined : rows(marketing_plan_settings.data, marketing_plan_settings.error), insurance_units: rows(insurance_units.data, insurance_units.error), grain_bins: rows(grain_bins.data, grain_bins.error), bin_inventory: rows(bin_inventory.data, bin_inventory.error), bin_transactions: rows(bin_transactions.data, bin_transactions.error), cash_bids: mergeCashBids(rows(cash_bids.data, cash_bids.error), columnMissing(manual_cash_bids.error) ? [] : rows(manual_cash_bids.data, manual_cash_bids.error), functionMissing(per_commodity_cash_bids.error) ? [] : rows(per_commodity_cash_bids.data, per_commodity_cash_bids.error)), usda_report_dates: rows(usda_report_dates.data, usda_report_dates.error), usda_market_reports: marketReportsUnavailable ? [] : rows(usda_market_reports.data, usda_market_reports.error), marketing_alert_rules: rows(marketing_alert_rules.data, marketing_alert_rules.error), firm_offers: rows(firm_offers.data, firm_offers.error), grain_alert_settings: emailSettings.data, grain_sale_limits: settingsSlices.grain_sale_limits, grain_carry_settings: settingsSlices.grain_carry_settings, grain_carry_grids: settingsSlices.grain_carry_grids, grain_loads: loadsUnavailable ? [] : rows(grain_loads.data, grain_loads.error), capabilities: { grain_email: hasEmailReceipts, grain_email_owner_id: grainEmailOwner.data?.user_id ?? null, bin_movements: post0033, contract_price_finalization: post0033, contract_deliveries: post0033, persisted_settings: settingsSlices.persisted, marketing_plan_settings: !marketingPlanSettingsUnavailable, gl2_alert_eligibility: !functionMissing(per_commodity_cash_bids.error), contract_edit_delete: !tableMissing(contract_audit_probe.error), grain_settlements: !settlementsUnavailable, contract_details: !columnMissing(contract_details_probe.error), contract_documents: !contractAttachmentsUnavailable && !columnMissing(contract_details_probe.error), grain_loads: !loadsUnavailable, grain_load_effects: !(tableMissing(load_effects_probe.error) || columnMissing(load_effects_probe.error)), grain_load_bin_lot: !functionMissing(bin_lots_probe.error) } }
+    return { grain_elevator_costs: costsUnavailable ? undefined : rows(elevatorCosts.data, elevatorCosts.error),
+      production_estimates: rows(production_estimates.data, production_estimates.error), grain_contracts: rows(grain_contracts.data, grain_contracts.error), grain_contract_deliveries: deliveriesUnavailable ? [] : rows(grain_contract_deliveries.data, grain_contract_deliveries.error), grain_settlements: settlementsUnavailable ? [] : rows(grain_settlements.data, grain_settlements.error), grain_settlement_payments: settlementsUnavailable ? [] : rows(grain_settlement_payments.data, grain_settlement_payments.error), grain_contract_attachments: contractAttachmentsUnavailable ? [] : rows(grain_contract_attachments.data, grain_contract_attachments.error), marketing_plan_targets: rows(marketing_plan_targets.data, marketing_plan_targets.error), marketing_plan_settings: marketingPlanSettingsUnavailable ? undefined : rows(marketing_plan_settings.data, marketing_plan_settings.error), insurance_units: rows(insurance_units.data, insurance_units.error), grain_bins: rows(grain_bins.data, grain_bins.error), bin_inventory: rows(bin_inventory.data, bin_inventory.error), bin_transactions: rows(bin_transactions.data, bin_transactions.error), cash_bids: mergeCashBids(rows(cash_bids.data, cash_bids.error), columnMissing(manual_cash_bids.error) ? [] : rows(manual_cash_bids.data, manual_cash_bids.error), functionMissing(per_commodity_cash_bids.error) ? [] : rows(per_commodity_cash_bids.data, per_commodity_cash_bids.error)), usda_report_dates: rows(usda_report_dates.data, usda_report_dates.error), usda_market_reports: marketReportsUnavailable ? [] : rows(usda_market_reports.data, usda_market_reports.error), marketing_alert_rules: rows(marketing_alert_rules.data, marketing_alert_rules.error), firm_offers: rows(firm_offers.data, firm_offers.error), grain_alert_settings: emailSettings.data, grain_sale_limits: settingsSlices.grain_sale_limits, grain_carry_settings: settingsSlices.grain_carry_settings, grain_carry_grids: settingsSlices.grain_carry_grids, grain_loads: loadsUnavailable ? [] : rows(grain_loads.data, grain_loads.error), capabilities: { elevator_costs: !costsUnavailable, grain_email: hasEmailReceipts, grain_email_owner_id: grainEmailOwner.data?.user_id ?? null, bin_movements: post0033, contract_price_finalization: post0033, contract_deliveries: post0033, persisted_settings: settingsSlices.persisted, marketing_plan_settings: !marketingPlanSettingsUnavailable, gl2_alert_eligibility: !functionMissing(per_commodity_cash_bids.error), contract_edit_delete: !tableMissing(contract_audit_probe.error), grain_settlements: !settlementsUnavailable, contract_details: !columnMissing(contract_details_probe.error), contract_documents: !contractAttachmentsUnavailable && !columnMissing(contract_details_probe.error), grain_loads: !loadsUnavailable, grain_load_effects: !(tableMissing(load_effects_probe.error) || columnMissing(load_effects_probe.error)), grain_load_bin_lot: !functionMissing(bin_lots_probe.error) } }
   }
   async upsertProductionEstimate(farmId: string, value: ProductionEstimate, context: FarmOperationContext) { return optimisticSave('production_estimates', farmId, value.id, { ...productionColumns(value), farm_id: farmId }, value.updated_at, context) }
   async updateProductionActual(farmId: string, id: string, actualBushels: number, expectedUpdatedAt: string, context: FarmOperationContext) { return optimisticSave('production_estimates', farmId, id, productionActualColumns(actualBushels), expectedUpdatedAt, context) }
@@ -363,6 +369,13 @@ export class SupabaseGrainDataGateway implements GrainDataGateway {
     const { scope, targets, farmId, context } = input
     const { data, error } = await bindFarmOperationRequest(supabase.rpc('replace_marketing_plan_targets', { p_farm_id: farmId, p_crop_year: scope.crop_year, p_commodity_id: scope.commodity_id, p_operating_entity_id: scope.operating_entity_id, p_enterprise_label: scope.enterprise_label, p_targets: targets.map(({ created_at: _created, updated_at: _updated, ...target }) => target) }), context)
     return rows(data, error)
+  }
+  async saveElevatorCost(farmId: string, key: string, cost: number | null, expectedUpdatedAt: string | null, context: FarmOperationContext) {
+    const { data, error, status } = await bindFarmOperationRequest(supabase.rpc('save_grain_elevator_cost', {
+      p_farm_id: farmId, p_elevator_key: key, p_cost_per_bushel: cost, p_expected_updated_at: expectedUpdatedAt,
+    }), context)
+    if (error) throw Object.assign(error, { status })
+    return row(data, null)
   }
   async saveMarketingPlanSettings(input: Parameters<GrainDataGateway['saveMarketingPlanSettings']>[0]) {
     const { scope, settings, farmId, context, expectedUpdatedAt } = input

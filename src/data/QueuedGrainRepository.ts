@@ -2,6 +2,7 @@ import { FILLED_OFFER_DELETE_MESSAGE } from './firmOffers'
 import type { BinTransaction, CashBid, FirmOffer, GrainAlertSettings, GrainBin, GrainCarryGrid, GrainCarrySettings, GrainContract, GrainContractCorrection, GrainContractDelivery, GrainLoadDraft, GrainRepository, GrainSaleLimit, GrainWorkspace, MarketingAlertRule, MarketingPlanSettings, MarketingPlanTarget, PositionScope, ProductionEstimate } from './grain'
 import type { MarketingPlanSettingValues } from './marketingPlanSettings'
 import { sameScope } from './grain'
+import { withElevatorCost } from './elevatorCosts'
 import type { GrainOperationWriter } from './SupabaseGrainRepository'
 import { isTransportFailure } from './QueuedFieldsRepository'
 import { setModuleSyncStatus } from './syncStatus'
@@ -156,6 +157,11 @@ export class QueuedGrainRepository implements GrainRepository {
   // The three settings saves queue the row as the database will store it (rounded to column scale), so the row handed back when the
   // save is queued equals the row a later replay produces and a screen can recognise its own write coming back.
   async saveGrainSaleLimit(value: GrainSaleLimit) { const { context, memoryGuard } = await this.contextAndQueue(); const entry = this.queued('saveGrainSaleLimit', normalizeGrainSaleLimit(value), context) as Extract<GrainQueueEntryV1, { kind: 'saveGrainSaleLimit' }>; const saved = await this.save(entry, memoryGuard.fence); return (saved as GrainSaleLimit | undefined) ?? entry.row }
+  async saveElevatorCost(...args: Parameters<GrainRepository['saveElevatorCost']>) {
+    const saved = await this.savePlanOnline(context => this.writer.saveElevatorCostOperation(...args, context))
+    if (this.workspace) this.workspace = withElevatorCost(this.workspace, saved)
+    return saved
+  }
   async saveMarketingPlanSettings(scope: PositionScope, settings: MarketingPlanSettingValues, expectedUpdatedAt: string | null): Promise<MarketingPlanSettings> {
     return this.savePlanOnline(context => this.writer.saveMarketingPlanSettingsOperation(scope, settings, expectedUpdatedAt, context))
   }

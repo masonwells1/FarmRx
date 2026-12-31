@@ -40,6 +40,10 @@ assert(!mockFirmOfferIsExpired({ expires_on: '2026-07-13' } as FirmOffer, new Da
     const fields = fieldsSeedForRegression()
     const repo = new MockGrainRepository({ getData: async () => fields } as unknown as FieldsRepository)
     const before = await repo.getData()
+    const remembered = await repo.saveElevatorCost(fields.farm.id, 'town mill', 0.000001, null)
+    assert((await repo.getData()).grain_elevator_costs?.[0]?.cost_per_bushel === 0.000001, 'A saved cost must survive reload.')
+    const cleared = await repo.saveElevatorCost(fields.farm.id, 'town mill', null, remembered.updated_at)
+    assert(cleared.updated_at !== remembered.updated_at && (await repo.getData()).grain_elevator_costs?.[0]?.cost_per_bushel === null, 'Reset must clear the cost and invalidate old edits.')
     const cornTargets = before.marketing_plan_targets.filter((row) => row.commodity_id === 'corn_yellow')
     assert(cornTargets.length >= 2, 'The mock seed must carry at least two corn plan months for the remove-one-month check.')
     const scope = { farm_id: cornTargets[0].farm_id, crop_year: cornTargets[0].crop_year, commodity_id: cornTargets[0].commodity_id, operating_entity_id: cornTargets[0].operating_entity_id, enterprise_label: cornTargets[0].enterprise_label }

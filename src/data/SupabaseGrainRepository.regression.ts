@@ -14,6 +14,7 @@ import { farmerError } from '../lib/farmerErrors'
 import { isTransportFailure } from './QueuedFieldsRepository'
 import { PRE_BASELINE_BIN_MOVEMENT_MESSAGE } from './binLedger'
 import { sameScope } from './grain'
+import { elevatorCost, elevatorKey, type ElevatorCost } from './elevatorCosts'
 import { deriveBinOnHand } from './binLedger'
 import { FILLED_OFFER_DELETE_MESSAGE } from './firmOffers'
 import { CONTRACT_REPAIR_PENDING, contractCorrectionDiff, contractIsCorrectable, LOAD_RECORD_PENDING, validateContractCorrectionReason } from './grain'
@@ -67,6 +68,19 @@ class FakeGateway implements GrainDataGateway {
   mutate: ResponseMutators = {}; throwError: Error | null = null; movementError: Error | null = null; fillError: Error | null = null; fillResponse: { contract: GrainContract; offer: FirmOffer } | null = null
   afterOnlineMutation: (() => void) | null = null; beforeProduction: (() => Promise<void>) | null = null; beforeProductionActual: (() => Promise<void>) | null = null; beforeContract: (() => Promise<void>) | null = null; beforeBin: (() => Promise<void>) | null = null; beforeMovement: (() => Promise<void>) | null = null; beforeDelivery: (() => Promise<void>) | null = null
   throwAfterProductionPersist = false; afterProductionPersist: (() => void) | null = null; throwAfterContractPersist = false; afterContractPersist: (() => void) | null = null; throwAfterBinPersist = false; afterBinPersist: (() => void) | null = null; throwAfterMovementPersist = false; afterMovementPersist: (() => void) | null = null; throwAfterDeliveryPersist = false; afterDeliveryPersist: (() => void) | null = null
+  costCalls = 0
+  costResponse: ((row: ElevatorCost) => unknown) | null = null
+  async saveElevatorCost(farmId: string, key: string, cost: number | null, expected: string | null, context: FarmOperationContext) {
+    this.guard()
+    this.costCalls++
+    assert(context.farmId === farmId && context.serverEpoch === 1, 'Use the captured farm operation for elevator costs.')
+    const costs = (this.state.bundle.grain_elevator_costs ?? []) as ElevatorCost[]
+    const current = costs.find(row => row.elevator_key === key)
+    if ((current?.updated_at ?? null) !== expected) throw new Error('FARM_RX_ELEVATOR_COST_CHANGED')
+    const saved = { farm_id: farmId, elevator_key: key, cost_per_bushel: cost, updated_at: new Date(Date.parse(stamp) + this.costCalls).toISOString() }
+    this.state.bundle.grain_elevator_costs = [...costs.filter(row => row !== current), saved]
+    return this.costResponse ? this.costResponse(saved) : saved
+  }
   private guard() { if (this.throwError) throw this.throwError }
   async loadWorkspace(_farmId: string): Promise<GrainRowBundle> { if (this.fail) throw new Error('network timeout'); return structuredClone(this.state.bundle) }
   async upsertProductionEstimate(_farm: string, row: ProductionEstimate) { this.guard(); this.productionInputs.push(structuredClone(row)); await this.beforeProduction?.(); this.state.bundle.production_estimates = this.state.bundle.production_estimates.some((item) => item && typeof item === 'object' && (item as { id?: unknown }).id === row.id) ? this.state.bundle.production_estimates.map((item) => item && typeof item === 'object' && (item as { id?: unknown }).id === row.id ? structuredClone(row) : item) : [...this.state.bundle.production_estimates, structuredClone(row)]; if (this.throwAfterProductionPersist) { this.afterProductionPersist?.(); throw new TypeError('lost production response') }; const response = structuredClone(row); return this.mutate.production ? this.mutate.production(response) : response }
@@ -139,6 +153,37 @@ class FakeGateway implements GrainDataGateway {
 function repository(gateway: FakeGateway, verifyOperationContext: (context: ReturnType<typeof operationContext>) => Promise<void> = async () => undefined, fieldsRepository?: FieldsRepository) { const fields = gateway.state.fields; const configuredFields = fieldsRepository ?? { getData: async () => structuredClone(fields), getSnapshot: async (_context: FarmOperationContext) => ({ data: structuredClone(fields), source: 'live' as const, capturedAt: stamp }), saveField: async () => { throw new Error('not used') } }; return new SupabaseGrainRepository({ gateway, fieldsRepository: configuredFields, getFarmId: async () => fields.farm.id, getOperationContext: async () => operationContext(fields.farm.id), verifyOperationContext, createId: () => uid(99), clock: () => stamp }) }
 async function run() {
   const gateway = new FakeGateway(); const repo = repository(gateway); const data = await repo.getData()
+  {
+    const server = new FakeGateway()
+    const writer = repository(server)
+    const farm = data.fields.farm.id
+    const key = elevatorKey('  Town\t  Mill #2 ')
+    assert(key === 'town mill #2' && elevatorKey('Town Mill #1') !== key, 'Match names without discarding location details.')
+    for (const value of [NaN, Infinity, -0.01, 0.1234567, 1000000]) await rejects(() => writer.saveElevatorCost(farm, key, value, null), 'Invalid cost sent.')
+    await rejects(() => writer.saveElevatorCost(farm, '   ', 0, null), 'Empty elevator accepted.')
+    await rejects(() => writer.saveElevatorCost(uid(999), key, 0, null), 'Wrong farm accepted.')
+    assert(!server.costCalls, 'Rejected costs cannot reach the network.')
+    const first = await writer.saveElevatorCost(farm, key, 0.340125, null)
+    const otherDevice = await repository(server).getData()
+    assert(elevatorCost(otherDevice, 'TOWN MILL #2')?.cost_per_bushel === 0.340125 &&
+      !elevatorCost(otherDevice, 'Town Mill #1'), 'Farm-wide elevator cost must reload at full precision.')
+    const free = await writer.saveElevatorCost(farm, key, 0, first.updated_at)
+    await rejects(() => writer.saveElevatorCost(farm, key, 0.99, first.updated_at), 'Stale edit accepted.')
+    assert(elevatorCost(await writer.getData(), key)?.cost_per_bushel === 0, 'Keep zero and reject stale edits.')
+    server.costResponse = () => { throw new Error('network timeout') }
+    const reset = await writer.saveElevatorCost(farm, key, null, free.updated_at)
+    assert(reset.cost_per_bushel === null && server.costCalls === 4, 'Read back a lost reset reply without resubmitting.')
+    server.costResponse = row => ({ ...row, cost_per_bushel: 0.15 })
+    await rejects(() => writer.saveElevatorCost(farm, key, 0.16, reset.updated_at), 'Inconsistent echoed cost accepted.')
+    let changed = false
+    const fenced = repository(server, async () => { if (changed) throw new Error('farm changed') })
+    server.costResponse = row => { changed = true; return row }
+    await rejects(() => fenced.saveElevatorCost(farm, 'new', 0.1, null), 'Farm switch accepted a stale receipt.')
+    server.state.bundle.grain_elevator_costs = [{ ...first, farm_id: uid(999) }]
+    await rejects(() => writer.getData(), 'Wrong-farm elevator row accepted.')
+    server.state.bundle.grain_elevator_costs = [first, first]
+    await rejects(() => writer.getData(), 'Ambiguous duplicate elevator rows accepted.')
+  }
   {
     const settings = { farm_id: data.fields.farm.id, alert_emails: ['office@example.test'], updated_at: stamp }
     const emailGateway = new FakeGateway()
@@ -262,6 +307,8 @@ async function run() {
   const overlayStorage: StorageLike & { values: Map<string, string> } = { values: new Map(), getItem(key) { return this.values.get(key) ?? null }, setItem(key, value) { this.values.set(key, value) }, removeItem(key) { this.values.delete(key) } }
   const offlineDependencies = { getContext: async () => ({ userId: uid(10), farmId: data.fields.farm.id }), projectRef: supabaseConfig.projectRef, storage: overlayStorage, createId: (() => { let n = 200; return () => uid(n++) })(), clock: () => stamp, isOffline: () => true }
   const queued = new QueuedGrainRepository(repo, offlineDependencies)
+  await rejects(() => queued.saveElevatorCost(data.fields.farm.id, 'home', 0.3, null), 'Offline cost was reported as saved.')
+  assert(gateway.costCalls === 0 && !overlayStorage.getItem(queueKey), 'Offline elevator costs cannot be queued or written.')
   assert(await queued.getNeedsAttentionQueueKey() === queueKey, 'Grain attention discovery must use only the exact current user and farm queue key.')
   await queued.saveCashBid({ ...bidRow, id: uid(50) }); const overlaid = await queued.getData(); assert(overlaid.cash_bids.some((row) => row.id === uid(50)), 'Queued cash bid was not optimistically overlaid.')
   const other = grainWriteQueueKey(supabaseConfig.projectRef, uid(11), data.fields.farm.id); assert(other !== queueKey && memory.getItem(other) === null, 'Queue context isolation failed.')
