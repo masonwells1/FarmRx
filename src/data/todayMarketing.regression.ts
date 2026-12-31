@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { manualCashBidsForDelivery, todayCashBid, todayMarketingChoices } from './todayMarketing'
+import { manualCashBidsForDelivery, normalizeBidDelivery, todayCashBid, todayMarketingChoices } from './todayMarketing'
 import type { CashBid, GrainWorkspace, ProductionEstimate } from './grain'
 import type { BudgetCostLine, CropBudget, ProfitabilityData } from './profitability'
 
@@ -25,6 +25,16 @@ const quotes = manualCashBidsForDelivery(quoteWorkspace, choices[0]!.scope, '202
 assert.deepEqual(quotes.map(row => [row.bid.id, row.fresh, row.matchesDelivery]), [
   ['oct-current', true, true], ['nov-current', true, false], ['oct-old', false, true], ['past-cash', false, true],
 ], 'Keep manual quote alternatives visible, match the planned month, and mark old quotes non-actionable.')
+assert.equal(normalizeBidDelivery({ ...freshOctober, delivery_end: null }).delivery_end, '2027-10-01')
+const endOnly = { ...freshNovember, delivery_start: null }
+for (const month of ['2027-10', '2027-11']) {
+  const quote = manualCashBidsForDelivery({ ...grain, cash_bids: [endOnly] }, choices[0]!.scope,
+    '2027-10-25', new Date('2027-10-25T18:00:00Z'), month)[0]!
+  assert.equal(quote.matchesDelivery, month === '2027-11', 'A lone end date covers only that day, not every month from the bid date.')
+  assert.equal(quote.deliveryMonth, '2027-11')
+  assert.equal(quote.bid.delivery_start, '2027-11-30', 'The comparison must label the bid as November delivery, not October spot.')
+}
+assert.equal(endOnly.delivery_start, null, 'Reading a quote must not change the saved bid.')
 const longWindow = { ...freshOctober, delivery_start: '2027-09-01', delivery_end: '2027-11-30' }
 assert.equal(manualCashBidsForDelivery({ ...grain, cash_bids: [longWindow] }, choices[0]!.scope,
   '2027-10-25', new Date('2027-10-25T18:00:00Z'), '2027-10')[0]?.deliveryMonth, '2027-10', 'Show the matching month within the window.')

@@ -93,6 +93,7 @@ import {
 import { fillFirmOfferFallback, firmOfferContractId } from "./data/firmOfferFill";
 import { bidDate, latestAlertEligibleCashBid, marketedPercentLabel, validateAlertEmails, validateMarketingAlertRule } from "./data/marketingAlerts";
 import { marketingLimits } from "./data/weeklyMarketing";
+import { normalizeBidDelivery } from "./data/todayMarketing";
 import { takeGrainSaleReviewDraft, type GrainSaleReviewDraft, type GrainSaleReviewIntent } from "./data/grainSaleReviewDraft";
 
 const money = new Intl.NumberFormat("en-US", {
@@ -922,7 +923,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
     saleReviewDraft.farmId === workspace.fields.farm.id && saleReviewDraft.estimateId === selectedEstimate.id && location.pathname === "/grain/contracts"
     ? saleReviewDraft
     : null;
-  const saleReviewBid = activeSaleReviewDraft?.cashBidId
+  const matchingBid = activeSaleReviewDraft?.cashBidId
     ? workspace.cash_bids.find(bid => {
         const commodity = workspace.fields.commodities.find(row => row.id === selectedEstimate?.commodity_id);
         return bid.id === activeSaleReviewDraft.cashBidId && bid.farm_id === workspace.fields.farm.id &&
@@ -931,6 +932,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
           cashBidEligibleForCropYear(commodity, selectedEstimate.crop_year, bid.bid_date, bid.delivery_start, bid.delivery_end);
       })
     : undefined;
+  const saleReviewBid = matchingBid && normalizeBidDelivery(matchingBid);
   const saleReview = activeSaleReviewDraft ? {
     bushels: activeSaleReviewDraft.bushels,
     cashPrice: activeSaleReviewDraft.cashPrice,
@@ -5717,7 +5719,8 @@ export function Basis({
       (bid) => (allElevators ? !isMarsBid(bid) : bid.elevator.trim().toLowerCase() === elevatorKey) && bid.commodity_id === commodity,
     )
     .sort((left, right) => left.bid_date.localeCompare(right.bid_date))
-    .slice(-8);
+    .slice(-8)
+    .map(normalizeBidDelivery);
   const max = Math.max(0.01, ...history.map((bid) => Math.abs(bid.basis)));
   // GL-1: the feed's presence and age are judged over every feed row for this commodity, whatever elevator the chart shows.
   const mars = workspace.cash_bids
