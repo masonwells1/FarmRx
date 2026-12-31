@@ -3304,7 +3304,8 @@ test('Today opens by default with record tiles and Next up, and hands the Rain a
   await expect(positionCard.getByText('5,320 bu', { exact: true }).first()).toBeVisible()
   // GL-1: on the storage tab the feed row is named for its report and geography, and a farm without a market region is told how to get bids.
   await page.goto('/grain/storage')
-  await expect(page.getByText(/USDA MARS 2850 · Iowa, display-only; last dated 2026-07-15\./)).toBeVisible()
+  await expect(page.getByText(/Previously saved · USDA MARS 2850 · Iowa, display-only; last dated 2026-07-15\./)).toBeVisible()
+  await expect(page.locator('.basis-usda')).toHaveCount(0)
   await expect(page.getByText("Set your farm's market region in Farm settings to receive USDA cash bids for your state.")).toBeVisible()
   await page.goto('/today')
   await page.getByRole('list', { name: 'Record' }).getByRole('button', { name: 'Grain delivery' }).click()

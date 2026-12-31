@@ -95,6 +95,7 @@ const details = parseMarsReport({ results: [
   { ...detail, slug_id: '2850', report_date: '12/31/2026' },
   { ...detail, report_date: '01/01/2027' },
   { ...detail, current: 'No' },
+  { ...detail, delivery_point: ' ' },
   { ...detail, basis_unit: null },
   { ...detail, 'sale Type': 'Trade' },
   { ...detail, conventional: 'Organic' },
@@ -105,7 +106,7 @@ assert(rejectedDay.reportDate === '2026-12-30' && rejectedDay.observations.lengt
 const spot = details.observations[0]!
 assert(spot?.elevator === 'Little Egypt · Country Elevators' && spot.basis === -0.115 && spot.cash_price === 4.2425 && spot.source_note === 'basis range -0.4 to 0.17', 'Preserve the trade area and published average, converting both basis endpoints to dollars before taking the midpoint.')
 assert(details.observations.length === 3 && details.observations[2]?.basis === 0.01, 'Small amounts are cents too. Areas and delivery points must not collapse into one statewide bid.')
-assert(details.skipped.sort((a, b) => a.index - b.index).map(s => s.reason).join() === 'earlier_report,wrong_report,future_report,delivery_missing,missing_basis_unit,not_bid,specialty_bid,basis_implausible', 'Do not import historical, mismatched or implausible rows.')
+assert(details.skipped.sort((a, b) => a.index - b.index).map(s => s.reason).join() === 'earlier_report,wrong_report,future_report,delivery_missing,missing_delivery_point,missing_basis_unit,not_bid,specialty_bid,basis_implausible', 'Do not import historical, mismatched or implausible rows.')
 
 // 5. The key is deterministic, order-independent, and bounded.
 const first = parseMarsReport([row(), row({ market_location_name: 'Ames' })], { reportId }).observations.map((item) => item.observation_key)

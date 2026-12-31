@@ -5651,7 +5651,7 @@ export function Basis({
       (!marketRegion || verifiedReports.some((report) => report.report_id === bid.feed_report_id && report.geography === bid.feed_geography)))
     .sort((left, right) => left.bid_date.localeCompare(right.bid_date));
   // Reports for the same state can publish on different days.
-  const latestReports = [...new Map(mars.map((bid) => [bid.feed_report_id ?? marsBidLabel(bid), bid])).values()];
+  const latestReports = [...new Map(mars.map((bid) => [bid.feed_report_id ?? marsBidLabel(bid), bid]))];
   const feedRegionSentence =
     marketRegion === null
       ? "Set your farm's market region in Farm settings to receive USDA cash bids for your state."
@@ -5665,27 +5665,27 @@ export function Basis({
           <span className="eyebrow">Cash market</span>
           <h2>Basis history</h2>
           <p>Recent basis by elevator and commodity.</p>
-          {latestReports.map((latest) => {
+          {latestReports.map(([reportId, latest]) => {
             const stale = Date.now() - new Date(`${latest.bid_date}T23:59:59Z`).getTime() > 36 * 60 * 60 * 1000;
-            return <p key={latest.feed_report_id ?? marsBidLabel(latest)} role={stale ? "status" : undefined}>
-              {marsBidLabel(latest)}, display-only; last dated {latest.bid_date}.
-              {stale && " Basis feed unavailable."}
+            return <p key={reportId} role={marketRegion && stale ? "status" : undefined}>
+              {!marketRegion && "Previously saved · "}{marsBidLabel(latest)}, display-only; last dated {latest.bid_date}.
+              {marketRegion && stale && " Basis feed unavailable."}
             </p>;
           })}
           <p className="basis-feed-region">{feedRegionSentence}</p>
         </div>
       </div>
-      {marketRegion && latestReports.map((latest) => {
-        const reportBids = mars.filter((bid) => bid.feed_report_id === latest.feed_report_id);
+      {marketRegion && latestReports.map(([reportId, latest]) => {
+        const reportBids = mars.filter((bid) => bid.feed_report_id === reportId);
         return workspace.fields.commodities.map((crop) => {
           const cropBids = reportBids.filter((bid) => bid.commodity_id === crop.id);
           const date = cropBids.at(-1)?.bid_date;
           if (!date) return null;
           const quotes = cropBids.filter((bid) => bid.bid_date === date)
             .sort((a, b) => a.elevator.localeCompare(b.elevator) || (a.delivery_start ?? "").localeCompare(b.delivery_start ?? ""));
-          return <details key={`${latest.feed_report_id}-${crop.id}`} className="basis-usda">
+          return <details key={`${reportId}-${crop.id}`} className="basis-usda">
             <summary>
-              USDA bids for {crop.name}{verifiedReports.length > 1 && ` · Report ${latest.feed_report_id}`}
+              USDA bids for {crop.name}{verifiedReports.length > 1 && ` · Report ${reportId}`}
               {date !== latest.bid_date && " · Earlier report"}
               <time dateTime={date}>{formatFarmDate(date)}</time>
             </summary>

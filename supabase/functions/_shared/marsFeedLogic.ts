@@ -167,6 +167,7 @@ export function parseMarsReport(body: unknown, options: { reportId: string; mark
 
     const area = textValue(row.trade_loc) ?? textValue(row.market_location_name) ?? textValue(row.location) ?? textValue(row.office_name)
     const point = textValue(row.delivery_point)
+    if (('trade_loc' in row || 'delivery_point' in row) && !point) return skip('missing_delivery_point')
     const location = area && point ? `${area} · ${point}` : area
     if (!location) return skip('missing_location')
     if (location.length > MARS_LIMITS.maximumTextLength) return skip('location_too_long')
@@ -180,7 +181,7 @@ export function parseMarsReport(body: unknown, options: { reportId: string; mark
     if (row.sale_type && textValue(row.sale_type)?.toLowerCase() !== 'bid') return skip('not_bid')
     if (row.conventional && textValue(row.conventional)?.toLowerCase() !== 'conventional') return skip('specialty_bid')
     const cents = /^¢\/bu$/i.test(textValue(row.basis_unit) ?? '')
-    if ((row.trade_loc || point) && !textValue(row.basis_unit)) return skip('missing_basis_unit')
+    if (point && !textValue(row.basis_unit)) return skip('missing_basis_unit')
     for (const unit of [row.price_unit, cents ? null : row.basis_unit]) {
       if (unit != null && unit !== '' && !/^(?:(?:usd|\$|dollars?)\s*(?:\/|per)\s*)?(?:bu\.?|bushels?)$/i.test(textValue(unit) ?? '')) return skip('unsupported_unit')
     }
