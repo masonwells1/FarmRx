@@ -4,14 +4,14 @@ import type { GrainServices, GrainWorkspace, PositionScope } from '../data/grain
 import { grainBidFormat, sameScope } from '../data/grain'
 import type { MarketingPlanSettings, MarketingPlanTarget } from '../data/grain'
 import { marketingBudget, missingMarketingCosts } from '../data/marketingBudget'
-import { todayCashBid } from '../data/todayMarketing'
+import { manualCashBidsForDelivery, todayCashBid } from '../data/todayMarketing'
 import { farmCalendarDate } from '../data/farmDates'
 import { productionCost, planShare } from '../data/cropTargets'
 import { calculateCurrentMarketingPosition } from '../data/currentMarketingPosition'
 import { validateMarketingPlanSettings, type MarketingPlanSettingValues as PlanChecks } from '../data/marketingPlanSettings'
 import { earliestDelivery, forecastTiming, planChecks, receivedBy, timingError } from '../data/planTiming'
 import { StorageOptions } from './StorageOptions'
-import { marketingLimits } from '../data/weeklyMarketing'
+import { marketingLimits, nextPlannedDeliveryMonth } from '../data/weeklyMarketing'
 import { SeasonMarketingSummary } from './SeasonMarketingSummary'
 import { WeeklyMarketing } from './WeeklyMarketing'
 import { MarketingPositionSummary } from './MarketingPositionSummary'
@@ -119,6 +119,9 @@ export function MarketingPlanBuilder({
   const delivery = budget.delivery_cost_per_bushel ?? 0
   const position = calculateCurrentMarketingPosition({ workspace, scope, budget, costLines })
   const limits = position && marketingLimits(workspace, scope, position.productionBushels)
+  const quoteNow = new Date()
+  const targetDeliveryMonth = position ? nextPlannedDeliveryMonth(workspace, scope, position) : undefined
+  const bidOptions = manualCashBidsForDelivery(workspace, scope, farmCalendarDate(quoteNow, workspace.fields.farm.time_zone), quoteNow, targetDeliveryMonth)
   const localBid = fromToday ? todayCashBid(workspace, scope, farmCalendarDate(new Date(), workspace.fields.farm.time_zone))
     : recordedBidId && limits?.freshBid?.id === recordedBidId ? limits.freshBid : null
   const budgetPrice = position?.goalBid ?? null
@@ -328,7 +331,7 @@ export function MarketingPlanBuilder({
     <fieldset disabled={saving} className="grain-section marketing-plan-builder" aria-labelledby="marketing-plan-builder-title"
       onChange={() => { setNotice(''); setFormError('') }}>
       {position && estimate && <WeeklyMarketing workspace={workspace} estimate={estimate} position={position} />}
-      {position && limits && <MarketingPositionSummary position={position} localBid={localBid} limits={limits} />}
+      {position && limits && <MarketingPositionSummary position={position} localBid={localBid} limits={limits} bidOptions={bidOptions} preferredBidId={localBid?.id} targetDeliveryMonth={targetDeliveryMonth} />}
       <div className="section-heading"><div><h2 id="marketing-plan-builder-title">{preview ? 'Build plan from budget' : 'Your saved targets'}</h2>
         <p>{budget.name} · {money.format(total)}/ac costs · {money.format(delivery)}/bu extra delivery</p></div></div>
       {costReminder && <strong className="panel-note">{costReminder}</strong>}

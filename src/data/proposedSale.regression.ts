@@ -22,6 +22,10 @@ function position(contracts: unknown[] = [], estimate = 200_000) {
 const sale = proposedSale(position([contract]), 20_000, 5.1, 4.6, 0)!
 assert.deepEqual(sale, { gross: 102_000, committedBushels: 60_000, unpricedBushels: 140_000,
   goalBid: 5.08, breakevenBid: 4.72, profitTotal: -16_000, profitPerAcre: -16 })
+const higherHauling = proposedSale(position([contract]), 20_000, 5.1, 4.6, 0, 0.30)!
+assert.equal(higherHauling.gross, sale.gross, 'The displayed gross stays the elevator quote.')
+assert.equal(higherHauling.profitTotal, sale.profitTotal - 3_000, 'Hauling above the budget rate reduces only this sale preview by the extra cost.')
+assert.equal(proposedSale(position([contract]), 20_000, 5.1, 4.6, 0, 0.15)?.profitTotal, sale.profitTotal, 'The budget delivery rate preserves existing sale behavior.')
 assert.equal(proposedSale(position(), 20_000, 5.1, 4.6, 0)?.profitTotal, 0)
 assert.equal(proposedSale(position(), 200_000, 5.1, 4.6, 0)?.profitTotal, 90_000)
 assert.equal(proposedSale(position(), 200_000, 5.1, 4.6, 0)?.goalBid, null, 'No price remains to earn a goal once the full crop is sold.')

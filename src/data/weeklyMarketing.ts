@@ -4,7 +4,7 @@ import type { CurrentMarketingPosition } from './currentMarketingPosition'
 import { farmCalendarDate } from './farmDates'
 import { pendingFirmOfferBushels } from './firmOffers'
 import { grainBidFormat, sameScope, type GrainWorkspace, type PositionScope } from './grain'
-import { todayCashBid } from './todayMarketing'
+import { manualCashBidsForDelivery, todayCashBid } from './todayMarketing'
 import { settlementSummary } from './settlementSummary'
 import { weeklyPlanTiming } from './weeklyPlanTiming'
 
@@ -31,6 +31,20 @@ export function marketingLimits(workspace: GrainWorkspace, scope: PositionScope,
   const freshBid = bid && bid.cash_price !== null && observationFresh(bid.bid_date, now)
     && (bid.delivery_end ?? bid.delivery_start ?? today) >= today ? bid : null
   return { pending, settings, limit, ceiling, freshBid }
+}
+
+export function nextPlannedDeliveryMonth(workspace: GrainWorkspace, scope: PositionScope, position: CurrentMarketingPosition): string | undefined {
+  const targets = workspace.marketing_plan_targets.filter(row => sameScope(row, scope) && row.target_pct_of_production > 0)
+    .sort((a, b) => a.target_month.localeCompare(b.target_month))
+  const settings = workspace.marketing_plan_settings.find(row => sameScope(row, scope))
+  let planned = 0
+  for (const target of targets) {
+    planned += target.target_pct_of_production
+    if (position.productionBushels * planned / 100 - position.committedBushels > 0) {
+      return settings?.timing_by_month[target.target_month]?.delivery_month?.slice(0, 7)
+    }
+  }
+  return undefined
 }
 
 export function weeklyMarketingActions(workspace: GrainWorkspace, scope: PositionScope, position: CurrentMarketingPosition,
@@ -104,19 +118,19 @@ export function weeklyMarketingActions(workspace: GrainWorkspace, scope: Positio
     actions.push({ kind: 'plan', title: 'Review the delivery date', detail: pace + ' Planned delivery in ' + month(delivery) + ' has passed.' })
     return actions
   }
-  const start = bid?.delivery_start ?? bid?.delivery_end ?? bid?.bid_date
-  const end = bid?.delivery_end ?? start
-  const matches = !delivery || (start && end && start.slice(0, 7) <= delivery.slice(0, 7) && delivery.slice(0, 7) <= end.slice(0, 7))
-  if (!bid || bid.cash_price === null || !matches) {
+  const targetBid = manualCashBidsForDelivery(workspace, scope, today, now, delivery?.slice(0, 7))
+    .find(row => row.fresh && row.matchesDelivery)?.bid ?? null
+  if (!targetBid) {
     actions.push({ kind: 'bid', title: 'Check a fresh cash bid',
       deliveryMonth: delivery?.slice(0, 7),
       detail: `${pace} Get ${delivery ? 'an updated bid for ' + month(delivery) + ' delivery' : 'a ' + scope.crop_year + '-crop bid'}. Saved target ${price(saved)}.${goal}` })
   } else {
-    const comparison = bid.cash_price >= saved ? 'meets' : 'is below'
-    const difference = goalBid !== null && goalBid > bid.cash_price && bid.cash_price >= saved
-      ? ' Still ' + price(goalBid - bid.cash_price) + ' below the ' + price(goalBid) + ' goal.' : goal
+    const comparison = targetBid.cash_price! >= saved ? 'meets' : 'is below'
+    const difference = goalBid !== null && goalBid > targetBid.cash_price! && targetBid.cash_price! >= saved
+      ? ' Still ' + price(goalBid - targetBid.cash_price!) + ' below the ' + price(goalBid) + ' goal.' : goal
+    const bidDeliveryMonth = targetBid.delivery_start?.slice(0, 7) ?? targetBid.bid_date.slice(0, 7)
     actions.push({ kind: 'plan', title,
-      detail: `${pace} ${bid.elevator} at ${price(bid.cash_price)} (${formatFarmDate(bid.bid_date)}) ${comparison} your ${price(saved)} target.${difference}` })
+      detail: `${pace} ${targetBid.elevator} at ${price(targetBid.cash_price!)} (${month(bidDeliveryMonth)} delivery · bid ${formatFarmDate(targetBid.bid_date)}) ${comparison} your ${price(saved)} target.${difference}` })
   }
   return actions
 }

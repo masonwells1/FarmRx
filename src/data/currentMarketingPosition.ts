@@ -107,12 +107,12 @@ export function calculateCurrentMarketingPosition(input: {
 }
 
 export function profitAtBid(position: Pick<CurrentMarketingPosition, 'costPerAcre' | 'productionBushels' | 'deliveryCostPerBushel' |
-  'profitGoalPerAcre' | 'acres' | 'pricedBushels' | 'committedBushels' | 'pricedRevenue' | 'deductionsCents'>, bid: number) {
-  if (!Number.isFinite(bid) || bid < 0) return null
+  'profitGoalPerAcre' | 'acres' | 'pricedBushels' | 'committedBushels' | 'pricedRevenue' | 'deductionsCents'>, bid: number, deliveryCost = position.deliveryCostPerBushel) {
+  if (!Number.isFinite(bid) || bid < 0 || !Number.isFinite(deliveryCost) || deliveryCost < 0) return null
   const sales = { acres: position.acres, priced: position.pricedBushels, committed: position.committedBushels,
     revenue: position.pricedRevenue, deductionsCents: position.deductionsCents }
   const result = (display: 'ac' | 'total') => cropResult(position.costPerAcre, { bushels: position.productionBushels },
-    bid, position.deliveryCostPerBushel, position.profitGoalPerAcre, position.acres, display, sales)
+      bid, deliveryCost, position.profitGoalPerAcre, position.acres, display, sales)
   const perAcre = result('ac')
   const total = result('total')
   return perAcre && total ? { perAcre: perAcre.value, total: total.value } : null

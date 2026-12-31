@@ -30,6 +30,9 @@ function list(patch: Record<string, unknown> = {}, at = '2027-02-25T18:00:00Z') 
 assert.match(list()[0]!.detail, /20,000 bu.*Mar 3, 2027.*meets/)
 assert.doesNotMatch(list({}, '2027-02-25T04:00:00Z')[0]!.detail, /Due Mar/, 'Still Wednesday on the farm')
 assert.match(list({ cash_bids: [{ ...bid, cash_price: 4.899999 }] })[0]!.detail, /4.899999.*below/)
+const novemberBid = { ...bid, id: 'november-bid', elevator: 'West elevator', cash_price: 5.25, delivery_start: '2027-11-01', delivery_end: '2027-11-30' }
+const octoberAction = list({ cash_bids: [novemberBid, bid] })[0]!
+assert.match(octoberAction.detail, /Home at \$4\.90.*October 2027 delivery/, 'The fresh October bid remains the actionable quote even when a newer quote is for November.')
 for (const patch of [{ bid_date: '2027-02-22' }, { feed_source: 'usda_mars' }, { farm_id: 'other' },
   { delivery_start: '2027-11-01', delivery_end: '2027-11-30' }, { delivery_start: null, delivery_end: null }]) {
   assert.equal(list({ cash_bids: [{ ...bid, ...patch }] })[0]!.kind, 'bid')

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { todayCashBid, todayMarketingChoices } from './todayMarketing'
+import { manualCashBidsForDelivery, todayCashBid, todayMarketingChoices } from './todayMarketing'
 import type { CashBid, GrainWorkspace, ProductionEstimate } from './grain'
 import type { BudgetCostLine, CropBudget, ProfitabilityData } from './profitability'
 
@@ -17,5 +17,13 @@ const grain = { fields: { farm: farmRow, commodities: [{ id: 'corn_yellow', name
 const choices = todayMarketingChoices(grain, profitability, 'corn_yellow-2026')
 assert.deepEqual(choices.map(choice => choice.label), ['Yellow corn 2027', 'Soybeans 2027'], 'A corn estimate without an active 2026 budget still gets the available current marketing crops.')
 assert.equal(todayCashBid(grain, choices[0]!.scope, '2027-10-30')?.id, 'past-cash', 'Use the newest dated, eligible cash price. Ignore future cash, basis-only, another commodity, and USDA feed quotes.')
+const freshOctober = { ...bid('corn_yellow', 'oct-current', '2027-10-25', 5.1), delivery_start: '2027-10-01', delivery_end: '2027-10-31' }
+const freshNovember = { ...bid('corn_yellow', 'nov-current', '2027-10-25', 5.25), delivery_start: '2027-11-01', delivery_end: '2027-11-30' }
+const staleOctober = { ...bid('corn_yellow', 'oct-old', '2027-10-20', 5.4), delivery_start: '2027-10-01', delivery_end: '2027-10-31' }
+const quoteWorkspace = { ...grain, cash_bids: [freshOctober, freshNovember, staleOctober, ...grain.cash_bids] } as GrainWorkspace
+const quotes = manualCashBidsForDelivery(quoteWorkspace, choices[0]!.scope, '2027-10-25', new Date('2027-10-25T18:00:00Z'), '2027-10')
+assert.deepEqual(quotes.map(row => [row.bid.id, row.fresh, row.matchesDelivery]), [
+  ['oct-current', true, true], ['nov-current', true, false], ['oct-old', false, true], ['past-cash', false, true],
+], 'Keep manual quote alternatives visible, match the planned month, and mark old quotes non-actionable.')
 assert.equal(todayMarketingChoices({ ...grain, fields: { ...grain.fields, farm: { ...farmRow, id: 'another-farm' } } }, profitability, 'missing').length, 0, 'Never match another farm’s budget.')
 console.log('Today marketing summary crop selection and bid regressions passed.')

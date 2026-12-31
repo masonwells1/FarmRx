@@ -15,6 +15,18 @@
 .marketing-position-note { color: var(--matte-gray); font-size: 14px; }
 .marketing-position-summary .position-bid { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
 .marketing-position-summary .position-bid input { max-width: 8rem; border: 1px solid var(--border, #c3cfc9); border-radius: 8px; background: white; padding: 8px 10px; }
+.marketing-commitment-progress { display: block; width: 100%; height: 10px; accent-color: var(--deep-green); }
+.marketing-bid-compare { border-top: 1px solid var(--hairline); }
+.marketing-bid-compare > summary { min-height: 48px; display: flex; align-items: center; gap: 5px; color: var(--deep-green); font-weight: 700; cursor: pointer; }
+.marketing-bid-compare > summary span { color: var(--matte-gray); font-size: 13px; font-weight: 500; }
+.marketing-bid-list { display: grid; gap: 10px; }
+.marketing-bid-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(150px, 0.8fr); align-items: end; gap: 8px 12px; padding: 10px 0; border-top: 1px solid var(--hairline); }
+.marketing-bid-heading { display: grid; gap: 2px; min-width: 0; }
+.marketing-bid-heading span, .marketing-bid-row p { color: var(--matte-gray); font-size: 13px; }
+.marketing-bid-row label { display: grid; gap: 4px; font-size: 13px; }
+.marketing-bid-row input { width: 100%; min-height: 48px; padding: 8px 10px; border: 1px solid var(--border, #c3cfc9); border-radius: 8px; background: white; font-size: 16px; }
+.marketing-bid-row p { grid-column: 1 / -1; margin: 0; font-variant-numeric: tabular-nums; }
+.marketing-bid-row button { min-height: 48px; justify-self: start; }
 .marketing-position-warning { font-weight: 650; }
 .sale-preview { border-top: 1px solid var(--hairline); }
 .sale-preview summary { min-height: 48px; padding: 13px 0; color: var(--deep-green); font-size: 16px; font-weight: 700; cursor: pointer; }
@@ -27,4 +39,5 @@
   .marketing-position-summary dl { gap: 4px 8px; }
   .marketing-position-summary dt { font-size: 12px; line-height: 1.2; }
   .marketing-position-summary dd { font-size: 20px; }
+  .marketing-bid-row { grid-template-columns: minmax(0, 1fr); }
 }
