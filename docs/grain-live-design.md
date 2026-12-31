@@ -147,7 +147,7 @@ The old key may remain untouched for rollback during the first release, but the 
 - Poll once on USDA business days after the EOD report is expected, recommended `4:30 PM America/Chicago`, with one retry around `7:00 PM`. This is daily cash/basis data, not an intraday futures feed; faster polling adds no honest freshness.
 - The scheduled Edge Function maps only an explicit commodity whitelist to Farm Rx commodity IDs. Unknown commodities, units, locations, or malformed/non-finite values are skipped and logged, never guessed.
 
-The service writes a private `public.cash_bids` row for each farm whose saved `market_region` matches the verified report's geography. A farm without a region receives no feed rows. The report ID, USDA row identity, bid date, location, commodity and delivery window form the observation key. The unique pair `(farm_id, feed_observation_key)` prevents duplicate history on retries. Automated feed writes do not use the browser offline queue.
+The existing [`ingest_usda_mars_observations` function](../supabase/migrations/20260915150000_gl1_usda_mars_feed.sql#L189-L199) checks `verified_at` and selects farms `where market_region = v_report.geography`. It writes a private `public.cash_bids` row for each matching farm. A farm without a region receives no feed rows. The report ID, USDA row identity, bid date, location, commodity and delivery window form the observation key. The [unique index on `(farm_id, feed_observation_key)`](../supabase/migrations/20260915150000_gl1_usda_mars_feed.sql#L120-L122) prevents duplicate history on retries. Automated feed writes do not use the browser offline queue.
 
 ### Display-only rule
 
