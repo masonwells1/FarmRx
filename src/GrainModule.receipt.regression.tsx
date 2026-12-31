@@ -543,6 +543,25 @@ const { MemoryRouter: ContractRouter } = await import('react-router')
 
 const contractContainer = document.createElement('div'); document.body.append(contractContainer); const contractRoot = createRoot(contractContainer)
 await act(async () => { contractRoot.render(createElement(ContractRouter, null, createElement(ContractHarness), createElement(ConfirmDialogHost))); await flush() })
+// A marketing preview only fills the existing sale form. It never writes until the farmer confirms Add contract.
+{
+  const reviewContainer = document.createElement('div'); document.body.append(reviewContainer); const reviewRoot = createRoot(reviewContainer)
+  let reviewWrites = 0
+  const reviewServices = { ...novemberServices, grainRepository: { ...novemberRepository, saveContract: async () => { reviewWrites += 1 } } } as unknown as GrainServices
+  try {
+    await act(async () => { reviewRoot.render(createElement(ContractRouter, null, createElement(ContractEntry, {
+      workspace: novemberWorkspace,
+      scope: { farm_id: fields.farm.id, crop_year: estimate.crop_year, commodity_id: estimate.commodity_id, operating_entity_id: null, enterprise_label: null },
+      services: reviewServices, saleLimit: null, saleReview: { bushels: 12_500, cashPrice: 4.75, buyer: 'County elevator', deliveryStart: '2026-11-01', deliveryEnd: '2026-11-30' },
+      onReceipt: () => {}, onSaved: async () => {},
+    }))); await flush() })
+    assert((control(reviewContainer, 'Buyer') as HTMLInputElement).value === 'County elevator' && (control(reviewContainer, 'Bushels') as HTMLInputElement).value === '12500' &&
+      (control(reviewContainer, 'Cash $/bu') as HTMLInputElement).value === '4.75' && (control(reviewContainer, 'Start') as HTMLInputElement).value === '2026-11-01' &&
+      (control(reviewContainer, 'End') as HTMLInputElement).value === '2026-11-30' && reviewContainer.textContent?.includes('Nothing is recorded until you save this contract.'),
+      'A proposed sale must prefill the existing editable form and plainly require the farmer to save.')
+    assert(reviewWrites === 0, 'Opening a proposed sale must not write a contract.')
+  } finally { await act(async () => reviewRoot.unmount()); reviewContainer.remove() }
+}
 // Grain usability (s1b): the form names the crop it saves to, takes quarter cents, and gives the basis box a keyboard with a minus key.
 assert(contractContainer.querySelector('.contract-entry-scope')?.textContent === `New sale for ${estimate.crop_year} Yellow Corn — whole farm`, `C6: Add contract must name the crop and year it saves to. ${contractContainer.querySelector('.contract-entry-scope')?.textContent}`)
 assert(control(contractContainer, 'Cash $/bu').getAttribute('step') === 'any', 'C0: the contract price box must take quarter cents.')

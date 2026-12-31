@@ -75,7 +75,7 @@ export function remainingMarketingCapacity(guaranteedBushels: number, contracted
   return Math.max(0, guaranteedBushels - contractedBushels - pendingOfferBushels)
 }
 
-export function saleLimitWarning(saleLimit: number | null, contractedBushels: number, pendingBushelsBeforeProposal: number, proposedBushels: number, action: 'save' | 'record'): string | null {
+export function saleLimitWarning(saleLimit: number | null, contractedBushels: number, pendingBushelsBeforeProposal: number, proposedBushels: number, action: 'save' | 'record', limitLabel = 'sale limit'): string | null {
   if (saleLimit === null || !Number.isFinite(proposedBushels) || contractedBushels + pendingBushelsBeforeProposal + proposedBushels <= saleLimit) return null
-  return `This would put contracts and pending offers above your ${Math.round(saleLimit).toLocaleString('en-US')} bu sale limit. You can still ${action} it if that is intentional.`
+  return `This would put direct sales, contracts and pending offers above your ${Math.round(saleLimit).toLocaleString('en-US')} bu ${limitLabel}. You can still ${action} it if that is intentional.`
 }

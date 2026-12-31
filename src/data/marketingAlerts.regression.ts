@@ -49,7 +49,7 @@ assert(calculateGrainPosition(10_000, [], -0.20, 5.50).plannedRevenue === 55_000
 const scopedOffer: FirmOffer = { id: uid(50), ...scope, buyer: 'Local elevator', offer_type: 'cash', bushels: 200, price: 4.8, basis: null, contract_month: null, expires_on: null, delivery_location: null, notes: null, status: 'open', filled_contract_id: null, created_at: stamp, updated_at: stamp }
 const workspaceWithOffer: GrainWorkspace = { ...workspace, firm_offers: [scopedOffer] }
 const saleLimits = { [scopeKey(scopeOf(workspaceWithOffer.firm_offers[0]))]: 1_000, [scopeKey({ ...scope, commodity_id: 'soybeans' })]: 90 }
-assert(saleLimitWarning(saleLimitForScope(saleLimits, scopeOf(workspaceWithOffer.firm_offers[0])), 800, 100, 200, 'save') === 'This would put contracts and pending offers above your 1,000 bu sale limit. You can still save it if that is intentional.', 'P0-08: the UI scope helper must resolve the keyed sale limit through scopeOf(offer).')
+assert(saleLimitWarning(saleLimitForScope(saleLimits, scopeOf(workspaceWithOffer.firm_offers[0])), 800, 100, 200, 'save') === 'This would put direct sales, contracts and pending offers above your 1,000 bu sale limit. You can still save it if that is intentional.', 'P0-08: the UI scope helper must resolve the keyed sale limit through scopeOf(offer).')
 assert(saleLimitWarning(saleLimitForScope(saleLimits, { ...scope, commodity_id: 'wheat' }), 10_000, 10_000, 10_000, 'record') === null, 'P0-08: a scope without a limit must show the set-your-own-limit state, not another crop limit.')
 assert(remainingMarketingCapacity(1_600, 1_500, 200) === 0, 'P0-09: remaining insurance capacity must clamp at zero at runtime.')
 // P0-10: a saved 90% legacy insurance row or matching budget blocks Grain instead of falling back.
