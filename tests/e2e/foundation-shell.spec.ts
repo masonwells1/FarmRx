@@ -3334,12 +3334,23 @@ test('Bins & basis shows the latest Illinois USDA bids separately from farm bids
     crop_assignments: [],
     cash_bids: [...rows.cash_bids!, spot,
       { ...spot, id: '00000000-0000-4000-8000-000000000092', delivery_start: '2027-01-01', delivery_end: '2027-01-01', basis: -0.03, cash_price: 4.3, notes: '[USDA MARS 3192 · Illinois] basis range -0.3 to 0.24' },
-      { ...spot, id: '00000000-0000-4000-8000-000000000093', bid_date: '2026-12-29' }],
-    usda_market_reports: [{ report_id: '3192', name: 'Illinois Grain Bids', geography: 'IL', geography_label: 'Illinois', verified_at: now, verification_note: null, created_at: now, updated_at: now }],
+      { ...spot, id: '00000000-0000-4000-8000-000000000093', bid_date: '2026-12-29' },
+      { ...spot, id: '00000000-0000-4000-8000-000000000094', bid_date: '2026-12-29', feed_report_id: '9999', notes: '[USDA MARS 9999 · Illinois]', elevator: 'Test River Terminal' }],
+    usda_market_reports: [
+      { report_id: '3192', name: 'Illinois Grain Bids', geography: 'IL', geography_label: 'Illinois', verified_at: now, verification_note: null, created_at: now, updated_at: now },
+      { report_id: '9999', name: 'Test Illinois Terminals', geography: 'IL', geography_label: 'Illinois', verified_at: now, verification_note: null, created_at: now, updated_at: now },
+    ],
   })
   farmRegions[farm.id] = 'IL'
   await page.goto('/grain/storage')
-  const panel = page.locator('.basis-usda')
+  const panels = page.locator('.basis-usda')
+  await expect(panels).toHaveCount(2)
+  const terminal = panels.filter({ hasText: '9999' })
+  await expect(terminal.locator('time')).toHaveAttribute('datetime', '2026-12-29')
+  await terminal.locator('summary').click()
+  await expect(terminal.getByRole('listitem')).toContainText('Test River Terminal')
+  const panel = panels.filter({ hasText: '3192' })
+  await expect(panel.locator('time')).toHaveAttribute('datetime', '2026-12-30')
   await expect(page.locator('.basis-entry select')).toHaveValue('corn_non_gmo')
   await panel.getByText(/USDA bids for Corn/).click()
   await expect(panel.getByRole('listitem')).toHaveCount(2)
