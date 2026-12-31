@@ -23,6 +23,7 @@ import { GrainSettlements } from "./GrainSettlements";
 import { cashBidEligibleForCropYear } from "./data/marketingYear";
 import { MarketingPlanBuilder } from "./components/MarketingPlanBuilder";
 import { directSaleBushels, settlementSummary } from "./data/settlementSummary";
+import { withElevatorCost, type ElevatorCost } from "./data/elevatorCosts";
 import { lenderReportCsv, marketingCalendar, marketingPlanRows, replaceCalendarYearTargets, targetForMarketingMonth } from "./data/grainMarketingPlan";
 // `base` is the row the editing session started from (the version the commit sends, so a row changed elsewhere conflicts);
 // `sent` is the last value this browser saved for the scope, kept so a replayed row of this browser's own is recognised.
@@ -1319,6 +1320,10 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
               onToggleSeason={() => setOpenReport(openReport === "season" ? null : "season")}
               recordedBidId={view?.estimateId === selectedEstimate.id ? view.bidId : undefined}
               saleLimit={saleLimits[scopeKey(selectedScope)] ?? null}
+              onCostSaved={(saved: ElevatorCost) => {
+                if (workspaceRef.current?.fields.farm.id === saved.farm_id) workspaceRef.current = withElevatorCost(workspaceRef.current, saved);
+                setWorkspace(current => current?.fields.farm.id === saved.farm_id ? withElevatorCost(current, saved) : current);
+              }}
               onChecksSaved={(saved, added) => setWorkspace(current => {
                 if (!current || current.fields.farm.id !== saved.farm_id) return current;
                 const otherCrops = (current.marketing_plan_settings ?? []).filter(row => !sameScope(row, saved));

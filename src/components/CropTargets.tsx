@@ -9,6 +9,7 @@ import { sameScope, type ProductionEstimate, type GrainWorkspace } from '../data
 import { calculateCurrentMarketingPosition, type CurrentMarketingPosition } from '../data/currentMarketingPosition'
 import { inputAmount } from '../data/decimal'
 import { MarketingPositionSummary } from './MarketingPositionSummary'
+import { withElevatorCost, type ElevatorCost } from '../data/elevatorCosts'
 import { marketingBudget, missingMarketingCosts } from '../data/marketingBudget'
 import type { BudgetCostLine, CropBudget, ProfitabilityWorkspace } from '../data/profitability'
 import { breakevenCellKeys } from '../data/profitabilityCalculations'
@@ -60,7 +61,9 @@ function usePricedCrop(budget: CropBudget, costLines: BudgetCostLine[], enabled:
     void load().then(value => { if (current) setResult(value) }).catch(() => { if (current) setResult('Grain unavailable. Reopen this chart to retry.') })
     return () => { current = false }
   }, [enabled, profile, costLines, budget])
-  return result
+  const acceptElevatorCost = (saved: ElevatorCost) => setResult(current => typeof current === 'string' || current.grain.fields.farm.id !== saved.farm_id
+    ? current : { ...current, grain: withElevatorCost(current.grain, saved) })
+  return { result, acceptElevatorCost }
 }
 
 export function CropTargets({ workspace, budget, lines, acres, prices, yields, guarantee, onSave, children }: Props) {
@@ -76,7 +79,7 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
   const active = workspace.budgets.find(b => b.marketing_active && sameScope(b, budget))
   const selected = marketingBudget(workspace, budget)?.id === budget.id
   const canSeeGrain = profile.farmId === budget.farm_id && canAccessFarmModule(profile,'grain')
-  const position = usePricedCrop(budget, workspace.cost_lines, selected && canSeeGrain && (budget.marketing_active === true || chosenView === 'sales'))
+  const { result: position, acceptElevatorCost } = usePricedCrop(budget, workspace.cost_lines, selected && canSeeGrain && (budget.marketing_active === true || chosenView === 'sales'))
   const includeSales = selected && canSeeGrain && typeof position !== 'string' && (position.committed > 0 || position.actual || position.bushels !== position.acres * budget.expected_yield_per_acre)
   const view = chosenView ?? (includeSales ? 'sales' : 'price')
   const cost = productionCost(lines)
@@ -144,7 +147,7 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
         <p>{show(cost)}/ac at {amount.format(expected)} bu/ac · {edit}</p></div>
     </div>
     {saved && selected && canSeeGrain && (typeof position === 'string'
-      ? <p role="status">{position}</p> : <MarketingPositionSummary key={position.estimate.id} estimate={position.estimate} position={position.summary} workspace={position.grain} />)}
+      ? <p role="status">{position}</p> : <MarketingPositionSummary repository={grainServices.grainRepository} key={position.estimate.id} estimate={position.estimate} position={position.summary} workspace={position.grain} onCostSaved={acceptElevatorCost} />)}
     <div className="target-inputs">
       <label>Profit goal ($/ac)<input inputMode="decimal" value={goalText} disabled={saving} onChange={e => setGoal(e.target.value)} /></label>
       <label>Extra hauling &amp; fees ($/bu)<input inputMode="decimal" value={deliveryText} disabled={saving} onChange={e => { setDelivery(e.target.value); pick(null) }} /></label>
