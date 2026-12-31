@@ -25,5 +25,8 @@ const quotes = manualCashBidsForDelivery(quoteWorkspace, choices[0]!.scope, '202
 assert.deepEqual(quotes.map(row => [row.bid.id, row.fresh, row.matchesDelivery]), [
   ['oct-current', true, true], ['nov-current', true, false], ['oct-old', false, true], ['past-cash', false, true],
 ], 'Keep manual quote alternatives visible, match the planned month, and mark old quotes non-actionable.')
+const longWindow = { ...freshOctober, delivery_start: '2027-09-01', delivery_end: '2027-11-30' }
+assert.equal(manualCashBidsForDelivery({ ...grain, cash_bids: [longWindow] }, choices[0]!.scope,
+  '2027-10-25', new Date('2027-10-25T18:00:00Z'), '2027-10')[0]?.deliveryMonth, '2027-10', 'Show the matching month within the window.')
 assert.equal(todayMarketingChoices({ ...grain, fields: { ...grain.fields, farm: { ...farmRow, id: 'another-farm' } } }, profitability, 'missing').length, 0, 'Never match another farm’s budget.')
 console.log('Today marketing summary crop selection and bid regressions passed.')

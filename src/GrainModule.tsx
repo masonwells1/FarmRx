@@ -93,7 +93,7 @@ import {
 import { fillFirmOfferFallback, firmOfferContractId } from "./data/firmOfferFill";
 import { bidDate, latestAlertEligibleCashBid, marketedPercentLabel, validateAlertEmails, validateMarketingAlertRule } from "./data/marketingAlerts";
 import { marketingLimits } from "./data/weeklyMarketing";
-import { takeGrainSaleReviewDraft, type GrainSaleReviewDraft } from "./data/grainSaleReviewDraft";
+import { takeGrainSaleReviewDraft, type GrainSaleReviewDraft, type GrainSaleReviewIntent } from "./data/grainSaleReviewDraft";
 
 const money = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -487,12 +487,12 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
   const view = location.state?.kind === "grain-view" ? location.state : null;
   const saleReviewIntent = location.pathname === "/grain/contracts" && location.state?.kind === "grain-sale-review" &&
     typeof location.state.draftKey === "string" && typeof location.state.estimateId === "string" && Number.isInteger(location.state.year)
-    ? location.state as { kind: "grain-sale-review"; draftKey: string; estimateId: string; year: number }
+    ? location.state as GrainSaleReviewIntent
     : null;
   const [leftBudget, setLeftBudget] = useState<string | null>(null);
   const budgetPlanId = leftBudget !== location.key && location.pathname === "/grain/plan" && location.state?.kind === "budget-plan" && typeof location.state.budgetId === "string" ? location.state.budgetId : null;
   const [selectedEstimateId, setSelectedEstimateId] = useState<string>(() => typeof view?.estimateId === "string" ? view.estimateId : saleReviewIntent?.estimateId ?? "");
-  const [saleReviewDraft, setSaleReviewDraft] = useState<GrainSaleReviewDraft | null>(null);
+  const [saleReviewDraft, setSaleReviewDraft] = useState<(GrainSaleReviewDraft & { draftKey: string }) | null>(null);
   const consumedSaleReviewLocationKey = useRef<string | null>(null);
   const [loadedBudget, setLoadedBudget] = useState<CropBudget | null>(null);
   const budgetPlanBudget = loadedBudget?.id === budgetPlanId ? loadedBudget : null;
@@ -604,7 +604,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
     const draft = estimate && estimate.crop_year === saleReviewIntent.year
       ? takeGrainSaleReviewDraft(saleReviewIntent.draftKey, currentViewerId, scopeOf(estimate), estimate.id)
       : null;
-    setSaleReviewDraft(draft);
+    setSaleReviewDraft(draft ? { ...draft, draftKey: saleReviewIntent.draftKey } : null);
   }, [currentViewerId, location.key, saleReviewIntent, workspace]);
   // Whether this member may write the farm's grain settings. Read through a ref inside refresh, which older closures (the sync-status
   // subscription) keep calling, so a change of access is always seen.
@@ -920,7 +920,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
       : workspace.production_estimates.find(
       (estimate) => estimate.id === selectedEstimateId,
     ) ?? (lineEstimateId ? workspace.production_estimates.find((estimate) => estimate.id === lineEstimateId) : undefined) ?? deliveryDefaultEstimate(workspace.production_estimates);
-  const activeSaleReviewDraft = saleReviewDraft && selectedEstimate && saleReviewDraft.userId === currentViewerId &&
+  const activeSaleReviewDraft = saleReviewDraft && saleReviewDraft.draftKey === saleReviewIntent?.draftKey && selectedEstimate && saleReviewDraft.userId === currentViewerId &&
     saleReviewDraft.farmId === workspace.fields.farm.id && saleReviewDraft.estimateId === selectedEstimate.id && location.pathname === "/grain/contracts"
     ? saleReviewDraft
     : null;
@@ -1460,7 +1460,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
             // contract under the wrong scope: React reused this form across a scope change, so a draft
             // typed for 2026 kept its delivery window while the save spread the newly chosen 2027 scope.
             // Keying by the scope remounts the form, so a draft never outlives the crop year it was for.
-            key={`${scopeKey(selectedScope)}:${activeSaleReviewDraft?.estimateId ?? "manual"}`}
+            key={`${scopeKey(selectedScope)}:${activeSaleReviewDraft?.draftKey ?? "manual"}`}
             workspace={workspace}
             scope={selectedScope}
             services={services}
@@ -4295,7 +4295,7 @@ export function ContractEntry({
     <form className="contract-entry" onSubmit={(event) => void submit(event)}>
       {/* The crop and year picker sits above this form, so the form names where the sale goes. */}
       {!initialOffer && <p className="contract-entry-scope">New sale for <strong>{scopeLabel(workspace, scope)}</strong></p>}
-      {saleReview && !initialOffer && <p className="panel-note" role="status">Check the buyer, price and delivery dates. Only add this contract if you made the sale.</p>}
+      {saleReview && !initialOffer && <p className="panel-note" role="status">Check the buyer, price and delivery dates. Nothing is recorded until you save this contract.</p>}
       <label>
         <span>Buyer</span>
         <input

@@ -52,14 +52,14 @@ export function MarketingPositionSummary({ estimate, position, limits, bidOption
     {mismatch && <p className="marketing-position-warning">Budget yield is {whole.format(position.budgetYieldPerAcre)} bu/ac. Grain currently uses {whole.format(position.estimatedYieldPerAcre)} bu/ac. The remaining targets use current production.</p>}
     {(mismatch || position.pricedBushels > 0) && <p className="marketing-position-note">Budget goal bid at {whole.format(position.budgetYieldPerAcre)} bu/ac · {dollarsPerBu(position.budgetGoalBid)}</p>}
     {position.shortfallBushels > 0 && <p role="alert">Commitments are {whole.format(position.shortfallBushels)} bu over production. Review the sales before using these prices.</p>}
-    {trial === null && selected && position.unpricedBushels > 0 && <p className="marketing-position-note">{selected.bid.elevator} · {formatFarmDate(selected.bid.bid_date)} · {selected.deliveryMonth} delivery{selectedHaul !== null && ` · ${moneyPerBu((selected.bid.cash_price ?? 0) - selectedHaul)} net`}</p>}
+    {trial === null && selected && position.unpricedBushels > 0 && <p className="marketing-position-note">{selected.bid.elevator} · {formatFarmDate(selected.bid.bid_date)} · {monthName(selected.deliveryMonth)} delivery{selectedHaul !== null && ` · ${moneyPerBu((selected.bid.cash_price ?? 0) - selectedHaul)} net`}</p>}
     {!position.shortfallBushels && position.projectedProfitPerAcre !== null && position.projectedProfitTotal !== null && <>
       {position.unpricedBushels > 0 && <label className="position-bid">Local bid for unpriced grain ($/bu)
         <input inputMode="decimal" value={bidText} placeholder={String(position.budgetBid)}
           onChange={e => setTrial(e.target.value)} />
       </label>}
       {position.unpricedBushels > 0 && bidOptions.length > 0 && <details className="marketing-bid-compare">
-        <summary>Compare bids <span>{selected ? ` · ${selected.bid.elevator} selected` : ' · choose a delivery month'}</span></summary>
+        <summary>Compare bids <span>{trial === null && selected ? ` · ${selected.bid.elevator} selected` : ' · choose a delivery month'}</span></summary>
         <div className="marketing-bid-list">{bidOptions.map(option => {
           const haulText = hauling[option.bid.id] ?? String(position.deliveryCostPerBushel)
           const haul = inputAmount(haulText, 6, 999999.999999)
@@ -85,13 +85,13 @@ export function MarketingPositionSummary({ estimate, position, limits, bidOption
           {' · '}<strong>{money.format(example?.perAcre ?? position.projectedProfitPerAcre)}/ac ({money.format(example?.total ?? position.projectedProfitTotal)} total)</strong>.
           {' '}Includes priced sales, fees and settlement deductions.
         </p>}
-      {position.unpricedBushels > 0 && <SalePreview estimate={estimate} position={position} limits={limits} selectedQuote={trial === null && selected && selectedHaul !== null ? { bid: selected.bid, haulingPerBushel: selectedHaul } : null}
+      {position.unpricedBushels > 0 && <SalePreview estimate={estimate} position={position} limits={limits} selectedQuote={trial === null && selected && selectedHaul !== null ? { bid: selected.bid, haulingPerBushel: selectedHaul, deliveryMonth: selected.deliveryMonth } : null}
         defaultBid={trial ?? (selectedHaul === null ? '' : String(selected?.bid.cash_price ?? ''))} />}
     </>}
   </aside>
 }
 
-function SalePreview({ estimate, position, limits, defaultBid, selectedQuote }: SaleProps & { defaultBid: string; selectedQuote: { bid: CashBid; haulingPerBushel: number } | null }) {
+function SalePreview({ estimate, position, limits, defaultBid, selectedQuote }: SaleProps & { defaultBid: string; selectedQuote: { bid: CashBid; haulingPerBushel: number; deliveryMonth: string } | null }) {
   const navigate = useNavigate()
   const profile = useOptionalFarmAccess()?.profile
   const [quantity, setQuantity] = useState('')
@@ -119,7 +119,7 @@ function SalePreview({ estimate, position, limits, defaultBid, selectedQuote }: 
     <summary>What if I sell?</summary>
     <p>{bu(available)} available for a new sale.{pending > 0 && ' ' + bu(pending) + ' reserved for open offers.'} This estimate records no sale.</p>
     {available > 0 && <>
-      {offer === null && selectedQuote && <p>Starting with {selectedQuote.bid.elevator} · {monthName(selectedQuote.bid.delivery_start?.slice(0, 7) ?? selectedQuote.bid.bid_date.slice(0, 7))} delivery · {formatFarmDate(selectedQuote.bid.bid_date)}. Net after entered hauling and fees: {moneyPerBu((selectedQuote.bid.cash_price ?? 0) - selectedQuote.haulingPerBushel)}.</p>}
+      {offer === null && selectedQuote && <p>Starting with {selectedQuote.bid.elevator} · {monthName(selectedQuote.deliveryMonth)} delivery · {formatFarmDate(selectedQuote.bid.bid_date)}. Net after entered hauling and fees: {moneyPerBu((selectedQuote.bid.cash_price ?? 0) - selectedQuote.haulingPerBushel)}.</p>}
       <div className="sale-inputs">
         <label>Bushels to sell<input inputMode="decimal" value={quantity} onChange={e => setQuantity(e.target.value)} /></label>
         <label>Sale bid ($/bu)<input inputMode="decimal" value={offer ?? defaultBid} onChange={e => setOffer(e.target.value)} /></label>

@@ -456,7 +456,7 @@ export function MarketingPlanBuilder({
               Confirmed settlement due by deadline: {cashForecast.confirmedDueCents === null ? 'unavailable' : money.format(cashForecast.confirmedDueCents / 100)}.</p>
             {cashForecast.overdueCents != null && cashForecast.overdueCents > 0 && <p>Past-due settlement balance: {money.format(cashForecast.overdueCents / 100)}. Excluded from cash coverage.</p>}
             {cashForecast.uncoveredCents !== null && cashForecast.uncoveredCents > 0 && <p>
-              {money.format(cashForecast.uncoveredCents / 100)} still uncovered.
+              {money.format(cashForecast.uncoveredCents / 100)} still needed.
               {cashBushelsAtBudget !== null && position && <> At the budget net price of {money.format(position.expectedBudgetPrice)}/bu, that would take about {whole.format(cashBushelsAtBudget)} additional bushels.
                 {availableCashBushels !== null && availableCashBushels < cashBushelsAtBudget && ` Only ${whole.format(availableCashBushels)} bu are uncommitted after open offers, so this estimate cannot cover the gap.`}
                 {' '}This estimate uses the budget price.</>}

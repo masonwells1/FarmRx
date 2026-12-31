@@ -2216,7 +2216,7 @@ test('2027 corn follows current production, preserves bids and separates pricing
   await plan.getByText('Storage, cash and delivery dates').click()
   await expect(payment).toHaveValue('2027-11-01')
   await expect(plan).toContainText('Estimated target proceeds: $95,000.00')
-  await expect(plan).toContainText('$185,000.00 still uncovered')
+  await expect(plan).toContainText('$185,000.00 still needed')
   await expect(plan).toContainText('40,218 additional bushels')
   await cutoff.fill('2027-06-30')
   await add.click()
@@ -5114,6 +5114,11 @@ test('Review sale carries the chosen October bid to one editable contract and ch
     { ...quote, id: '00000000-0000-4000-8000-000000007313', elevator: 'River', bid_date: '2026-07-15', cash_price: 5.25, delivery_start: '2027-11-01', delivery_end: '2027-11-30' },
     { ...quote, id: '00000000-0000-4000-8000-000000007314', elevator: 'Old bid', bid_date: '2026-07-01', cash_price: 6, delivery_start: '2027-10-01', delivery_end: '2027-10-31' })
   await page.route('**/rest/v1/grain_contracts*', async route => {
+    const query = new URL(route.request().url()).searchParams
+    const id = query.get('id')
+    if (route.request().method() === 'GET' && id && query.get('farm_id') === 'eq.' + farmA) {
+      return fulfillJson(route, contracts.filter(row => id === 'eq.' + row.id))
+    }
     if (route.request().method() !== 'POST') return route.fallback()
     const row = { ...route.request().postDataJSON(), created_at: now, updated_at: now }
     contracts.push(row)
@@ -5141,13 +5146,22 @@ test('Review sale carries the chosen October bid to one editable contract and ch
   await sale.getByLabel('Bushels to sell').fill('20000')
   await expect(sale.getByLabel('Sale bid')).toHaveValue('5.25')
   await expect(sale).toContainText('$4,200.00 total')
+  await sale.getByRole('button', { name: 'Review sale' }).click()
+  const form = page.locator('form.contract-entry')
+  await expect(form.getByLabel('Buyer')).toHaveValue('River')
+  await expect(form.getByLabel('Cash $/bu')).toHaveValue('5.25')
+  await expect(form.getByLabel('Start', { exact: true })).toHaveValue('2027-11-01')
+  expect(contracts).toHaveLength(1)
+  await page.goBack()
+  await compare.locator('summary').click()
   await row('Town').getByRole('button').click()
+  await sale.locator('summary').click()
+  await sale.getByLabel('Bushels to sell').fill('20000')
   await expect(sale.getByLabel('Sale bid')).toHaveValue('5.1')
   await expect(sale).toContainText('$5,000.00 total')
   await sale.getByLabel('Bushels to sell').fill('50000')
   await expect(sale).toContainText('80,000 bu preharvest limit')
   await sale.getByRole('button', { name: 'Review sale' }).click()
-  const form = page.locator('form.contract-entry')
   await expect(form.getByLabel('Buyer')).toHaveValue('Town')
   const amount = form.getByRole('spinbutton', { name: 'Bushels', exact: true })
   await expect(amount).toHaveValue('50000')
