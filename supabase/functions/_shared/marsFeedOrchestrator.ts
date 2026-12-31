@@ -34,7 +34,7 @@ export interface MarsFeedRunRecord {
 
 export interface MarsFeedDatabase {
   listVerifiedReports(signal: AbortSignal): Promise<MarsFeedReport[]>
-  /** The `report_date` of every `ok` run recorded for this report on this market day (null when the report carried no date). */
+  /** The `report_date` of every `ok` run with accepted bids recorded for this report on this market day (null when the report carried no date). */
   successfulRunReportDates(reportId: string, marketDate: string, signal: AbortSignal): Promise<Array<string | null>>
   beginRun(input: { reportId: string; marketDate: string }, signal: AbortSignal): Promise<string>
   finishRun(record: MarsFeedRunRecord, signal: AbortSignal): Promise<void>
@@ -45,7 +45,7 @@ export interface MarsFeedDependencies {
   now: () => Date
   timeZone?: string
   database: MarsFeedDatabase
-  fetchReport: (reportId: string, signal: AbortSignal) => Promise<unknown>
+  fetchReport: (reportId: string, signal: AbortSignal, marketDate: string) => Promise<unknown>
   log?: (entry: Record<string, unknown>) => void
   runDeadlineMs?: number
   fetchDeadlineMs?: number
@@ -84,6 +84,12 @@ const count = (value: unknown, key: string) => {
   return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? Math.trunc(raw) : 0
 }
 const field = (value: unknown, key: string) => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>)[key] : undefined)
+
+// Old runs predate validObservations. Only writes or unchanged bids prove they succeeded.
+export function hasAcceptedMarsBids(run: unknown) {
+  return count(run, 'written_rows') > 0 || count(run, 'unchanged_rows') > 0 || count(field(run, 'detail'), 'validObservations') > 0
+}
+
 const failureName = (error: unknown) => (error instanceof Error && error.name ? error.name : 'Error')
 /** Error text is kept short and never echoes a header or URL, where a credential could sit. */
 const failureMessage = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/https?:\/\/\S+/g, '[url]').replace(/basic\s+\S+/gi, '[auth]').slice(0, 300)
@@ -137,17 +143,18 @@ export async function runMarsFeed(dependencies: MarsFeedDependencies): Promise<M
       let runId: string | null = null
       try {
         runId = await dependencies.database.beginRun({ reportId: report.report_id, marketDate }, signal)
-        const body = await withDeadline((fetchSignal) => dependencies.fetchReport(report.report_id, fetchSignal), signal, fetchDeadlineMs)
-        const parsed = parseMarsReport(body, { reportId: report.report_id })
-        if (parsed.shape === 'unrecognized') {
-          const record: MarsFeedRunRecord = { runId, status: 'failed', reportDate: null, fetchedRows: 0, writtenRows: 0, unchangedRows: 0, skippedRows: 0, farmsWritten: 0, detail: { reason: 'unrecognized_shape' } }
-          await dependencies.database.finishRun(record, signal)
-          result.reports.push({ reportId: report.report_id, status: 'failed', reason: 'unrecognized_shape', reportDate: null, fetchedRows: 0, validObservations: 0, writtenRows: 0, unchangedRows: 0, skippedRows: 0, farmsEligible: 0, columns: [] })
+        const body = await withDeadline((fetchSignal) => dependencies.fetchReport(report.report_id, fetchSignal, marketDate), signal, fetchDeadlineMs)
+        const parsed = parseMarsReport(body, { reportId: report.report_id, marketDate })
+        const skipReasons: Record<string, number> = {}
+        for (const skip of parsed.skipped) skipReasons[skip.reason] = (skipReasons[skip.reason] ?? 0) + 1
+        if (!parsed.observations.length) {
+          const reason = parsed.shape === 'unrecognized' ? 'unrecognized_shape' : 'no_valid_bids'
+          const counts = { reportDate: parsed.reportDate, fetchedRows: parsed.rowCount, writtenRows: 0, unchangedRows: 0, skippedRows: parsed.skipped.length }
+          await dependencies.database.finishRun({ runId, status: 'failed', ...counts, farmsWritten: 0, detail: { reason, columns: parsed.columns, skipReasons } }, signal)
+          result.reports.push({ reportId: report.report_id, status: 'failed', reason, ...counts, validObservations: 0, farmsEligible: 0, columns: parsed.columns })
           result.failed += 1
           continue
         }
-        const skipReasons: Record<string, number> = {}
-        for (const skip of parsed.skipped) skipReasons[skip.reason] = (skipReasons[skip.reason] ?? 0) + 1
 
         const ingested = await dependencies.database.ingest({ reportId: report.report_id, runId, observations: parsed.observations }, signal)
         const ingestStatus = field(ingested, 'status')
@@ -165,10 +172,12 @@ export async function runMarsFeed(dependencies: MarsFeedDependencies): Promise<M
         const farmsEligible = count(ingested, 'farms_eligible')
         const validObservations = count(ingested, 'valid_observations')
         const skippedRows = parsed.skipped.length + ingestSkipped
-        const farmsWritten = validObservations > 0 ? farmsEligible : 0
-        await dependencies.database.finishRun({ runId, status: 'ok', reportDate: parsed.reportDate, fetchedRows: parsed.rowCount, writtenRows, unchangedRows, skippedRows, farmsWritten, detail: { columns: parsed.columns, skipReasons, ingestSkips: field(ingested, 'skips') ?? [] } }, signal)
-        result.reports.push({ reportId: report.report_id, status: 'ok', reason: null, reportDate: parsed.reportDate, fetchedRows: parsed.rowCount, validObservations, writtenRows, unchangedRows, skippedRows, farmsEligible, columns: parsed.columns })
-        result.ok += 1
+        const status = validObservations > 0 ? 'ok' : 'failed'
+        const reason = status === 'failed' ? 'no_accepted_bids' : null
+        const counts = { reportDate: parsed.reportDate, fetchedRows: parsed.rowCount, writtenRows, unchangedRows, skippedRows }
+        await dependencies.database.finishRun({ runId, status, ...counts, farmsWritten: writtenRows ? farmsEligible : 0, detail: { reason, validObservations, columns: parsed.columns, skipReasons, ingestSkips: field(ingested, 'skips') ?? [] } }, signal)
+        result.reports.push({ reportId: report.report_id, status, reason, ...counts, validObservations, farmsEligible, columns: parsed.columns })
+        result[status] += 1
       } catch (error) {
         const timedOut = signal.aborted
         if (timedOut) result.timedOut = true

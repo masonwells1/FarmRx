@@ -1,14 +1,12 @@
 import { createClient } from 'jsr:@supabase/supabase-js@2'
-import { marsFeedRunHasFailures, runMarsFeed, type MarsFeedReport, type MarsFeedRunRecord } from '../_shared/marsFeedOrchestrator.ts'
-import type { MarsObservation } from '../_shared/marsFeedLogic.ts'
+import { hasAcceptedMarsBids, marsFeedRunHasFailures, runMarsFeed, type MarsFeedReport, type MarsFeedRunRecord } from '../_shared/marsFeedOrchestrator.ts'
+import { marsReportUrl, type MarsObservation } from '../_shared/marsFeedLogic.ts'
 
 // GL-1: the scheduled USDA MARS basis feed. Invoked by the GitHub Actions cron with the
 // scheduler secret, exactly like scheduled-alert-sweep. Reads the verified report mapping,
 // fetches each report with the MARS API key (HTTP Basic, key as the user name), parses it,
 // and hands the observations to the service-only database fan-out. The key never leaves
 // this process: it is not logged, not returned, and not written to the run log.
-
-const MARS_REPORT_BASE = 'https://marsapi.ams.usda.gov/services/v1.2/reports/'
 
 const json = (status: number, body: Record<string, unknown>) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
 function sameSecret(left: string, right: string) { if (left.length !== right.length) return false; let result = 0; for (let i = 0; i < left.length; i++) result |= left.charCodeAt(i) ^ right.charCodeAt(i); return result === 0 }
@@ -36,9 +34,9 @@ Deno.serve(async (request) => {
           return (data ?? []) as MarsFeedReport[]
         },
         async successfulRunReportDates(reportId, marketDate, signal) {
-          const { data, error } = await admin.from('usda_market_report_runs').select('report_date').eq('report_id', reportId).eq('market_date', marketDate).eq('status', 'ok').abortSignal(signal)
+          const { data, error } = await admin.from('usda_market_report_runs').select('report_date,written_rows,unchanged_rows,detail').eq('report_id', reportId).eq('market_date', marketDate).eq('status', 'ok').abortSignal(signal)
           if (error) throw error
-          return ((data ?? []) as Array<{ report_date: string | null }>).map((row) => (typeof row.report_date === 'string' ? row.report_date : null))
+          return (data ?? []).filter(hasAcceptedMarsBids).map(row => row.report_date)
         },
         async beginRun(input, signal) {
           const { data, error } = await admin.from('usda_market_report_runs').insert({ report_id: input.reportId, market_date: input.marketDate, status: 'started' }).select('id').abortSignal(signal).single()
@@ -65,9 +63,8 @@ Deno.serve(async (request) => {
           return data
         },
       },
-      async fetchReport(reportId, signal) {
-        if (!/^[0-9]{3,6}$/.test(reportId)) throw new Error('report id is malformed')
-        const response = await fetch(`${MARS_REPORT_BASE}${reportId}`, { headers: { authorization, accept: 'application/json' }, signal })
+      async fetchReport(reportId, signal, marketDate) {
+        const response = await fetch(marsReportUrl(reportId, marketDate), { headers: { authorization, accept: 'application/json' }, signal })
         if (!response.ok) throw new Error(`feed provider returned ${response.status}`)
         return await response.json() as unknown
       },

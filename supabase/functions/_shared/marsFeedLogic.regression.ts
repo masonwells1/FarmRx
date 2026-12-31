@@ -1,4 +1,4 @@
-import { MARS_COMMODITY_MAP, fnv1a64Hex, marketDateFor, marsDate, parseMarsReport } from './marsFeedLogic'
+import { MARS_COMMODITY_MAP, fnv1a64Hex, marketDateFor, marsDate, marsReportUrl, parseMarsReport } from './marsFeedLogic'
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message)
@@ -43,6 +43,8 @@ assert(reasons({ commodity: 'Oats' }).join() === 'commodity_not_whitelisted', 'A
 assert(reasons({ commodity: 'constructor' }).join() === 'commodity_not_whitelisted', 'Only named commodities can be imported.')
 assert(reasons({ basis_unit: 'cents/bu' }).join() === 'unsupported_unit', 'A small cent amount is not a basis in dollars.')
 assert(reasons({ class: 'White' }).join() === 'commodity_not_whitelisted', 'White corn must not be recorded as yellow corn.')
+assert(reasons({ conventional: false }).join() === 'specialty_bid', 'An explicit false cannot qualify as conventional grain.')
+assert(reasons({ 'sale Type': false }).join() === 'not_bid', 'Reject a malformed sale type rather than treating it as an omitted field.')
 assert(reasons({ class: 'Non-GMO Yellow' }).join() === 'commodity_not_whitelisted', 'A specialty corn bid is not a conventional yellow bid.')
 assert(reasons({ price_unit: 'CWT' }).join() === 'unsupported_unit', 'Per-hundredweight prices are not per-bushel prices.')
 assert(reasons({ basis_min: -35, basis_max: 35 }).join() === 'basis_implausible', 'A single bid must not mask impossible range endpoints.')
@@ -73,6 +75,40 @@ const equalRange = parseMarsReport([row({ basis: undefined, basis_min: '-0.30', 
 assert(equalRange.basis === -0.3 && equalRange.source_note === null, 'An equal range is the value itself.')
 const soybeans = parseMarsReport([row({ commodity: 'SOYBEANS' })], { reportId }).observations[0]!
 assert(soybeans.commodity_id === 'soybeans' && MARS_COMMODITY_MAP['soft red winter wheat'] === 'wheat', 'The whitelist is case-insensitive and names the three Farm Rx commodities.')
+
+// The public Report Detail export mixes spaces and underscores. Its basis is cents per bushel.
+assert(marsReportUrl('3192', '2027-01-02') === 'https://marsapi.ams.usda.gov/services/v3.1/reports/3192/Report%20Detail?q=report_begin_date=12/27/2026:01/02/2027', 'Fetch a bounded week of bid details across the year boundary.')
+const detail = {
+  slug_id: '3192', report_date: '12/30/2026', market_location_name: 'Grain - Illinois',
+  trade_loc: 'Little Egypt', delivery_point: 'Country Elevators', commodity: 'Corn', class: 'Yellow',
+  'sale Type': 'Bid', basis_unit: '¢/Bu', 'basis Min': '-40', 'basis Max': '17',
+  price_unit: '$ Per Bushel', 'price Min': '4.04', 'price Max': '4.61', avg_price: '4.2425',
+}
+const forward = parseMarsReport([{
+  ...detail, current: 'No', delivery_start: '2027-01-01', delivery_end: '2027-01-01',
+  'basis Min': '-30', 'basis Max': '24', 'price Min': '4.14', 'price Max': '4.68', avg_price: '4.3000',
+}], { reportId: '3192' }).observations[0]
+assert(forward?.delivery_start === '2027-01-01' && forward.delivery_end === '2027-01-01' && forward.cash_price === 4.30 && forward.basis === -0.03, 'The Dec 30 Illinois report lists a January bid separately from spot delivery.')
+const details = parseMarsReport({ results: [
+  detail,
+  { ...detail, delivery_point: 'Terminal Elevators' },
+  { ...detail, trade_loc: 'Southwest', 'basis Min': '-1', 'basis Max': '3' },
+  { ...detail, report_date: '12/29/2026' },
+  { ...detail, slug_id: '2850', report_date: '12/31/2026' },
+  { ...detail, report_date: '01/01/2027' },
+  { ...detail, current: 'No' },
+  { ...detail, delivery_point: ' ' },
+  { ...detail, basis_unit: null },
+  { ...detail, 'sale Type': 'Trade' },
+  { ...detail, conventional: 'Organic' },
+  { ...detail, 'basis Max': '301' },
+] }, { reportId: '3192', marketDate: '2026-12-30' })
+const rejectedDay = parseMarsReport([{ ...detail, report_date: '12/29/2026' }, { ...detail, 'sale Type': 'Trade' }], { reportId: '3192' })
+assert(rejectedDay.reportDate === '2026-12-30' && rejectedDay.observations.length === 0, 'A prior bid cannot turn an unusable latest report into a successful import.')
+const spot = details.observations[0]!
+assert(spot?.elevator === 'Little Egypt · Country Elevators' && spot.basis === -0.115 && spot.cash_price === 4.2425 && spot.source_note === 'basis range -0.4 to 0.17', 'Preserve the trade area and published average, converting both basis endpoints to dollars before taking the midpoint.')
+assert(details.observations.length === 3 && details.observations[2]?.basis === 0.01, 'Small amounts are cents too. Areas and delivery points must not collapse into one statewide bid.')
+assert(details.skipped.sort((a, b) => a.index - b.index).map(s => s.reason).join() === 'earlier_report,wrong_report,future_report,delivery_missing,missing_delivery_point,missing_basis_unit,not_bid,specialty_bid,basis_implausible', 'Do not import historical, mismatched or implausible rows.')
 
 // 5. The key is deterministic, order-independent, and bounded.
 const first = parseMarsReport([row(), row({ market_location_name: 'Ames' })], { reportId }).observations.map((item) => item.observation_key)

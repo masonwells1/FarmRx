@@ -1983,7 +1983,7 @@ async function mockPlanSave(page: Page, settings: Record<string, unknown>[], tar
   return () => revision
 }
 
-async function cornPlanFixture(page: Page, context: BrowserContext) {
+async function cornPlanFixture(page: Page, context: BrowserContext, overrides: Partial<Record<string, unknown[]>> = {}) {
   await seedSession(context)
   const farm = farms[0]
   const id = '00000000-0000-4000-8000-000000007240'
@@ -2005,6 +2005,7 @@ async function cornPlanFixture(page: Page, context: BrowserContext) {
     fields: [{ ...rowsFor('fields', farm)[0], total_acres: 1000 }],
     crop_assignments: [{ ...rowsFor('crop_assignments', farm)[0], crop_year: 2027, planted_acres: 1000, expected_yield_per_acre: 200 }],
     production_estimates:estimates, cash_bids:cashBids, grain_contracts:contracts, marketing_plan_targets: targets, marketing_plan_settings: settings, crop_budgets:[budget], budget_cost_lines:[cost],
+    ...overrides,
   })
   const planWrites = await mockPlanSave(page, settings, targets)
   return { farm, estimate, estimates, contracts, settings, targets, planWrites, unexpected, budget, cashBids }
@@ -3326,7 +3327,8 @@ test('Today opens by default with record tiles and Next up, and hands the Rain a
   await expect(positionCard.getByText('5,320 bu', { exact: true }).first()).toBeVisible()
   // GL-1: on the storage tab the feed row is named for its report and geography, and a farm without a market region is told how to get bids.
   await page.goto('/grain/storage')
-  await expect(page.getByText(/USDA MARS 2850 · Iowa, display-only; last dated 2026-07-15\./)).toBeVisible()
+  await expect(page.getByText(/Previously saved · USDA MARS 2850 · Iowa, display-only; last dated 2026-07-15\./)).toBeVisible()
+  await expect(page.locator('.basis-usda')).toHaveCount(0)
   await expect(page.getByText("Set your farm's market region in Farm settings to receive USDA cash bids for your state.")).toBeVisible()
   await page.goto('/today')
   await page.getByRole('list', { name: 'Record' }).getByRole('button', { name: 'Grain delivery' }).click()
@@ -3337,6 +3339,61 @@ test('Today opens by default with record tiles and Next up, and hands the Rain a
   await expect(page.getByRole('button', { name: 'Add contract' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Record a sale instead' }).click()
   await expect(page.getByRole('button', { name: 'Add contract' })).toBeVisible()
+  expect(unexpected).toEqual([])
+})
+
+test('Bins & basis shows the latest Illinois USDA bids separately from farm bids', async ({ page, context }) => {
+  await seedSession(context)
+  const farm = farms[0]!
+  const rows = todayRows(farm)
+  const spot = { ...rows.cash_bids![0] as object, id: '00000000-0000-4000-8000-000000000091', farm_id: farm.id, commodity_id: commodityId,
+    elevator: 'Little Egypt · Country Elevators', bid_date: '2026-12-30', basis: -0.115, cash_price: 4.2425, delivery_start: null, delivery_end: null,
+    notes: '[USDA MARS 3192 · Illinois] basis range -0.4 to 0.17', feed_source: 'usda_mars', feed_report_id: '3192', feed_geography: 'IL' }
+  const unexpected = await mockSupabase(page, [farm], [], true, 1, ownerProfile, userId, {}, {
+    ...rows,
+    commodities: [
+      { id: 'corn_non_gmo', name: 'Conventional Corn (Non-GMO)', crop_family: 'corn', traits: {}, is_active: true, created_at: now, updated_at: now },
+      ...rowsFor('commodities', farm),
+      { id: 'soybeans', name: 'Soybeans', crop_family: 'soybeans', traits: {}, is_active: true, created_at: now, updated_at: now },
+    ],
+    crop_assignments: [],
+    cash_bids: [...rows.cash_bids!, spot,
+      { ...spot, id: '00000000-0000-4000-8000-000000000092', delivery_start: '2027-01-01', delivery_end: '2027-01-01', basis: -0.03, cash_price: 4.3, notes: '[USDA MARS 3192 · Illinois] basis range -0.3 to 0.24' },
+      { ...spot, id: '00000000-0000-4000-8000-000000000093', bid_date: '2026-12-29' },
+      { ...spot, id: '00000000-0000-4000-8000-000000000095', bid_date: '2026-12-29', commodity_id: 'soybeans', cash_price: 12.76 },
+      { ...spot, id: '00000000-0000-4000-8000-000000000094', bid_date: '2026-12-29', feed_report_id: '9999', notes: '[USDA MARS 9999 · Illinois]', elevator: 'Test River Terminal' }],
+    usda_market_reports: [
+      { report_id: '3192', name: 'Illinois Grain Bids', geography: 'IL', geography_label: 'Illinois', verified_at: now, verification_note: null, created_at: now, updated_at: now },
+      { report_id: '9999', name: 'Test Illinois Terminals', geography: 'IL', geography_label: 'Illinois', verified_at: now, verification_note: null, created_at: now, updated_at: now },
+    ],
+  })
+  farmRegions[farm.id] = 'IL'
+  await page.goto('/grain/storage')
+  const panels = page.locator('.basis-usda')
+  await expect(panels).toHaveCount(3)
+  const beans = panels.filter({ hasText: 'Soybeans' })
+  await expect(beans.locator('summary')).toContainText('Earlier report')
+  await expect(beans.locator('time')).toHaveAttribute('datetime', '2026-12-29')
+  await beans.locator('summary').click()
+  await expect(beans.getByRole('listitem')).toContainText('Cash $12.76')
+  const terminal = panels.filter({ hasText: '9999' })
+  await expect(terminal.locator('time')).toHaveAttribute('datetime', '2026-12-29')
+  await terminal.locator('summary').click()
+  await expect(terminal.getByRole('listitem')).toContainText('Test River Terminal')
+  const panel = panels.filter({ hasText: '3192' }).filter({ hasText: 'USDA bids for Corn' })
+  await expect(panel.locator('time')).toHaveAttribute('datetime', '2026-12-30')
+  await expect(page.locator('.basis-entry select')).toHaveValue('corn_non_gmo')
+  await panel.getByText(/USDA bids for Corn/).click()
+  await expect(panel.getByRole('listitem')).toHaveCount(2)
+  const current = panel.getByRole('listitem').first()
+  await expect(current).toContainText('Little Egypt · Country Elevators')
+  await expect(current).toContainText('Spot')
+  await expect(current).toContainText('Cash $4.2425 · Basis -$0.115')
+  await expect(current).toContainText('USDA basis range -0.4 to 0.17')
+  await expect(panel.getByRole('listitem').last()).toContainText('Jan 2027')
+  await expect(page.locator('.basis-list')).not.toContainText('Little Egypt')
+  await expect(page.locator('#grain-bid-elevator')).toHaveValue('')
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   expect(unexpected).toEqual([])
 })
 
@@ -4910,7 +4967,14 @@ test('Seed bag and planting population calculate an auditable per-acre budget li
 
 test('Marketing this week gives a first plan step when the 2027 crop has no targets and flags its stale bid', async ({ page, context }) => {
   await page.clock.setFixedTime(new Date(now))
-  const { cashBids, planWrites, unexpected } = await cornPlanFixture(page, context)
+  const { cashBids, planWrites, unexpected } = await cornPlanFixture(page, context, {
+    commodities: [...rowsFor('commodities', farms[0]), { id: 'soybeans', name: 'Soybeans', crop_family: 'soybeans', traits: {}, is_active: true, created_at: now, updated_at: now }],
+    usda_market_reports: [{ report_id: '3192', name: 'Illinois Grain Bids', geography: 'IL', geography_label: 'Illinois', verified_at: now, verification_note: null, created_at: now, updated_at: now }],
+  })
+  farmRegions[farmA] = 'IL'
+  cashBids.push({ id: '00000000-0000-4000-8000-000000007279', farm_id: farmA, elevator: 'Little Egypt', commodity_id: 'soybeans',
+    bid_date: '2026-07-15', basis: 0.175, cash_price: 12.76, delivery_start: null, delivery_end: null, notes: '[USDA MARS 3192 · Illinois]',
+    feed_source: 'usda_mars', feed_report_id: '3192', feed_geography: 'IL', created_at: now, updated_at: now })
   cashBids.push({ id: '00000000-0000-4000-8000-000000007280', farm_id: farmA, elevator: 'Old quote', commodity_id: commodityId,
     bid_date: '2026-07-09', basis: -0.3, cash_price: 5.25, delivery_start: '2027-10-01', delivery_end: '2027-10-31', notes: null, created_at: now, updated_at: now })
   await page.goto('/today')
@@ -4924,6 +4988,11 @@ test('Marketing this week gives a first plan step when the 2027 crop has no targ
   await expect(page.locator('#grain-bid-elevator')).toBeFocused()
   const form = page.getByRole('form', { name: 'Record a cash bid' })
   await expect(page.locator('.basis-card')).toContainText('Corn 2027')
+  const beans = page.locator('.basis-usda').filter({ hasText: 'USDA bids for Soybeans' })
+  await expect(beans).toBeVisible()
+  await beans.locator('summary').click()
+  await expect(beans.getByRole('listitem')).toContainText('Cash $12.76')
+  await expect(form.getByLabel('Cash price')).toHaveValue('')
   await form.getByLabel('Elevator').fill('Pioneer')
   await form.getByLabel('Cash price').fill('5.18')
   await form.getByLabel('Basis ($/bu)').fill('-0.20')
@@ -4944,8 +5013,8 @@ test('Marketing this week gives a first plan step when the 2027 crop has no targ
   })
   await form.getByRole('button', { name: 'Save cash bid' }).click()
   await expect(form).toContainText('Cash bid saved')
-  expect(cashBids).toHaveLength(2)
-  expect(cashBids[1]).toMatchObject({ farm_id: farmA, elevator: 'Pioneer', commodity_id: commodityId,
+  expect(cashBids).toHaveLength(3)
+  expect(cashBids[2]).toMatchObject({ farm_id: farmA, elevator: 'Pioneer', commodity_id: commodityId,
     cash_price: 5.180012, basis: -0.2, delivery_start: '2027-10-01', delivery_end: '2027-10-31' })
   await form.getByRole('link', { name: 'Back to 2027 marketing plan' }).click()
   await expect(page.locator('.marketing-plan-builder .position-bid input')).toHaveValue('5.180012')

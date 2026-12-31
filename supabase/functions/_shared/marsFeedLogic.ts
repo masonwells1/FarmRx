@@ -111,24 +111,35 @@ function rowsOf(body: unknown): { shape: MarsParseResult['shape']; rows: Row[] }
   return { shape: 'unrecognized', rows: [] }
 }
 
-/** A stated range is kept as its midpoint with the range written into the note; a single value is kept as is. */
-function rangeOrValue(row: Row, single: readonly string[], low: string, high: string, label: 'basis' | 'price'): { value: number | null; note: string | null; error?: string } {
+// USDA's default section is Report Header. Limit Report Detail to a week so a late
+// scheduler or holiday can still find the last published market day.
+export function marsReportUrl(reportId: string, marketDate: string): string {
+  if (!/^[0-9]{3,6}$/.test(reportId)) throw new Error('report id is malformed')
+  const start = new Date(marketDate + 'T00:00:00Z')
+  start.setUTCDate(start.getUTCDate() - 6)
+  const usDate = (iso: string) => iso.slice(5, 7) + '/' + iso.slice(8, 10) + '/' + iso.slice(0, 4)
+  return `https://marsapi.ams.usda.gov/services/v3.1/reports/${reportId}/Report%20Detail?q=report_begin_date=${usDate(start.toISOString())}:${usDate(marketDate)}`
+}
+
+function rangeOrValue(row: Row, single: readonly string[], low: string, high: string, label: 'basis' | 'price', divisor = 1): { value: number | null; note: string | null; error?: string } {
   const present = (key: string) => row[key] !== undefined && row[key] !== null && row[key] !== ''
   const keys = [...single, low, high].filter(present)
   const values: number[] = []
   for (const name of keys) {
-    const value = finiteNumber(row[name])
-    if (value === null) return { error: label + '_malformed', value: null, note: null }
+    const raw = finiteNumber(row[name])
+    if (raw === null) return { error: label + '_malformed', value: null, note: null }
+    const value = raw / divisor
     const outside = label === 'basis' ? Math.abs(value) > MARS_LIMITS.maximumAbsoluteBasis : value < 0 || value > MARS_LIMITS.maximumCashPrice
     if (outside) return { error: label + '_implausible', value: null, note: null }
     values.push(value)
   }
+  // USDA's published average can differ from the midpoint. Validate all endpoints but prefer the single value.
   if (single.some(present) || values.length < 2 || values[0] === values[1]) return { value: values[0] ?? null, note: null }
   const lo = Math.min(...values); const hi = Math.max(...values)
   return { value: Math.round(((lo + hi) / 2) * 10000) / 10000, note: `${label} range ${Number(lo.toFixed(4))} to ${Number(hi.toFixed(4))}` }
 }
 
-export function parseMarsReport(body: unknown, options: { reportId: string; commodityMap?: Readonly<Record<string, string>> }): MarsParseResult {
+export function parseMarsReport(body: unknown, options: { reportId: string; marketDate?: string; commodityMap?: Readonly<Record<string, string>> }): MarsParseResult {
   const { shape, rows } = rowsOf(body)
   const commodityMap = options.commodityMap ?? MARS_COMMODITY_MAP
   const columns = new Set<string>()
@@ -136,16 +147,28 @@ export function parseMarsReport(body: unknown, options: { reportId: string; comm
   const skipped: MarsSkip[] = []
   const seenKeys = new Set<string>()
   let reportDate: string | null = null
-
-  rows.forEach((row, index) => {
-    for (const key of Object.keys(row)) columns.add(key)
-    const skip = (reason: string) => { skipped.push({ index, reason }) }
-
+  const candidates = rows.flatMap((raw, index) => {
+    for (const key of Object.keys(raw)) columns.add(key)
+    const row: Row = Object.fromEntries(Object.entries(raw).map(([key, value]) => [key.toLowerCase().replaceAll(' ', '_'), value]))
     const bidDate = marsDate(row.report_date) ?? marsDate(row.report_end_date) ?? marsDate(row.published_date)
-    if (!bidDate) return skip('missing_date')
-    if (reportDate === null || bidDate > reportDate) reportDate = bidDate
+    if (row.slug_id != null && String(row.slug_id) !== options.reportId) skipped.push({ index, reason: 'wrong_report' })
+    else if (!bidDate) skipped.push({ index, reason: 'missing_date' })
+    else if (options.marketDate && bidDate > options.marketDate) skipped.push({ index, reason: 'future_report' })
+    else {
+      if (!reportDate || bidDate > reportDate) reportDate = bidDate
+      return [{ row, index, bidDate }]
+    }
+    return []
+  })
 
-    const location = textValue(row.market_location_name) ?? textValue(row.location) ?? textValue(row.office_name)
+  candidates.forEach(({ row, index, bidDate }) => {
+    const skip = (reason: string) => { skipped.push({ index, reason }) }
+    if (bidDate !== reportDate) return skip('earlier_report')
+
+    const area = textValue(row.trade_loc) ?? textValue(row.market_location_name) ?? textValue(row.location) ?? textValue(row.office_name)
+    const point = textValue(row.delivery_point)
+    if (('trade_loc' in row || 'delivery_point' in row) && !point) return skip('missing_delivery_point')
+    const location = area && point ? `${area} · ${point}` : area
     if (!location) return skip('missing_location')
     if (location.length > MARS_LIMITS.maximumTextLength) return skip('location_too_long')
 
@@ -155,11 +178,15 @@ export function parseMarsReport(body: unknown, options: { reportId: string; comm
     const commodityId = Object.hasOwn(commodityMap, label) ? commodityMap[label] : null
     const grainClass = textValue(row.class)?.toLowerCase()
     if (!commodityId || (commodityId === 'corn_yellow' && grainClass && !['yellow', 'yellow corn'].includes(grainClass))) return skip('commodity_not_whitelisted')
-    for (const unit of [row.price_unit, row.basis_unit]) {
+    if ('sale_type' in row && textValue(row.sale_type)?.toLowerCase() !== 'bid') return skip('not_bid')
+    if ('conventional' in row && textValue(row.conventional)?.toLowerCase() !== 'conventional') return skip('specialty_bid')
+    const cents = /^¢\/bu$/i.test(textValue(row.basis_unit) ?? '')
+    if (point && !textValue(row.basis_unit)) return skip('missing_basis_unit')
+    for (const unit of [row.price_unit, cents ? null : row.basis_unit]) {
       if (unit != null && unit !== '' && !/^(?:(?:usd|\$|dollars?)\s*(?:\/|per)\s*)?(?:bu\.?|bushels?)$/i.test(textValue(unit) ?? '')) return skip('unsupported_unit')
     }
 
-    const basis = rangeOrValue(row, ['basis', 'basis_avg', 'avg_basis'], 'basis_min', 'basis_max', 'basis')
+    const basis = rangeOrValue(row, ['basis', 'basis_avg', 'avg_basis'], 'basis_min', 'basis_max', 'basis', cents ? 100 : 1)
     if (basis.value === null) return skip(basis.error ?? 'missing_basis')
     const price = rangeOrValue(row, ['price', 'cash_price', 'price_avg', 'avg_price'], 'price_min', 'price_max', 'price')
     if (price.error) return skip(price.error)
@@ -169,6 +196,8 @@ export function parseMarsReport(body: unknown, options: { reportId: string; comm
     const deliveryStart = deliveryStartRaw === undefined || deliveryStartRaw === null || deliveryStartRaw === '' ? null : marsDate(deliveryStartRaw)
     const deliveryEnd = deliveryEndRaw === undefined || deliveryEndRaw === null || deliveryEndRaw === '' ? null : marsDate(deliveryEndRaw)
     if ((deliveryStartRaw !== undefined && deliveryStartRaw !== null && deliveryStartRaw !== '' && deliveryStart === null) || (deliveryEndRaw !== undefined && deliveryEndRaw !== null && deliveryEndRaw !== '' && deliveryEnd === null)) return skip('delivery_malformed')
+    // USDA 3192 marks forward bids "No" for current delivery. Keep them tied to their delivery window.
+    if (textValue(row.current)?.toLowerCase() === 'no' && (!deliveryStart || !deliveryEnd)) return skip('delivery_missing')
     if (deliveryStart && deliveryEnd && deliveryEnd < deliveryStart) return skip('delivery_order')
     const deliveryPeriod = textValue(row.delivery_period)
 

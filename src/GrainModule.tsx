@@ -68,7 +68,7 @@ import {
   validateBinTransaction,
   validateGrainBin,
 } from "./data/binLedger";
-import { cropYearBids, knownCounterparties, isMarsBid, latestBasis, marsBidLabel } from "./data/basisMath";
+import { cropYearBids, knownCounterparties, isMarsBid, latestBasis, marsBidDetail, marsBidLabel } from "./data/basisMath";
 import { GrainCostOfCarry } from "./GrainCostOfCarry";
 import { inputAmount } from "./data/decimal";
 import { scopeLabel } from "./data/grainScopeLabel";
@@ -5712,21 +5712,15 @@ export function Basis({
   const allElevators = !elevator.trim();
   // Matched the way the farmer types it: "riverside " finds the saved "Riverside".
   const elevatorKey = elevator.trim().toLowerCase();
-  // The every-elevator list is the farm's own bids. USDA feed rows come in many a day under market-location names, so mixed in
-  // they would read as elevator bids and push the farmer's own out of the last eight; the heading names the feed instead.
+  // A regional quote and a farm's elevator can share a name. Keep them separate even when filtering.
   const history = workspace.cash_bids
     .filter(
-      (bid) => (allElevators ? !isMarsBid(bid) : bid.elevator.trim().toLowerCase() === elevatorKey) && bid.commodity_id === commodity,
+      (bid) => !isMarsBid(bid) && bid.commodity_id === commodity && (allElevators || bid.elevator.trim().toLowerCase() === elevatorKey),
     )
     .sort((left, right) => left.bid_date.localeCompare(right.bid_date))
     .slice(-8)
     .map(normalizeBidDelivery);
   const max = Math.max(0.01, ...history.map((bid) => Math.abs(bid.basis)));
-  // GL-1: the feed's presence and age are judged over every feed row for this commodity, whatever elevator the chart shows.
-  const mars = workspace.cash_bids
-    .filter((bid) => bid.commodity_id === commodity && isMarsBid(bid))
-    .sort((left, right) => left.bid_date.localeCompare(right.bid_date));
-  const lastMars = mars.at(-1)?.bid_date;
   // GL-1: the feed reaches a farm only through its explicit market region and a verified USDA report for that state.
   const marketRegion = workspace.fields.farm.market_region ?? null;
   const regionReports = workspace.usda_market_reports.filter(
@@ -5735,36 +5729,70 @@ export function Basis({
   const verifiedReports = regionReports.filter(
     (report) => report.verified_at !== null,
   );
+  // The manual bid form can default to a specialty crop that has no USDA quotes.
+  const mars = workspace.cash_bids
+    .filter((bid) => isMarsBid(bid) &&
+      (!marketRegion || verifiedReports.some((report) => report.report_id === bid.feed_report_id && report.geography === bid.feed_geography)))
+    .sort((left, right) => left.bid_date.localeCompare(right.bid_date));
+  // Reports for the same state can publish on different days.
+  const latestReports = [...new Map(mars.map((bid) => [bid.feed_report_id ?? marsBidLabel(bid), bid]))];
   const feedRegionSentence =
     marketRegion === null
       ? "Set your farm's market region in Farm settings to receive USDA cash bids for your state."
       : verifiedReports.length === 0
         ? `No verified USDA report covers ${marketRegion} yet, so no feed bids are written for this farm.`
-        : `USDA feed for ${marketRegion}: ${verifiedReports.map((report) => `${report.name} (${report.report_id})`).join(", ")}.`;
-  const stale =
-    !!lastMars &&
-    Date.now() - new Date(`${lastMars}T23:59:59Z`).getTime() >
-      36 * 60 * 60 * 1000;
+        : `USDA feed for ${marketRegion}: ${verifiedReports.map((report) => `${report.name} (${report.report_id})`).join(", ")}.${mars.length ? "" : " No bids received yet."}`;
   return (
     <section className="basis-card">
       <div className="section-heading">
         <div>
           <span className="eyebrow">Cash market</span>
           <h2>Basis history</h2>
-          <p>
-            Recent basis by elevator and commodity.{" "}
-            {mars.length
-              ? `${[...new Set(mars.map(marsBidLabel))].join(", ")}, display-only; last dated ${lastMars}.`
-              : ""}
-          </p>
-          {stale && (
-            <p role="status">
-              Basis feed unavailable — last updated {lastMars}.
-            </p>
-          )}
+          <p>Recent basis by elevator and commodity.</p>
+          {latestReports.map(([reportId, latest]) => {
+            const stale = Date.now() - new Date(`${latest.bid_date}T23:59:59Z`).getTime() > 36 * 60 * 60 * 1000;
+            return <p key={reportId} role={marketRegion && stale ? "status" : undefined}>
+              {!marketRegion && "Previously saved · "}{marsBidLabel(latest)}, display-only; last dated {latest.bid_date}.
+              {marketRegion && stale && " Basis feed unavailable."}
+            </p>;
+          })}
           <p className="basis-feed-region">{feedRegionSentence}</p>
         </div>
       </div>
+      {marketRegion && latestReports.map(([reportId, latest]) => {
+        const reportBids = mars.filter((bid) => bid.feed_report_id === reportId);
+        return workspace.fields.commodities.map((crop) => {
+          const cropBids = reportBids.filter((bid) => bid.commodity_id === crop.id);
+          const date = cropBids.at(-1)?.bid_date;
+          if (!date) return null;
+          const quotes = cropBids.filter((bid) => bid.bid_date === date)
+            .sort((a, b) => a.elevator.localeCompare(b.elevator) || (a.delivery_start ?? "").localeCompare(b.delivery_start ?? ""));
+          return <details key={`${reportId}-${crop.id}`} className="basis-usda">
+            <summary>
+              USDA bids for {crop.name}{verifiedReports.length > 1 && ` · Report ${reportId}`}
+              {date !== latest.bid_date && " · Earlier report"}
+              <time dateTime={date}>{formatFarmDate(date)}</time>
+            </summary>
+            <p>Prices per bushel. For a basis range, we show the midpoint. These bids do not change your recorded prices.</p>
+            <ul>
+              {quotes.map((bid) => (
+                <li key={bid.id}>
+                  <strong>{bid.elevator}</strong>
+                  <span>
+                    {bid.delivery_start ? monthLabel(bid.delivery_start) : "Spot"}
+                    {bid.delivery_end && bid.delivery_end !== bid.delivery_start && ` – ${monthLabel(bid.delivery_end)}`}
+                  </span>
+                  <span>
+                    {bid.cash_price !== null && `Cash ${pricePerBu.format(bid.cash_price)} · `}
+                    Basis {bid.basis > 0 ? "+" : ""}{pricePerBu.format(bid.basis)}
+                  </span>
+                  {marsBidDetail(bid) && <span className="basis-source">USDA {marsBidDetail(bid)}</span>}
+                </li>
+              ))}
+            </ul>
+          </details>;
+        });
+      })}
       {bidEstimate && <div className="section-heading"><div>
         <h3>Record a cash bid</h3>
         <p>{selectedCrop?.name ?? "Selected crop"} {bidEstimate.crop_year} · Enter the elevator's cash price and basis. If they only gave you a cash price, ask for the basis before saving. Farm Rx does not guess it.</p>

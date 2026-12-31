@@ -403,7 +403,7 @@ export function foundationStaticGuard(root = process.cwd()) {
   const artifactStaticSource = read(root, 'scripts/foundation-static-guards.mjs')
   const artifactMutationSource = read(root, 'scripts/verify-foundation-mutations.mjs')
   if ((artifactStaticSource.split(artifactStaticBegin).length - 1) !== 1 || (artifactStaticSource.split(artifactStaticEnd).length - 1) !== 1) errors.push('artifact:soil-static-proof-span')
-  if ((artifactMutationSource.split(artifactMutationBegin).length - 1) !== 1 || (artifactMutationSource.split(artifactMutationEnd).length - 1) !== 1 || !artifactMutationSource.includes('const expectedMutationCount = 414')) errors.push('artifact:soil-mutation-proof')
+  if ((artifactMutationSource.split(artifactMutationBegin).length - 1) !== 1 || (artifactMutationSource.split(artifactMutationEnd).length - 1) !== 1 || !artifactMutationSource.includes('const expectedMutationCount = 415')) errors.push('artifact:soil-mutation-proof')
   for (const marker of ['artifactDiscoveryMutations.length !== 36', 'artifactReplacementMutations.length !== 19', 'artifactOmissionMutations.length !== 3', 'SOIL_ARTIFACT_MUTATION_MATRIX_PASS discovery=36 artifact=19 omission=3', 'FAKETIME_ARTIFACT_REPLACEMENT_GIT_AST_CHILD_PROOF_PASS']) {
     if (!artifactMutationSource.includes(marker) && !artifactSources[5].includes(marker)) errors.push('artifact:soil-mutation-proof')
   }
@@ -566,7 +566,8 @@ export function foundationStaticGuard(root = process.cwd()) {
   requireText(errors, marsFunction, "if (!expected || !sameSecret(expected, supplied)) return json(401, { error: 'scheduler authorization failed' })", 'mars-feed:function-scheduler-auth')
   if (/console\.(?:info|error|log)\([^\n]*marsKey/.test(marsFunction)) errors.push('mars-feed:key-never-logged')
   // GL-004: a market day counts as done only through an ok run's report date, judged by the orchestrator; the feed never confirms a price alert.
-  requireText(errors, marsFunction, "await admin.from('usda_market_report_runs').select('report_date').eq('report_id', reportId).eq('market_date', marketDate).eq('status', 'ok').abortSignal(signal)", 'mars-feed:run-report-dates-read')
+  requireText(errors, marsFunction, "await admin.from('usda_market_report_runs').select('report_date,written_rows,unchanged_rows,detail').eq('report_id', reportId).eq('market_date', marketDate).eq('status', 'ok').abortSignal(signal)", 'mars-feed:run-report-dates-read')
+  requireText(errors, marsFunction, '.filter(hasAcceptedMarsBids)', 'mars-feed:empty-runs-retried')
   const marsOrchestrator = read(root, 'supabase/functions/_shared/marsFeedOrchestrator.ts')
   requireText(errors, marsOrchestrator, 'if (priorReportDates.some((reportDate) => reportDate === null || reportDate >= marketDate)) {', 'mars-feed:stale-report-refetched')
   const grainAlerts = read(root, 'src/data/grainAlerts.ts')

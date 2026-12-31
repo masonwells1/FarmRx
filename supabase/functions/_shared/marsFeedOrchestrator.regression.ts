@@ -1,4 +1,4 @@
-import { marsFeedRunHasFailures, runMarsFeed, type MarsFeedDatabase, type MarsFeedReport, type MarsFeedRunRecord } from './marsFeedOrchestrator'
+import { hasAcceptedMarsBids, marsFeedRunHasFailures, runMarsFeed, type MarsFeedDatabase, type MarsFeedReport, type MarsFeedRunRecord } from './marsFeedOrchestrator'
 import type { MarsObservation } from './marsFeedLogic'
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -96,6 +96,28 @@ function fakeDatabase(options: { reports: MarsFeedReport[]; successfulRuns?: Rec
   const { database, calls } = fakeDatabase({ reports: [iowa] })
   const result = await runMarsFeed({ now, database, fetchReport: async () => ({ report: 'html error page' }) })
   assert(result.failed === 1 && result.reports[0]!.reason === 'unrecognized_shape' && calls.ingested.length === 0 && calls.finished[0]!.status === 'failed', 'An unrecognized body is a recorded failure with nothing written.')
+}
+
+// The bare report endpoint returned only headers and previously marked the whole market day complete.
+for (const results of [[], [{ slug_id: '2850', market_location_name: 'Grain - Iowa', report_date: '07/15/2026' }]]) {
+  const { database, calls } = fakeDatabase({ reports: [iowa] })
+  const result = await runMarsFeed({ now, database, fetchReport: async () => ({ results }) })
+  const record = calls.finished[0]!
+  assert(marsFeedRunHasFailures(result) && record.status === 'failed' && calls.ingested.length === 0, 'An empty or header-only response fails before ingestion so the next run can retry.')
+  assert(record.fetchedRows === results.length && record.skippedRows === results.length && (!results.length || JSON.stringify(record.detail).includes('missing_commodity')), 'Keep the skip evidence on the failed run.')
+}
+{
+  const { database, calls } = fakeDatabase({ reports: [iowa], ingestResult: () => ({ status: 'ok', valid_observations: 0, skipped_observations: 1 }) })
+  const result = await runMarsFeed({ now, database, fetchReport: async () => goodBody })
+  assert(result.failed === 1 && calls.finished[0]?.status === 'failed', 'A database that rejected every observation did not complete the market day.')
+}
+{
+  const oldRun = { fetched_rows: 5, skipped_rows: 1, written_rows: 0, unchanged_rows: 0, detail: {} }
+  assert(!hasAcceptedMarsBids(oldRun), 'An old success with no proof of accepted bids must retry.')
+  assert(hasAcceptedMarsBids({ ...oldRun, written_rows: 1 }) && hasAcceptedMarsBids({ ...oldRun, unchanged_rows: 1 }), 'Written and unchanged bids both prove a successful import.')
+  const { database, calls } = fakeDatabase({ reports: [iowa], ingestResult: () => ({ status: 'ok', valid_observations: 1, farms_eligible: 0, written_rows: 0 }) })
+  const result = await runMarsFeed({ now, database, fetchReport: async () => goodBody })
+  assert(result.ok === 1 && hasAcceptedMarsBids({ detail: calls.finished[0]?.detail }), 'Valid bids with no enrolled farms are a successful fetch.')
 }
 
 // 6. A slow provider hits the fetch deadline: recorded as a failure, nothing written.
