@@ -156,7 +156,7 @@ function SalePreview({ estimate, position, limits, defaultBid, selectedQuote }: 
           </dl>}
         </> : quantity && <p>{error ?? 'Check your proposed bushels and bid.'}</p>}
       </div>
-      {sale && amount && bid && profile?.farmId === estimate.farm_id && canEditFarmModule(profile, 'grain') ? <>
+      {sale && amount && bid !== null && profile?.farmId === estimate.farm_id && canEditFarmModule(profile, 'grain') ? <>
         {appliedQuote && appliedQuote.haulingPerBushel !== position.deliveryCostPerBushel &&
           <p>Hauling is a comparison estimate. Saved sales use the budget’s {dollarsPerBu(position.deliveryCostPerBushel)} plus any fees you record.</p>}
         <button type="button" className="primary-action" onClick={() => {

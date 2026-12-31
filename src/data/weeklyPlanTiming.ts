@@ -19,10 +19,10 @@ export function weeklyPlanTiming(workspace: GrainWorkspace, scope: PositionScope
       const date = formatFarmDate(settings.cash_needed_by)
       const due = settings.cash_needed_by < today ? `was due ${date}` : `is due ${date}`
       items.push({ kind: 'cash', title: 'Check the cash target', detail: neededCents === null
-        ? cash.receivedCents === null ? `Your cash deadline ${due}. Payment records are unavailable.` : `${grainBidFormat.format(cash.receivedCents / 100)} received so far. Your cash deadline ${due}; add a goal amount to see what's left.`
+        ? cash.receivedCents === null ? `Your cash deadline ${due}. Payment records are unavailable.` : `${grainBidFormat.format(cash.receivedCents / 100)} received so far. Your cash deadline ${due}. Add a goal amount to see what's left.`
         : remainingCents === null
         ? `Your ${grainBidFormat.format(neededCents / 100)} target ${due}. Payment records are unavailable, so confirm what has been paid.`
-        : `${grainBidFormat.format(remainingCents / 100)} still needed for your ${grainBidFormat.format(neededCents / 100)} target, due ${date}. Recorded cash and confirmed settlement balances due by then are counted; planned target sales are estimates.` })
+        : `${grainBidFormat.format(remainingCents / 100)} still needed for your ${grainBidFormat.format(neededCents / 100)} target, due ${date}. Includes cash received and confirmed settlements due by then. Planned sales are estimates.` })
     }
   }
 

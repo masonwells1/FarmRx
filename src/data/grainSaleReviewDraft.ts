@@ -25,7 +25,7 @@ function draftKey() {
 /** Keep the proposed values in this page session's memory, never in browser history or storage. */
 export function createGrainSaleReviewIntent(draft: GrainSaleReviewDraft, scope: PositionScope): GrainSaleReviewIntent | null {
   if (!draft.userId || draft.farmId !== scope.farm_id || !draft.estimateId ||
-      !Number.isFinite(draft.bushels) || draft.bushels <= 0 || !Number.isFinite(draft.cashPrice) || draft.cashPrice <= 0 ||
+      !Number.isFinite(draft.bushels) || draft.bushels <= 0 || !Number.isFinite(draft.cashPrice) || draft.cashPrice < 0 ||
       (draft.cashBidId !== undefined && !draft.cashBidId)) return null
   const key = draftKey()
   drafts.set(key, draft)

@@ -14,4 +14,7 @@ if (!wrongEstimateIntent || takeGrainSaleReviewDraft(wrongEstimateIntent.draftKe
 const second = createGrainSaleReviewIntent(draft, scope)
 if (!second || takeGrainSaleReviewDraft(second.draftKey, 'user-a', scope, estimateId)?.cashBidId !== 'bid-a') throw new Error('The first valid read must receive the original proposal.')
 if (takeGrainSaleReviewDraft(second.draftKey, 'user-a', scope, estimateId) !== null) throw new Error('The draft must be consumed exactly once.')
+const zeroBid = createGrainSaleReviewIntent({ ...draft, cashPrice: 0, cashBidId: undefined }, scope)
+if (!zeroBid || takeGrainSaleReviewDraft(zeroBid.draftKey, draft.userId, scope, estimateId)?.cashPrice !== 0) throw new Error('An explicit zero bid must carry through review.')
+if (createGrainSaleReviewIntent({ ...draft, cashPrice: -1 }, scope)) throw new Error('Negative bids must not be reviewed.')
 if (createGrainSaleReviewIntent({ ...draft, bushels: 0 }, scope) !== null) throw new Error('A zero-bushel preview must not create a contract draft.')

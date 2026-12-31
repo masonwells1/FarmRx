@@ -1453,12 +1453,13 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
             <p className="panel-note contracts-next-year">To sell the {missingCropYear} crop, add it in <Link to="/fields">Fields</Link>, then set its expected yield on <Link to="/grain">Overview</Link>. It will then appear here.</p>
           )}
           {/* A member who may only view gets no write controls here, only this sentence: every sale or delivery they tried would be refused. */}
-          {!canWriteSettings ? <p className="panel-note contracts-read-only">You can view contracts. Ask the farm owner to record sales or deliveries.</p> : deliveryIntent ? <div className="grain-delivery-intent" role="status"><div><strong>Recording a grain delivery</strong><p>Pick the crop and year above, then the contract below, and enter the delivered bushels. Nothing is written until you tap Record delivery.</p><p>Hauling a truck out of a bin? <Link to="/grain/loads">Record it as a load</Link> instead. It takes the grain out of the bin and records the delivery in one step.</p></div><button className="secondary-action" type="button" onClick={() => setDismissedDelivery(location.key)}>Record a sale instead</button></div> : <ContractEntry
+          {!canWriteSettings ? <p className="panel-note contracts-read-only">You can view contracts. Ask the farm owner to record sales or deliveries.</p> : deliveryIntent ? <div className="grain-delivery-intent" role="status"><div><strong>Recording a grain delivery</strong><p>Pick the crop and year above, then the contract below, and enter the delivered bushels. Nothing is written until you tap Record delivery.</p><p>Hauling a truck out of a bin? <Link to="/grain/loads">Record it as a load</Link> instead. It takes the grain out of the bin and records the delivery in one step.</p></div><button className="secondary-action" type="button" onClick={() => setDismissedDelivery(location.key)}>Record a sale instead</button></div> : <Fragment key={activeSaleReviewDraft?.draftKey ?? "manual"}>
+            <ContractEntry
             // GL-3a made the crop and year picker permanent on this tab, which introduced a way to save a
             // contract under the wrong scope: React reused this form across a scope change, so a draft
             // typed for 2026 kept its delivery window while the save spread the newly chosen 2027 scope.
             // Keying by the scope remounts the form, so a draft never outlives the crop year it was for.
-            key={`${scopeKey(selectedScope)}:${activeSaleReviewDraft?.draftKey ?? "manual"}`}
+            key={scopeKey(selectedScope)}
             workspace={workspace}
             scope={selectedScope}
             services={services}
@@ -1471,7 +1472,8 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
               await refresh();
             }}
             onReceipt={setLastReceiptId}
-          />}
+            />
+          </Fragment>}
           {/* News, not an error: green, and the farmer can put it away. */}
           {repairNotice && (
             <p className="grain-inline-notice" role="status">{repairNotice} <button className="text-action" type="button" onClick={() => setRepairNotice("")}>Dismiss</button></p>
