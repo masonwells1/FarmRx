@@ -181,8 +181,15 @@ async function run() {
     await rejects(() => fenced.saveElevatorCost(farm, 'new', 0.1, null), 'Farm switch accepted a stale receipt.')
     server.state.bundle.grain_elevator_costs = [{ ...first, farm_id: uid(999) }]
     await rejects(() => writer.getData(), 'Wrong-farm elevator row accepted.')
+    server.state.bundle.grain_elevator_costs = [{ ...first, cost_per_bushel: -0.01 }]
+    await rejects(() => writer.getData(), 'A negative elevator cost must not increase bid profit.')
     server.state.bundle.grain_elevator_costs = [first, first]
     await rejects(() => writer.getData(), 'Ambiguous duplicate elevator rows accepted.')
+    server.throwError = new Error('network timeout')
+    server.fail = true
+    const lost = await writer.saveElevatorCost(farm, key, 0.11, null).catch(error => farmerError(error))
+    assert(typeof lost === 'string' && lost.includes('Could not confirm the elevator cost'), 'Unknown commit must instruct the farmer to reload.')
+    assert(farmerError({ code: 'PT409', message: 'FARM_RX_ELEVATOR_COST_CHANGED' }).includes('Reload'), 'A stale cost needs a refresh hint.')
   }
   {
     const settings = { farm_id: data.fields.farm.id, alert_emails: ['office@example.test'], updated_at: stamp }
@@ -311,6 +318,9 @@ async function run() {
   assert(gateway.costCalls === 0 && !overlayStorage.getItem(queueKey), 'Offline elevator costs cannot be queued or written.')
   assert(await queued.getNeedsAttentionQueueKey() === queueKey, 'Grain attention discovery must use only the exact current user and farm queue key.')
   await queued.saveCashBid({ ...bidRow, id: uid(50) }); const overlaid = await queued.getData(); assert(overlaid.cash_bids.some((row) => row.id === uid(50)), 'Queued cash bid was not optimistically overlaid.')
+  const reconnect = new QueuedGrainRepository(repo, { ...offlineDependencies, isOffline: () => false })
+  await rejects(() => reconnect.saveElevatorCost(data.fields.farm.id, 'home', 0.3, null), 'A pending bid cannot be bypassed by a cost edit.')
+  assert(gateway.costCalls === 0, 'A pending bid must stop a cost save before the remote write.')
   const other = grainWriteQueueKey(supabaseConfig.projectRef, uid(11), data.fields.farm.id); assert(other !== queueKey && memory.getItem(other) === null, 'Queue context isolation failed.')
   const replayStorage: StorageLike & { values: Map<string, string> } = { values: new Map(), getItem(key) { return this.values.get(key) ?? null }, setItem(key, value) { this.values.set(key, value) }, removeItem(key) { this.values.delete(key) } }
   const replayGateway = new FakeGateway(); const replayRepo = repository(replayGateway); let online = false; const replay = new QueuedGrainRepository(replayRepo, { ...offlineDependencies, storage: replayStorage, isOffline: () => !online })

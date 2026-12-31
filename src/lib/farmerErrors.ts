@@ -24,6 +24,8 @@ export function farmerError(error: unknown, action = 'save this field') {
   if (message.includes('elevator_cost_invalid')) return 'Check the elevator name and enter a cost of zero or more with up to six decimal places.'
   if (message.includes('elevator_cost_unconfirmed')) return 'Could not confirm the elevator cost. Reconnect and reload to check it before saving again.'
   if (message.includes('elevator_cost_update_required')) return 'Remembering elevator costs needs the latest Farm Rx update. You can still compare bids.'
+  if (action === 'save this elevator cost' && message.includes('marketing_plan_connect_required')) return 'Connect to save this elevator cost. You can still compare bids.'
+  if (action === 'save this elevator cost' && message.includes('marketing_plan_sync_required')) return 'Let your pending grain changes sync before saving this elevator cost.'
   if (message.includes('marketing_plan_connect_required')) return 'Connect to the internet to save your marketing plan. Your draft is still here.'
   if (message.includes('marketing_plan_sync_required')) return 'Let your pending grain changes sync before saving this plan.'
   if (message.includes('marketing_budget_connect_required')) return 'Connect to the internet to save marketing budget settings.'

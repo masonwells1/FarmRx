@@ -375,7 +375,7 @@ export class SupabaseGrainDataGateway implements GrainDataGateway {
       p_farm_id: farmId, p_elevator_key: key, p_cost_per_bushel: cost, p_expected_updated_at: expectedUpdatedAt,
     }), context)
     if (error) throw Object.assign(error, { status })
-    return row(data, null)
+    return data
   }
   async saveMarketingPlanSettings(input: Parameters<GrainDataGateway['saveMarketingPlanSettings']>[0]) {
     const { scope, settings, farmId, context, expectedUpdatedAt } = input
