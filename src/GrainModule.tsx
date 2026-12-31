@@ -5676,13 +5676,19 @@ export function Basis({
         </div>
       </div>
       {marketRegion && latestReports.map((latest) => {
-        const latestBids = mars.filter((bid) => bid.feed_report_id === latest.feed_report_id && bid.bid_date === latest.bid_date)
-          .sort((a, b) => a.elevator.localeCompare(b.elevator) || (a.delivery_start ?? "").localeCompare(b.delivery_start ?? ""));
+        const reportBids = mars.filter((bid) => bid.feed_report_id === latest.feed_report_id);
         return workspace.fields.commodities.map((crop) => {
-          const quotes = latestBids.filter((bid) => bid.commodity_id === crop.id);
-          if (!quotes.length) return null;
+          const cropBids = reportBids.filter((bid) => bid.commodity_id === crop.id);
+          const date = cropBids.at(-1)?.bid_date;
+          if (!date) return null;
+          const quotes = cropBids.filter((bid) => bid.bid_date === date)
+            .sort((a, b) => a.elevator.localeCompare(b.elevator) || (a.delivery_start ?? "").localeCompare(b.delivery_start ?? ""));
           return <details key={`${latest.feed_report_id}-${crop.id}`} className="basis-usda">
-            <summary>USDA bids for {crop.name}{verifiedReports.length > 1 && ` · Report ${latest.feed_report_id}`} <time dateTime={latest.bid_date}>{formatFarmDate(latest.bid_date)}</time></summary>
+            <summary>
+              USDA bids for {crop.name}{verifiedReports.length > 1 && ` · Report ${latest.feed_report_id}`}
+              {date !== latest.bid_date && " · Earlier report"}
+              <time dateTime={date}>{formatFarmDate(date)}</time>
+            </summary>
             <p>Prices per bushel. For a basis range, we show the midpoint. These bids do not change your recorded prices.</p>
             <ul>
               {quotes.map((bid) => (

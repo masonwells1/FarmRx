@@ -100,6 +100,8 @@ const details = parseMarsReport({ results: [
   { ...detail, conventional: 'Organic' },
   { ...detail, 'basis Max': '301' },
 ] }, { reportId: '3192', marketDate: '2026-12-30' })
+const rejectedDay = parseMarsReport([{ ...detail, report_date: '12/29/2026' }, { ...detail, 'sale Type': 'Trade' }], { reportId: '3192' })
+assert(rejectedDay.reportDate === '2026-12-30' && rejectedDay.observations.length === 0, 'A prior bid cannot turn an unusable latest report into a successful import.')
 const spot = details.observations[0]!
 assert(spot?.elevator === 'Little Egypt · Country Elevators' && spot.basis === -0.115 && spot.cash_price === 4.2425 && spot.source_note === 'basis range -0.4 to 0.17', 'Preserve the trade area and published average, converting both basis endpoints to dollars before taking the midpoint.')
 assert(details.observations.length === 3 && details.observations[2]?.basis === 0.01, 'Small amounts are cents too. Areas and delivery points must not collapse into one statewide bid.')
