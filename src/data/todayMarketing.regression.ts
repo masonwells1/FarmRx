@@ -80,4 +80,11 @@ assert.equal(tied?.advantagePerBushel, 0, 'A tie is a comparison with no claimed
 assert.equal(tied?.advantageTotal, 0, 'A tie never claims extra dollars.')
 assert.equal(bestNetBid(rankedWorkspace, rankedOptions.slice(0, 1), '2027-10', 20_000, 0.15), null,
   'Do not claim a best bid when no other fresh eligible elevator exists.')
+const windows = manualCashBidsForDelivery({ ...rankedWorkspace, cash_bids: [
+  { ...town, delivery_end: '2027-10-26' }, { ...river, delivery_start: '2027-10-27' },
+] }, choices[0]!.scope, '2027-10-25', new Date('2027-10-25T18:00:00Z'), '2027-10')
+assert.equal(bestNetBid(rankedWorkspace, windows, '2027-10', 20000, 0.15), null, 'Same month alone is insufficient when delivery windows do not overlap.')
+const exact = (cost: number, volume: number) => bestNetBid(rankedWorkspace, rankedOptions, '2027-10', volume, 0.15, name => name === 'River' ? cost : 0)
+assert.equal(exact(0.50, 3.3)?.advantageTotal, 1.16, 'A $0.35 difference times 3.30 bu rounds up at $1.155.')
+assert.equal(exact(0.150001, 20000)?.advantageTotal, 0.02, 'Keep all six decimals before multiplying.')
 console.log('Today marketing summary crop selection and bid regressions passed.')

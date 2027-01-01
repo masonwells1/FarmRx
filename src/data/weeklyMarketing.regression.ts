@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { calculateCurrentMarketingPosition } from './currentMarketingPosition'
 import type { CashBid, GrainWorkspace } from './grain'
 import type { BudgetCostLine, CropBudget } from './profitability'
-import { weeklyMarketingActions } from './weeklyMarketing'
+import { netBidSummary, plannedSaleBids, weeklyMarketingActions } from './weeklyMarketing'
 
 const scope = { farm_id: 'farm', crop_year: 2027, commodity_id: 'corn', operating_entity_id: null, enterprise_label: null }
 const budget = { ...scope, id: 'budget', expected_yield_per_acre: 200, expected_price_per_bushel: 4.60,
@@ -16,7 +16,7 @@ const settings = { ...scope, harvest_month: 10, pre_harvest_limit_pct: 40, stora
   timing_by_month: { '2027-03-01': { delivery_month: '2027-10-01', payment_date: null } } }
 const contract = { ...scope, id: 'sale', buyer: 'Mill', bushels: 20000, contract_type: 'forward_cash', cash_price: 4.2,
   pricing_deadline: '2027-02-27', premium_cents_per_bu: 0 }
-function list(patch: Record<string, unknown> = {}, at = '2027-02-25T18:00:00Z') {
+function fixture(patch: Record<string, unknown>) {
   const workspace = {
     fields: { farm: { id: 'farm', time_zone: 'America/Chicago' }, commodities: [{ id: 'corn', crop_family: 'corn' }] },
     production_estimates: [{ ...scope, planted_acres: 1000, expected_bushels: 200000 }],
@@ -24,6 +24,10 @@ function list(patch: Record<string, unknown> = {}, at = '2027-02-25T18:00:00Z') 
     cash_bids: [bid], marketing_plan_settings: [settings], marketing_plan_targets: [may, { ...march, enterprise_label: 'Other' }, march], ...patch,
   } as unknown as GrainWorkspace
   const position = calculateCurrentMarketingPosition({ workspace, scope, budget, costLines })!
+  return { workspace, position }
+}
+function list(patch: Record<string, unknown> = {}, at = '2027-02-25T18:00:00Z') {
+  const { workspace, position } = fixture(patch)
   return weeklyMarketingActions(workspace, scope, position, new Date(at))
 }
 
@@ -61,4 +65,27 @@ assert.deepEqual(list({ firm_offers: [offer] }).map(item => item.kind), ['offers
 assert.match(list({ firm_offers: [{ ...offer, expires_on: '2027-02-24' }] })[0]!.title, /March/)
 assert.match(list({}, '2027-03-04T17:00:00Z')[0]!.detail, /Passed/)
 assert.match(list({ marketing_plan_targets: [{ ...march, deadline: null }] }, '2027-11-01T17:00:00Z')[0]!.detail, /delivery.*passed/)
+const october = [
+  { ...bid, id: 'town', cash_price: 5.1 },
+  { ...bid, id: 'river', elevator: 'River', cash_price: 5.25, created_at: '2027-02-25T17:00:00Z' },
+]
+const quotes = { cash_bids: october, grain_elevator_costs: [{ ...cost, elevator_key: 'river' }] }
+function compare(patch: Record<string, unknown> = {}, at = '2027-02-25T18:00:00Z') {
+  const { workspace, position } = fixture({ ...quotes, ...patch })
+  return plannedSaleBids(workspace, scope, position, new Date(at)).comparison
+}
+assert.match(list(quotes)[0]!.detail, /Home at \$5\.10.*Net \$4\.95/, 'Weekly action must follow the highest net, even when the higher gross is newer.')
+assert.equal(netBidSummary(compare()!), 'Home pays $800 more than River on 20,000 bu.')
+assert.equal(netBidSummary(compare({ grain_contracts: [{ ...contract, bushels: 12000 }] })!), 'Home pays $320 more than River on 8,000 bu.')
+assert.equal(compare({ grain_contracts: [{ ...basis, bushels: 7500 }] })?.bushels, 12500)
+assert.equal(compare({ grain_sale_limits: [{ ...scope, sale_limit_bushels: 5000 }] })?.advantageTotal, 200)
+assert.equal(compare({ firm_offers: [{ ...offer, bushels: 72500 }] })?.bushels, 7500, 'An open offer reserves part of the preharvest limit.')
+assert.equal(compare({ firm_offers: [offer] }), null)
+assert.equal(compare({ firm_offers: [{ ...offer, expires_on: '2027-02-24' }] })?.bushels, 20000)
+assert.equal(compare({ marketing_plan_settings: [] }), null)
+assert.equal(compare({ marketing_plan_targets: [] }), null)
+assert.equal(compare({ grain_contracts: [contract], marketing_plan_targets: [march] }), null)
+assert.equal(compare({ marketing_plan_targets: [{ ...march, deadline: '2027-02-24' }] }), null)
+assert.equal(compare({ marketing_plan_settings: [{ ...settings, pre_harvest_limit_pct: 5 }] })?.bushels, 10000)
+assert.match(netBidSummary(compare({ grain_elevator_costs: [{ ...cost, elevator_key: 'river', cost_per_bushel: 0.30 }] })!), /tie on 20,000 bu/)
 console.log('Weekly marketing plan, contract, limit, date and bid checks passed.')

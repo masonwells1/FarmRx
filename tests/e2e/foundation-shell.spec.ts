@@ -5228,17 +5228,6 @@ test('Best net bid compares only fresh quotes for the next planned delivery and 
       cash_price: 5.80, delivery_start: '2027-11-01', delivery_end: '2027-11-30' },
     { ...quote, id: '00000000-0000-4000-8000-000000007405', elevator: 'Old bid', bid_date: '2026-07-01',
       cash_price: 6, delivery_start: '2027-10-01', delivery_end: '2027-10-31' })
-  await page.route('**/rest/v1/grain_contracts*', async route => {
-    const query = new URL(route.request().url()).searchParams
-    const id = query.get('id')
-    if (route.request().method() === 'GET' && id && query.get('farm_id') === 'eq.' + farmA) {
-      await fulfillJson(route, contracts.filter(row => id === 'eq.' + row.id)); return
-    }
-    if (route.request().method() !== 'POST') return route.fallback()
-    const row = { ...route.request().postDataJSON(), created_at: now, updated_at: now }
-    contracts.push(row)
-    await fulfillJson(route, row)
-  })
   await page.route('https://*.supabase.co/functions/v1/deliver-grain-alert', route => fulfillJson(route, {}))
   await page.goto('/today')
   const best = page.locator('.best-net-bid')
@@ -5248,6 +5237,8 @@ test('Best net bid compares only fresh quotes for the next planned delivery and 
   await expect(best).toContainText('$800 more')
   await expect(best).toContainText('20,000 bu')
   const week = page.getByRole('region', { name: 'Marketing this week' })
+  await expect(week).toContainText('Home elevator at $5.10/bu')
+  await expect(page.locator('.today-marketing-summary')).toContainText('$54,000.00')
   await week.getByRole('link', { name: 'Review marketing plan' }).click()
   const position = page.locator('.marketing-position-summary')
   await expect(position.locator('.best-net-bid')).toContainText('$800 more')
@@ -5267,13 +5258,20 @@ test('Best net bid compares only fresh quotes for the next planned delivery and 
   expect(elevatorCostCalls).toEqual([])
   expect(staleElevatorCostCalls).toEqual([])
   const saved = { contracts: structuredClone(contracts), targets: structuredClone(targets), settings: structuredClone(settings) }
+  const preview = position.locator('.sale-preview')
+  await preview.locator('summary').click()
+  await expect(preview.getByLabel('Sale bid')).toHaveValue('5.1')
+  await preview.getByRole('button', { name: 'Use 20,000 bu' }).click()
+  await expect(preview.getByLabel('Bushels to sell')).toHaveValue('20000')
+  await expect(preview).toContainText('$5,000.00 total')
+  await homeCost.fill('0.40')
+  await expect(best).toContainText('River pays $4,200 more')
+  await expect(preview.getByLabel('Sale bid')).toHaveValue('5.1')
+  await row('Home elevator').getByRole('button', { name: 'Undo edit' }).click()
   await row('River').getByRole('button', { name: /Use October 2027 bid/ }).click()
-  await position.locator('.sale-preview summary').click()
-  await expect(position.locator('.sale-preview .best-net-bid')).toContainText('20,000 bu')
-  await position.locator('.sale-preview').getByRole('button', { name: 'Use 20,000 bu' }).click()
-  await expect(position.locator('.sale-preview').getByLabel('Bushels to sell')).toHaveValue('20000')
-  await expect(position.locator('.sale-preview').getByLabel('Sale bid')).toHaveValue('5.25')
-  await position.locator('.sale-preview').getByRole('button', { name: 'Review sale' }).click()
+  await expect(preview.getByLabel('Sale bid')).toHaveValue('5.25')
+  await expect(preview).toContainText('$4,200.00 total')
+  await preview.getByRole('button', { name: 'Review sale' }).click()
   const form = page.locator('form.contract-entry')
   await expect(form.getByLabel('Buyer')).toHaveValue('River')
   await expect(form.getByLabel('Cash $/bu')).toHaveValue('5.25')
