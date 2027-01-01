@@ -479,6 +479,7 @@ export function NeedsEstimate({ tabLabel, hasCrops, canWrite = true }: { tabLabe
  * a button that always fails. */
 export function GrainPage({ services, canManageFarm = false }: { services: GrainServices; canManageFarm?: boolean }) {
   const [workspace, setWorkspace] = useState<GrainWorkspace | null>(null);
+  const formDrafts = useFormDrafts();
   const [attentionQueueKey, setAttentionQueueKey] = useState<string | null>(null);
   const [lastReceiptId, setLastReceiptId] = useState<string | null>(null);
   const receipt = useSaveReceipt(lastReceiptId);
@@ -1219,6 +1220,8 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
             const matches = workspace.production_estimates.filter(row => row.crop_year === year);
             const next = matches.find(row => row.commodity_id === selectedEstimate.commodity_id && row.operating_entity_id === selectedEstimate.operating_entity_id && row.enterprise_label === selectedEstimate.enterprise_label) ?? matches[0];
             if (budgetPlanId) setLeftBudget(location.key);
+            // Returning to a linked plan after changing years starts from its planned delivery.
+            if (view?.section === "bid" && next && next.id !== selectedEstimate.id) formDrafts?.clear(bidDraftKey);
             setSelectedEstimateId(next?.id ?? selectedEstimate.id);
             setFilterYear(year || null);
             setEditingTarget(null);
