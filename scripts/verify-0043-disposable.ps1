@@ -206,6 +206,7 @@ begin
       ('reschedule_program_pass','p_farm_id uuid, p_operation_id uuid, p_assigned_pass_id uuid, p_due_on date, p_timing_label text'),
       ('save_crop_harvest_versioned','p_farm_id uuid, p_operation_id uuid, p_expected_updated_at timestamp with time zone, p_entry jsonb'),
       ('save_field_bundle_versioned','p_farm_id uuid, p_operation_id uuid, p_expected_versions jsonb, p_draft jsonb'),
+      ('save_grain_elevator_cost','p_farm_id uuid, p_elevator_key text, p_cost_per_bushel numeric, p_expected_updated_at timestamp with time zone'),
       ('request_has_farm_access_epoch','target_farm_id uuid'),
       ('amend_grain_contract','p_farm_id uuid, p_contract_id uuid, p_expected timestamp with time zone, p_request jsonb'),
       ('save_marketing_plan_settings','p_farm_id uuid, p_crop_year integer, p_commodity_id text, p_operating_entity_id uuid, p_enterprise_label text, p_harvest_month integer, p_pre_harvest_limit_pct numeric, p_storage_capacity_bushels numeric, p_cash_needed_by date, p_cash_need_amount numeric, p_timing_by_month jsonb, p_expected_updated_at timestamp with time zone'),
@@ -245,8 +246,8 @@ begin
     and p.prosecdef
     and has_function_privilege('authenticated', p.oid, 'execute');
 
-  if v_allowed_definers <> 66 or v_actual_definers <> 66 then
-    raise exception 'authenticated SECURITY DEFINER ACL allowlist drift: expected 66, matched %, actual %',
+  if v_allowed_definers <> 67 or v_actual_definers <> 67 then
+    raise exception 'authenticated SECURITY DEFINER ACL allowlist drift: expected 67, matched %, actual %',
       v_allowed_definers, v_actual_definers;
   end if;
 

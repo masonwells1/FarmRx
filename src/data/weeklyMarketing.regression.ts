@@ -31,6 +31,12 @@ assert.match(list()[0]!.detail, /Net \$4\.75\/bu after budget hauling/, 'The $4.
 assert.match(list()[0]!.detail, /20,000 bu.*Mar 3, 2027.*meets/)
 assert.doesNotMatch(list({}, '2027-02-25T04:00:00Z')[0]!.detail, /Due Mar/, 'Still Wednesday on the farm')
 assert.match(list({ cash_bids: [{ ...bid, cash_price: 4.899999 }] })[0]!.detail, /4.899999.*below/)
+const cost = { farm_id: 'farm', elevator_key: 'home', cost_per_bushel: 0.34, updated_at: bid.updated_at }
+assert.match(list({ grain_elevator_costs: [cost] })[0]!.detail, /Net \$4\.56\/bu.*is below your \$4\.75\/bu net target/, 'Do not call an unprofitable net a hit just because the gross bid met the target.')
+assert.match(list({ grain_elevator_costs: [{ ...cost, cost_per_bushel: 0 }] })[0]!.detail, /Net \$4\.90\/bu.*meets/)
+for (const other of [{ ...cost, farm_id: 'other' }, { ...cost, elevator_key: 'other' }, { ...cost, cost_per_bushel: null }]) {
+  assert.deepEqual(list({ grain_elevator_costs: [other] }), list(), 'A reset, another location or another farm cannot replace budget hauling.')
+}
 const novemberBid = { ...bid, id: 'november-bid', elevator: 'West elevator', cash_price: 5.25, delivery_start: '2027-11-01', delivery_end: '2027-11-30' }
 const novemberEndOnly = { ...novemberBid, delivery_start: null }
 assert.equal(list({ cash_bids: [novemberEndOnly] })[0]!.kind, 'bid', 'A November end alone cannot cover the October target.')

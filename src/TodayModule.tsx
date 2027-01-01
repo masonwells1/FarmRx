@@ -13,6 +13,8 @@ import type { ProfitabilityRepository, ProfitabilityWorkspace } from './data/pro
 import { calculateCurrentMarketingPosition, profitAtBid } from './data/currentMarketingPosition'
 import { manualCashBidsForDelivery, todayMarketingChoices } from './data/todayMarketing'
 import { nextPlannedDeliveryMonth } from './data/weeklyMarketing'
+import { elevatorPrice } from './data/cropTargets'
+import { elevatorCost } from './data/elevatorCosts'
 import { todayGrainLine, todayNextUp, todayRecordTiles, todaySprayWindow, type TodayGrainLine, type TodayNextUpItem, type TodaySprayCard } from './data/today'
 import { readCachedForecast } from './data/weatherService'
 import { glyph, tileGlyphs } from './components/RecordGlyphs'
@@ -140,7 +142,8 @@ export function TodayPage({ fieldsRepository, equipmentTasksRepository, notifica
   const matchingFreshQuotes = quoteOptions.filter(row => row.fresh && row.matchesDelivery)
   const localBid = matchingFreshQuotes[0]?.bid ?? null
   const trialBid = localBid?.cash_price ?? marketingPosition?.budgetBid ?? null
-  const bidProfit = trialBid !== null && marketingPosition ? profitAtBid(marketingPosition, trialBid) : null
+  const buyerCost = grain && localBid ? elevatorCost(grain, localBid.elevator)?.cost_per_bushel : null
+  const bidProfit = trialBid !== null && marketingPosition ? profitAtBid(marketingPosition, trialBid, buyerCost ?? marketingPosition.deliveryCostPerBushel) : null
   const grainLine = todayGrainLine({ profile, grain, today, estimateId: marketingChoice?.estimate.id })
   const tiles = todayRecordTiles(profile, nextUp)
   const stillLoading = snapshots.equipment.status === 'loading' || snapshots.notifications.status === 'loading' || snapshots.fields.status === 'loading' || snapshots.inventory.status === 'loading'
@@ -174,7 +177,8 @@ export function TodayPage({ fieldsRepository, equipmentTasksRepository, notifica
               <div><dt>{localBid ? 'Fresh bid' : 'Budget bid'}</dt><dd>{pricePerBu(trialBid)}</dd></div>
             </dl>
             {localBid && <p>{localBid.elevator} · {formatFarmDate(localBid.bid_date)}
-              {localBid.delivery_start && ' · ' + new Date(matchingFreshQuotes[0]!.deliveryMonth + '-01T12:00:00').toLocaleString('en-US', { month: 'long', year: 'numeric' }) + ' delivery'}</p>}
+              {localBid.delivery_start && ' · ' + new Date(matchingFreshQuotes[0]!.deliveryMonth + '-01T12:00:00').toLocaleString('en-US', { month: 'long', year: 'numeric' }) + ' delivery'}
+              {buyerCost != null && localBid.cash_price !== null && <> · Net {pricePerBu(elevatorPrice(localBid.cash_price, -buyerCost))} after {pricePerBu(buyerCost)} saved hauling and fees</>}</p>}
             {matchingFreshQuotes.length > 1 && <p>{matchingFreshQuotes.length} current bids. Compare hauling in the plan.</p>}
             {!localBid && quoteOptions.length > 0 && <p>{quoteOptions.some(row => row.matchesDelivery)
               ? 'Older quote. Check a fresh bid for this delivery.'

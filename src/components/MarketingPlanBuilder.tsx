@@ -3,6 +3,7 @@ import type { CropBudget, BudgetCostLine } from '../data/profitability'
 import type { GrainServices, GrainWorkspace, PositionScope } from '../data/grain'
 import { grainBidFormat, sameScope } from '../data/grain'
 import type { MarketingPlanSettings, MarketingPlanTarget } from '../data/grain'
+import type { ElevatorCost } from '../data/elevatorCosts'
 import { marketingBudget, missingMarketingCosts } from '../data/marketingBudget'
 import { farmCalendarDate } from '../data/farmDates'
 import { productionCost, planShare } from '../data/cropTargets'
@@ -45,6 +46,7 @@ export function MarketingPlanBuilder({
   onToggleSeason,
   saleLimit,
   onChecksSaved,
+  onCostSaved,
   onSaved,
 }: {
   workspace: GrainWorkspace
@@ -57,6 +59,7 @@ export function MarketingPlanBuilder({
   onToggleSeason: () => void
   saleLimit: number | null
   onChecksSaved: (row: MarketingPlanSettings, added: MarketingPlanTarget[]) => void
+  onCostSaved: (cost: ElevatorCost) => void
   onSaved: () => Promise<void>
 }) {
   const [budgetData, setBudgetData] = useState<BudgetData>(null)
@@ -330,7 +333,7 @@ export function MarketingPlanBuilder({
     <fieldset disabled={saving} className="grain-section marketing-plan-builder" aria-labelledby="marketing-plan-builder-title"
       onChange={() => { setNotice(''); setFormError('') }}>
       {position && estimate && <WeeklyMarketing workspace={workspace} estimate={estimate} position={position} />}
-      {position && estimate && <MarketingPositionSummary estimate={estimate} position={position} workspace={workspace} preferredBidId={recordedBidId} />}
+      {position && estimate && <MarketingPositionSummary repository={services.grainRepository} estimate={estimate} position={position} workspace={workspace} preferredBidId={recordedBidId} onCostSaved={onCostSaved} />}
       <div className="section-heading"><div><h2 id="marketing-plan-builder-title">{preview ? 'Build plan from budget' : 'Your saved targets'}</h2>
         <p>{budget.name} · {money.format(total)}/ac costs · {money.format(delivery)}/bu extra delivery</p></div></div>
       {costReminder && <strong className="panel-note">{costReminder}</strong>}

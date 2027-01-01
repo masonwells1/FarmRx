@@ -1,5 +1,6 @@
 import { observationFresh } from '../../supabase/functions/_shared/grainAlertRecheck'
 import { elevatorPrice } from './cropTargets'
+import { elevatorCost } from './elevatorCosts'
 import { formatFarmDate } from '../lib/farmDate'
 import type { CurrentMarketingPosition } from './currentMarketingPosition'
 import { farmCalendarDate } from './farmDates'
@@ -123,15 +124,23 @@ export function weeklyMarketingActions(workspace: GrainWorkspace, scope: Positio
       deliveryMonth: delivery?.slice(0, 7),
       detail: `${pace} Get ${delivery ? 'an updated bid for ' + month(delivery) + ' delivery' : 'a ' + scope.crop_year + '-crop bid'}. Saved target ${price(saved)}.${goal}` })
   } else {
-    // Both saved targets and local bids are elevator prices. Subtract the same budget hauling from each.
-    const net = elevatorPrice(targetBid.cash_price!, -position.deliveryCostPerBushel)
+    // Targets include budget hauling. The buyer's saved cost replaces it only on that buyer's bid.
+    const cost = elevatorCost(workspace, targetBid.elevator)?.cost_per_bushel
+    const net = elevatorPrice(targetBid.cash_price!, -(cost ?? position.deliveryCostPerBushel))
     const netTarget = elevatorPrice(saved, -position.deliveryCostPerBushel)
     const comparison = net >= netTarget ? 'meets' : 'is below'
-    const difference = goalBid !== null && goalBid > targetBid.cash_price! && targetBid.cash_price! >= saved
-      ? ' Still ' + price(goalBid - targetBid.cash_price!) + ' below the ' + price(goalBid) + ' goal.' : goal
     const bidDeliveryMonth = delivery ?? targetBid.delivery_start ?? targetBid.bid_date
-    actions.push({ kind: 'plan', title,
-      detail: `${pace} ${targetBid.elevator} at ${price(targetBid.cash_price!)} (${month(bidDeliveryMonth)} delivery · bid ${formatFarmDate(targetBid.bid_date)}) ${comparison} your ${price(saved)} target.${difference} Net ${price(net)} after budget hauling.` })
+    const quote = `${pace} ${targetBid.elevator} at ${price(targetBid.cash_price!)} (${month(bidDeliveryMonth)} delivery · bid ${formatFarmDate(targetBid.bid_date)})`
+    if (cost != null) {
+      const netGoal = goalBid === null ? null : elevatorPrice(goalBid, -position.deliveryCostPerBushel)
+      actions.push({ kind: 'plan', title,
+        detail: `${quote}. Net ${price(net)} after ${price(cost)} saved hauling and fees ${comparison} your ${price(netTarget)} net target.` +
+          (netGoal !== null && netGoal !== netTarget ? ' Current net goal ' + price(netGoal) + '.' : '') })
+    } else {
+      const difference = goalBid !== null && goalBid > targetBid.cash_price! && targetBid.cash_price! >= saved
+        ? ' Still ' + price(elevatorPrice(goalBid, -targetBid.cash_price!)) + ' below the ' + price(goalBid) + ' goal.' : goal
+      actions.push({ kind: 'plan', title, detail: `${quote} ${comparison} your ${price(saved)} target.${difference} Net ${price(net)} after budget hauling.` })
+    }
   }
   return actions
 }

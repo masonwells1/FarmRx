@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import { HARVEST_LOAD_SUM_LIMIT, READ_PAGE_SIZE, readAllPages } from './SupabaseGrainDataGateway'
 
+const costKeys = ['home', 'mill', 'south']
+const costs = await readAllPages(async after => {
+  const rest = costKeys.filter(key => after === null || key > after)
+  return { data: rest.slice(0, 1).map(elevator_key => ({ elevator_key })), count: rest.length, error: null }
+}, Infinity, 'elevator_key')
+assert.deepEqual(costs.data, costKeys.map(elevator_key => ({ elevator_key })), 'Read all elevator settings even with a small server cap.')
+
 // A stand-in for PostgREST answering a keyset page (`order=id`, `id=gt.<after>`, `limit`): at most `cap`
 // rows, silently, the way the real server does. Its exact count is, like the real one, the number of rows
 // the request's filter matches -- the rows after the cursor, not the whole table -- and only when
