@@ -3384,6 +3384,7 @@ test('open Grain picks up new Illinois bids and corrections without disturbing a
   const bids = [...rows.cash_bids!]
   const unexpected = await mockSupabase(page, [farm], [], true, 1, ownerProfile, userId, {}, {
     ...rows, cash_bids: bids, crop_assignments: [],
+    commodities: [...rowsFor('commodities', farm), { id: 'soybeans', name: 'Soybeans', crop_family: 'soybeans', traits: {}, is_active: true, created_at: now, updated_at: now }],
     usda_market_reports: [{ report_id: '3192', name: 'Illinois Grain Bids', geography: 'IL', geography_label: 'Illinois', verified_at: now, verification_note: null, created_at: now, updated_at: now }],
   })
   farmRegions[farm.id] = 'IL'
@@ -3407,6 +3408,13 @@ test('open Grain picks up new Illinois bids and corrections without disturbing a
   await elevator.fill('My elevator')
   const manualPrice = page.locator('.basis-entry').getByLabel(/Cash price/)
   await manualPrice.fill('4.15')
+  const crop = page.locator('.basis-entry').getByLabel('Crop')
+  await crop.selectOption('soybeans')
+  await expect(manualPrice).toHaveValue('')
+  await expect(elevator).toHaveValue('')
+  await manualPrice.fill('11.90')
+  await crop.selectOption(commodityId)
+  await expect(manualPrice).toHaveValue('4.15')
   const panel = page.locator('.basis-usda').filter({ hasText: 'USDA bids for Corn' })
   await expect(panel).toHaveCount(0)
   const initialReads = reads
@@ -3444,6 +3452,8 @@ test('open Grain picks up new Illinois bids and corrections without disturbing a
   await panel.locator('summary').click()
   await expect(panel.getByText('Jan 2027', { exact: true })).toBeVisible()
   await expect(elevator).toHaveValue('My elevator')
+  await crop.selectOption('soybeans')
+  await expect(manualPrice).toHaveValue('11.90')
   expect(unexpected).toEqual([])
 })
 

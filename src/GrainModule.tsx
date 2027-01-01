@@ -5675,9 +5675,8 @@ export function Basis({
   const drafts = useFormDrafts();
   const farmToday = () => planDateFor(new Date(), workspace.fields.farm.time_zone);
   const today = farmToday();
-  const [draft, setDraft] = useState<BidDraft>(() => drafts?.get<BidDraft>(draftKey) ?? {
-    elevator: "", cropChoice: null, basis: "", cashPrice: "", bidDate: today, monthChoice: null,
-  });
+  const emptyBid = { elevator: "", cropChoice: null, basis: "", cashPrice: "", bidDate: today, monthChoice: null };
+  const [draft, setDraft] = useState<BidDraft>(() => drafts?.get<BidDraft>(draftKey) ?? emptyBid);
   const { elevator, cropChoice, basis, cashPrice, bidDate, monthChoice } = draft;
   const commodity = bidEstimate?.commodity_id ?? cropChoice
     ?? workspace.fields.commodities.find((item) => workspace.fields.crop_assignments.some((assignment) => assignment.commodity_id === item.id))?.id
@@ -5696,6 +5695,13 @@ export function Basis({
     const next = { ...draft, cropChoice: commodity, monthChoice: deliveryMonth, ...change };
     drafts?.set(draftKey, next);
     setDraft(next);
+  }
+  function changeCrop(cropChoice: string) {
+    drafts?.set(`${draftKey}:${commodity}`, { ...draft, cropChoice: commodity });
+    const key = `${draftKey}:${cropChoice}`;
+    const savedBid = drafts?.get<BidDraft>(key);
+    drafts?.clear(key);
+    edit(savedBid ?? { ...emptyBid, cropChoice });
   }
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -5887,7 +5893,7 @@ export function Basis({
           <select
             value={commodity}
             disabled={savingBid}
-            onChange={(event) => edit({ cropChoice: event.target.value })}
+            onChange={(event) => changeCrop(event.target.value)}
           >
             {workspace.fields.commodities.map((item) => (
               <option key={item.id} value={item.id}>
