@@ -815,6 +815,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
         checking = false;
       }
     };
+    // App revalidates access and remounts Grain on "online", loading the bids there.
     const timer = window.setInterval(check, 60_000);
     document.addEventListener("visibilitychange", check);
     return () => {
@@ -5689,8 +5690,8 @@ export function Basis({
   const receipt = useSaveReceipt(receiptId);
   const selectedCrop = workspace.fields.commodities.find(item => item.id === commodity);
   const submitLock = useDraftLock(draftKey);
+  const [savingBid, setSavingBid] = useState(false);
   function edit(change: Partial<BidDraft>) {
-    if (submitLock.current.locked) return;
     // Reconnect remounts the farm. Keep the exact crop and delivery the farmer was entering.
     const next = { ...draft, cropChoice: commodity, monthChoice: deliveryMonth, ...change };
     drafts?.set(draftKey, next);
@@ -5737,6 +5738,7 @@ export function Basis({
       if (basisLooksLikeCents(parsedBasis) && !(await confirmDialog(basisCentsPrompt(parsedBasis)))) return;
       const id = services.createGrainId();
       setReceiptId(id);
+      setSavingBid(true);
       await services.grainRepository.saveCashBid({
         id,
         farm_id: workspace.fields.farm.id,
@@ -5755,10 +5757,12 @@ export function Basis({
         updated_at: timestamp,
       });
       drafts?.clear(draftKey);
+      setSavingBid(false);
       setDraft({ ...draft, basis: "", cashPrice: "", bidDate: farmToday(), monthChoice: bidEstimate ? null : "" });
       setError("");
       await onSaved();
     } catch (exception) {
+      setSavingBid(false);
       setReceiptId(null);
       setError(farmerError(exception, "save this cash bid"));
     } finally {
@@ -5869,6 +5873,7 @@ export function Basis({
             list="basis-elevator-suggestions"
             maxLength={200}
             value={elevator}
+            disabled={savingBid}
             onChange={(event) => edit({ elevator: event.target.value })}
           />
         </label>
@@ -5881,6 +5886,7 @@ export function Basis({
           Crop
           <select
             value={commodity}
+            disabled={savingBid}
             onChange={(event) => edit({ cropChoice: event.target.value })}
           >
             {workspace.fields.commodities.map((item) => (
@@ -5899,6 +5905,7 @@ export function Basis({
             inputMode="decimal"
             required={!!bidEstimate}
             value={cashPrice}
+            disabled={savingBid}
             onChange={(event) => edit({ cashPrice: event.target.value })}
           />
         </label>
@@ -5913,6 +5920,7 @@ export function Basis({
             placeholder="Basis $/bu (e.g. -0.35)"
             aria-describedby="basis-sign-hint"
             value={basis}
+            disabled={savingBid}
             onChange={(event) => edit({ basis: event.target.value })}
           />
         </label>
@@ -5927,6 +5935,7 @@ export function Basis({
             type="date"
             max={today}
             value={bidDate}
+            disabled={savingBid}
             onChange={(event) => edit({ bidDate: event.target.value })}
           />
         </label>
@@ -5935,11 +5944,12 @@ export function Basis({
           <input
             type="month"
             value={deliveryMonth}
+            disabled={savingBid}
             onChange={(event) => edit({ monthChoice: event.target.value })}
           />
         </label>
-        <button className="secondary-action" type="submit">
-          {bidEstimate ? "Save cash bid" : "Add basis"}
+        <button className="secondary-action" type="submit" disabled={submitLock.current.locked}>
+          {savingBid ? "Saving bid…" : bidEstimate ? "Save cash bid" : "Add basis"}
         </button>
         {bidEstimate && receipt === "saved" ? <span className="save-receipt save-receipt-saved" role="status">Cash bid saved. Your marketing plan is unchanged.</span> : <SaveReceipt state={receipt} />}
         {bidEstimate && <Link className="secondary-action" to="/grain/plan" state={{ kind: "grain-view", estimateId: bidEstimate.id, year: bidEstimate.crop_year, bidId: receiptId }}>Back to {bidEstimate.crop_year} marketing plan</Link>}

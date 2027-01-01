@@ -711,7 +711,7 @@ try {
   mutate('src/data/basisMath.ts', (source) => source.replace('...workspace.cash_bids.filter((bid) => !isMarsBid(bid)).map((bid) => bid.elevator),', '...workspace.cash_bids.map((bid) => bid.elevator),'))
   detected('a USDA market location is suggested as a buyer', 'gl3:suggestions-exclude-feed')
   reset()
-  mutate('src/GrainModule.tsx', (source) => source.replace('const [elevator, setElevator] = useState("");', 'const [elevator, setElevator] = useState("Cargill - Olney");'))
+  mutate('src/GrainModule.tsx', (source) => source.replace('elevator: "", cropChoice: null', 'elevator: "Cargill - Olney", cropChoice: null'))
   detected('a buyer is hardcoded into the bid form again', 'gl3:no-hardcoded-buyer')
   reset()
   mutate('src/GrainModule.tsx', (source) => source.replace('list="basis-elevator-suggestions"', 'readOnly'))
