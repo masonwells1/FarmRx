@@ -83,6 +83,10 @@ assert.equal(compare({ firm_offers: [{ ...offer, bushels: 72500 }] })?.bushels, 
 assert.equal(compare({ firm_offers: [offer] }), null)
 assert.equal(compare({ firm_offers: [{ ...offer, expires_on: '2027-02-24' }] })?.bushels, 20000)
 assert.equal(compare({ marketing_plan_settings: [] }), null)
+assert.equal(compare({ marketing_plan_settings: [{ ...settings, timing_by_month: { [march.target_month]: { delivery_month: null } } }] }), null)
+assert.equal(compare({ cash_bids: [
+  { ...october[0], delivery_end: null }, { ...october[1], delivery_start: null, delivery_end: '2027-10-01' },
+] })?.advantageTotal, 800, 'A start-only and an end-only quote for the same day can both serve that delivery.')
 assert.equal(compare({ marketing_plan_targets: [] }), null)
 assert.equal(compare({ grain_contracts: [contract], marketing_plan_targets: [march] }), null)
 assert.equal(compare({ marketing_plan_targets: [{ ...march, deadline: '2027-02-24' }] }), null)

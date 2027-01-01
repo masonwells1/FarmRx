@@ -50,7 +50,7 @@ export function plannedSaleBids(workspace: GrainWorkspace, scope: PositionScope,
   const limits = marketingLimits(workspace, scope, position.productionBushels, now)
   const { targets, remaining } = planProgress(workspace, scope, position)
   const first = remaining[0]
-  const deliveryMonth = first && limits.settings?.timing_by_month[first.target.target_month]?.delivery_month.slice(0, 7)
+  const deliveryMonth = first && limits.settings?.timing_by_month[first.target.target_month]?.delivery_month?.slice(0, 7)
   const bidOptions = manualCashBidsForDelivery(workspace, scope, today, now, deliveryMonth)
   const matching = bidOptions.filter(row => row.fresh && row.matchesDelivery)
   // Open offers reserve capacity but do not fulfill a target. Round down to sellable hundredths.
