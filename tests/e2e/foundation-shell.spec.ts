@@ -3376,6 +3376,77 @@ test('Today opens by default with record tiles and Next up, and hands the Rain a
   expect(unexpected).toEqual([])
 })
 
+test('open Grain picks up new Illinois bids and corrections without disturbing a manual bid', async ({ page, context }) => {
+  await seedSession(context)
+  await page.clock.install()
+  const farm = farms[0]!
+  const rows = todayRows(farm)
+  const bids = [...rows.cash_bids!]
+  const unexpected = await mockSupabase(page, [farm], [], true, 1, ownerProfile, userId, {}, {
+    ...rows, cash_bids: bids, crop_assignments: [],
+    usda_market_reports: [{ report_id: '3192', name: 'Illinois Grain Bids', geography: 'IL', geography_label: 'Illinois', verified_at: now, verification_note: null, created_at: now, updated_at: now }],
+  })
+  farmRegions[farm.id] = 'IL'
+  let probes = 0
+  let reads = 0
+  await page.route('https://*.supabase.co/rest/v1/cash_bids*', async route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (url.searchParams.get('select') !== 'id,updated_at') {
+      reads++
+      return route.fallback()
+    }
+    expect(request.headers()['x-farm-rx-expected-user-id']).toBe(userId)
+    expect(exactQuery(url, { select: 'id,updated_at', farm_id: 'eq.' + farm.id, order: 'updated_at.desc,id.desc', limit: '1' })).toBe(true)
+    probes++
+    const { id, updated_at } = bids.at(-1) as { id: string; updated_at: string }
+    await fulfillJson(route, [{ id, updated_at }])
+  })
+  await page.goto('/grain/storage')
+  const elevator = page.locator('#grain-bid-elevator')
+  await elevator.fill('My elevator')
+  const manualPrice = page.locator('.basis-entry').getByLabel(/Cash price/)
+  await manualPrice.fill('4.15')
+  const panel = page.locator('.basis-usda').filter({ hasText: 'USDA bids for Corn' })
+  await expect(panel).toHaveCount(0)
+  const initialReads = reads
+  await page.clock.fastForward(60_000)
+  await expect.poll(() => probes).toBe(1)
+  const incoming = { ...bids[0] as object, id: '00000000-0000-4000-8000-000000000096', commodity_id: commodityId,
+    elevator: 'Little Egypt', bid_date: '2026-12-31', delivery_start: '2027-01-01', delivery_end: '2027-01-31', cash_price: 4.31, basis: -0.12, notes: '[USDA MARS 3192 · Illinois]',
+    feed_source: 'usda_mars', feed_report_id: '3192', feed_geography: 'IL', updated_at: '2026-12-31T22:31:00Z' }
+  bids.push(incoming)
+  await page.evaluate(() => Object.defineProperty(document, 'hidden', { value: true, configurable: true }))
+  await page.clock.fastForward(60_000)
+  expect(probes).toBe(1)
+  expect(reads).toBe(initialReads)
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, 'hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await panel.locator('summary').click()
+  await expect(panel.getByRole('listitem')).toContainText('Cash $4.31')
+  incoming.cash_price = 4.32
+  incoming.updated_at = '2026-12-31T22:33:00Z'
+  await page.clock.fastForward(60_000)
+  await expect(panel.getByRole('listitem')).toContainText('Cash $4.32')
+  await page.evaluate(() => Object.defineProperty(navigator, 'onLine', { value: false, configurable: true }))
+  incoming.cash_price = 4.33
+  incoming.updated_at = '2026-12-31T22:35:00Z'
+  await page.clock.fastForward(60_000)
+  expect(probes).toBe(3)
+  await page.evaluate(() => {
+    Reflect.deleteProperty(navigator, 'onLine')
+    window.dispatchEvent(new Event('online'))
+  })
+  await expect(panel).toContainText('Cash $4.33')
+  await expect(manualPrice).toHaveValue('4.15')
+  await panel.locator('summary').click()
+  await expect(panel.getByText('Jan 2027', { exact: true })).toBeVisible()
+  await expect(elevator).toHaveValue('My elevator')
+  expect(unexpected).toEqual([])
+})
+
 test('Bins & basis shows the latest Illinois USDA bids separately from farm bids', async ({ page, context }) => {
   await seedSession(context)
   const farm = farms[0]!

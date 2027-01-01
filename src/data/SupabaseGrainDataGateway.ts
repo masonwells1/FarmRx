@@ -162,6 +162,15 @@ export function grainLoadPayload(id: string, draft: GrainLoadDraft): Record<stri
 function contractDeliveryColumns(value: GrainContractDelivery) { const { id, farm_id, grain_contract_id, bushels, delivered_on, note } = value; return { id, farm_id, grain_contract_id, bushels, delivered_on, note } }
 async function confirmDelete(table: 'marketing_alert_rules' | 'firm_offers', farmId: string, id: string, context: FarmOperationContext) { const deleted = await bindFarmOperationRequest(supabase.from(table).delete().eq('farm_id', farmId).eq('id', id).select('id'), context); if (deleted.error) throw deleted.error; if (Array.isArray(deleted.data) && deleted.data.some((row) => row.id === id)) return; throw new Error(DELETE_PERMISSION_MESSAGE) }
 
+export async function readBidVersion(context: FarmOperationContext) {
+  const query = supabase.from('cash_bids').select('id,updated_at').eq('farm_id', context.farmId)
+    .order('updated_at', { ascending: false }).order('id', { ascending: false }).limit(1)
+    .abortSignal(AbortSignal.timeout(15_000))
+  const { data, error } = await bindFarmOperationRequest(query, context)
+  if (error) throw error
+  return data?.[0] ?? null
+}
+
 export class SupabaseGrainDataGateway implements GrainDataGateway {
   async loadWorkspace(farmId: string): Promise<GrainRowBundle> {
     const [permission, production_estimates, grain_contracts, grain_contract_deliveries, marketing_plan_targets, insurance_units, grain_bins, bin_inventory, bin_transactions, cash_bids, manual_cash_bids, per_commodity_cash_bids, usda_report_dates, usda_market_reports, marketing_alert_rules, firm_offers, grain_alert_settings, grainEmailOwner, grain_sale_limits, grain_carry_settings, grain_carry_grids, contract_audit_probe, load_effects_probe, bin_lots_probe, grain_loads, grain_settlements, grain_settlement_payments, contract_details_probe, grain_contract_attachments, marketing_plan_settings, elevatorCosts] = await Promise.all([

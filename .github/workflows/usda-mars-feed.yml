@@ -1,12 +1,11 @@
 name: USDA MARS basis feed
 
-# GL-1: pull the daily USDA cash-grain-bid reports once per market day. 4:30 PM and a
-# 7:00 PM retry, Chicago time, on weekdays; both UTC offsets are listed because cron
-# runs in UTC, and the function is idempotent so the extra hour is harmless.
+# Backup to the FarmRx Supabase schedule. Offset from the primary and quarter-hour
+# alert checks. Reports already accepted for the Chicago market day are skipped.
 on:
   schedule:
-    - cron: '30 21,22 * * 1-5'
-    - cron: '0 0,1 * * 2-6'
+    - cron: '47 22,23 * * 1-5'
+    - cron: '17 0,1 * * 2-6'
   workflow_dispatch:
 
 concurrency:
