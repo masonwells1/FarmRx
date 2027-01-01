@@ -1,3 +1,4 @@
+import { PRE_BASELINE_BIN_MOVEMENT_MESSAGE } from './binLedger'
 import type { FieldsRepository } from './fields'
 import { fieldsSeedForRegression } from './MockFieldsRepository'
 import { MockGrainRepository } from './MockGrainRepository'
@@ -26,6 +27,11 @@ let repo = new MockGrainRepository(fieldsRepository)
 async function fresh() { store.clear(); repo = new MockGrainRepository(fieldsRepository); await repo.getData() }
 function edit(change: (grain: GrainData) => void) { const envelope = JSON.parse(store.get(KEY)!) as { grain: GrainData }; change(envelope.grain); store.set(KEY, JSON.stringify(envelope)) }
 async function data() { return repo.getData() }
+// The seed measures bins on January 1. Today's movements need an earlier baseline even on New Year's Day.
+const yesterday = new Date(Date.parse(today) - 86_400_000).toISOString()
+function measureBinsYesterday() {
+  edit(grain => { for (const lot of grain.bin_inventory) lot.measured_at = yesterday })
+}
 async function refused(action: () => Promise<unknown>, expected: string | RegExp, label: string) {
   try { await action() } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
@@ -146,8 +152,10 @@ await fresh()
 {
   const workspace = await data()
   const [north, south] = workspace.grain_bins
+  measureBinsYesterday()
   await refused(() => repo.upsertGrainBin({ ...south!, name: ` ${north!.name} ` }), 'Another bin already has that name.', 'a second bin with the same name')
   const movement: BinTransaction = { id: uid(14), farm_id: fields.farm.id, grain_bin_id: north!.id, direction: 'in', bushels: 100, commodity_id: 'corn_yellow', crop_year: year, occurred_on: today, note: 'first', source_kind: 'manual entry', grain_load_id: null, created_at: `${today}T00:00:00.000Z` }
+  await refused(() => repo.appendBinTransaction({ ...movement, occurred_on: yesterday.slice(0, 10) }), PRE_BASELINE_BIN_MOVEMENT_MESSAGE, 'a movement on the measurement day')
   await repo.appendBinTransaction(movement)
   await refused(() => repo.appendBinTransaction({ ...movement, note: 'second' }), 'Movement id was already used with different content.', 'a movement retry with a different note')
   await refused(() => repo.appendBinTransaction({ ...movement, id: uid(15), crop_year: 1800 }), /crop year/, 'a movement in crop year 1800')
@@ -196,6 +204,7 @@ await fresh()
 // 14. A void is refused -- as "blocked", changing nothing -- whenever a reversal would be refused.
 await fresh()
 {
+  measureBinsYesterday()
   const north = (await data()).grain_bins[0]!
   await refused(() => repo.saveLoad(uid(24), draft({ origin_grain_bin_id: north.id, sale_kind: '' })), 'Choose sold, delivered for later pricing or warehouse storage.', 'unclassified buyer load')
   const saved = await repo.saveLoad(uid(24), draft({ origin_grain_bin_id: north.id, sale_kind: 'storage', net_bushels: '1000', effect_bin_out: true }))
