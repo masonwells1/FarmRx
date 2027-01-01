@@ -887,7 +887,7 @@ export interface GrainServices {
   grainRepository: GrainRepository
   profitabilityRepository: ProfitabilityRepository
   createGrainId: () => string
-  readBidVersion?(context: FarmOperationContext): Promise<Pick<CashBid, 'id' | 'updated_at'> | null>
+  readBidVersion?(context: FarmOperationContext): Promise<{ latest: Pick<CashBid, 'id' | 'updated_at'> | null; count: number | null }>
 }
 
 const finite = (value: number | null) => value === null || Number.isFinite(value)

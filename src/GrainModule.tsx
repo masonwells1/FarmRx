@@ -796,11 +796,16 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
       if (!context || !bids || checking || document.hidden || !navigator.onLine) return;
       checking = true;
       try {
-        const latest = await readBidVersion(context);
-        if (!active || !latest || originRef.current !== context) return;
-        const version = latest.id + ":" + latest.updated_at;
-        if (checked?.bids === bids && checked.version === version) return;
-        if (bids.some(row => row.id === latest.id && row.updated_at === latest.updated_at)) return;
+        const { latest, count } = await readBidVersion(context);
+        if (!active || originRef.current !== context) return;
+        // Multiple bids can share a timestamp. A new one may sort behind the same first row.
+        const version = `${count}:${latest?.id}:${latest?.updated_at}`;
+        if (checked?.bids === bids) {
+          if (checked.version === version) return;
+        } else if (count === bids.length && (!latest || bids.some(row => row.id === latest.id && row.updated_at === latest.updated_at))) {
+          checked = { bids, version };
+          return;
+        }
         await verifyGrainAlertOperationContext(context);
         const snapshot = await grainRepository.getSnapshot!(context);
         if (!active || snapshot.source !== "live" || snapshot.data.fields.farm.id !== context.farmId) return;

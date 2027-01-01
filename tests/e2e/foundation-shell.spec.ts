@@ -3401,7 +3401,9 @@ test('open Grain picks up new Illinois bids and corrections without disturbing a
     expect(exactQuery(url, { select: 'id,updated_at', farm_id: 'eq.' + farm.id, order: 'updated_at.desc,id.desc', limit: '1' })).toBe(true)
     probes++
     const { id, updated_at } = bids.at(-1) as { id: string; updated_at: string }
-    await fulfillJson(route, [{ id, updated_at }])
+    await route.fulfill({ json: [{ id, updated_at }], headers: {
+      'access-control-allow-origin': '*', 'access-control-expose-headers': 'content-range', 'content-range': `0-0/${bids.length}`,
+    } })
   })
   await page.goto('/grain/storage')
   const elevator = page.locator('#grain-bid-elevator')
@@ -3438,11 +3440,18 @@ test('open Grain picks up new Illinois bids and corrections without disturbing a
   incoming.updated_at = '2026-12-31T22:33:00Z'
   await page.clock.fastForward(60_000)
   await expect(panel.getByRole('listitem')).toContainText('Cash $4.32')
+  // The incoming bid still sorts first by update time and ID.
+  bids.splice(-1, 0, { ...incoming, id: '00000000-0000-4000-8000-000000000095', elevator: 'River terminal' })
+  await page.clock.fastForward(60_000)
+  await expect(panel.getByRole('listitem')).toHaveCount(2)
+  bids.splice(-2, 1)
+  await page.clock.fastForward(60_000)
+  await expect(panel.getByRole('listitem')).toHaveCount(1)
   await page.evaluate(() => Object.defineProperty(navigator, 'onLine', { value: false, configurable: true }))
   incoming.cash_price = 4.33
   incoming.updated_at = '2026-12-31T22:35:00Z'
   await page.clock.fastForward(60_000)
-  expect(probes).toBe(3)
+  expect(probes).toBe(5)
   await page.evaluate(() => {
     Reflect.deleteProperty(navigator, 'onLine')
     window.dispatchEvent(new Event('online'))

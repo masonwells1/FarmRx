@@ -163,12 +163,12 @@ function contractDeliveryColumns(value: GrainContractDelivery) { const { id, far
 async function confirmDelete(table: 'marketing_alert_rules' | 'firm_offers', farmId: string, id: string, context: FarmOperationContext) { const deleted = await bindFarmOperationRequest(supabase.from(table).delete().eq('farm_id', farmId).eq('id', id).select('id'), context); if (deleted.error) throw deleted.error; if (Array.isArray(deleted.data) && deleted.data.some((row) => row.id === id)) return; throw new Error(DELETE_PERMISSION_MESSAGE) }
 
 export async function readBidVersion(context: FarmOperationContext) {
-  const query = supabase.from('cash_bids').select('id,updated_at').eq('farm_id', context.farmId)
+  const query = supabase.from('cash_bids').select('id,updated_at', { count: 'exact' }).eq('farm_id', context.farmId)
     .order('updated_at', { ascending: false }).order('id', { ascending: false }).limit(1)
     .abortSignal(AbortSignal.timeout(15_000))
-  const { data, error } = await bindFarmOperationRequest(query, context)
+  const { data, error, count } = await bindFarmOperationRequest(query, context)
   if (error) throw error
-  return data?.[0] ?? null
+  return { latest: data?.[0] ?? null, count }
 }
 
 export class SupabaseGrainDataGateway implements GrainDataGateway {
