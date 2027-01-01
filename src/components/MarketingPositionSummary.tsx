@@ -5,12 +5,10 @@ import { canEditFarmModule } from '../auth/farmContext'
 import { createGrainSaleReviewIntent } from '../data/grainSaleReviewDraft'
 import { inputAmount } from '../data/decimal'
 import { proposedSale } from '../data/proposedSale'
-import { marketingLimits, nextPlannedDeliveryMonth } from '../data/weeklyMarketing'
+import { type marketingLimits, netBidSummary, plannedSaleBids } from '../data/weeklyMarketing'
 import { grainBidFormat, type CashBid, type ProductionEstimate, type GrainWorkspace } from '../data/grain'
 import { formatFarmDate } from '../lib/farmDate'
 import { profitAtBid, type CurrentMarketingPosition } from '../data/currentMarketingPosition'
-import { manualCashBidsForDelivery } from '../data/todayMarketing'
-import { farmCalendarDate } from '../data/farmDates'
 import { elevatorPrice } from '../data/cropTargets'
 import type { GrainRepository } from '../data/grain'
 import { createSubmitLockMap } from '../lib/submitLock'
@@ -38,20 +36,27 @@ export function MarketingPositionSummary({ estimate, position, workspace, prefer
     return () => clearInterval(timer)
   }, [])
   const now = new Date()
-  const limits = marketingLimits(workspace, estimate, position.productionBushels, now)
-  const targetDeliveryMonth = nextPlannedDeliveryMonth(workspace, estimate, position)
-  const bidOptions = manualCashBidsForDelivery(workspace, estimate, farmCalendarDate(now, workspace.fields.farm.time_zone), now, targetDeliveryMonth)
   const profile = useOptionalFarmAccess()?.profile
   const canRemember = workspace.capabilities?.elevator_costs === true && profile?.farmId === estimate.farm_id && canEditFarmModule(profile, 'grain')
   const netGoal = position.goalBid === null ? null : elevatorPrice(position.goalBid, -position.deliveryCostPerBushel)
   const [trial, setTrial] = useState<string | null>(null)
-  const matching = bidOptions.filter(row => row.fresh && row.matchesDelivery)
-  const initial = matching.find(row => row.bid.id === preferredBidId) ?? matching[0]
-  const [selectedId, setSelectedId] = useState<string | null>(() => initial?.bid.id ?? null)
   const [edits, setEdits] = useState<Map<string, CostEdit>>(() => new Map())
   const [locks] = useState(createSubmitLockMap)
-  const selected = bidOptions.find(row => row.bid.id === selectedId && row.fresh) ?? null
   const scopedKey = (name: string) => `${estimate.farm_id}\u0000${elevatorKey(name)}`
+  const costOverride = (name: string) => {
+    const text = edits.get(scopedKey(name))?.text
+    return text === undefined ? undefined : inputAmount(text, 6, 999999.999999)
+  }
+  const { limits, remainingLimit, deliveryMonth: targetDeliveryMonth, needsDeliveryMonth, bidOptions, matching, comparison } =
+    plannedSaleBids(workspace, estimate, position, now, costOverride)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const defaultId = matching.find(row => row.bid.id === preferredBidId)?.bid.id ?? comparison?.best.bid.id ?? matching[0]?.bid.id
+  const selected = bidOptions.find(row => row.bid.id === (selectedId ?? defaultId) && row.fresh)
+  const recommendationIsSelected = comparison && trial === null && selected?.bid.id === comparison.best.bid.id
+  const comparisonHasTemporaryCost = comparison && matching.some(({ bid }) => {
+    const amount = costOverride(bid.elevator)
+    return amount !== undefined && amount !== (elevatorCost(workspace, bid.elevator)?.cost_per_bushel ?? position.deliveryCostPerBushel)
+  })
   const savedCost = selected ? elevatorCost(workspace, selected.bid.elevator)?.cost_per_bushel : null
   const typedCost = selected ? edits.get(scopedKey(selected.bid.elevator))?.text : undefined
   const selectedHaulText = typedCost ?? String(savedCost ?? position.deliveryCostPerBushel)
@@ -63,7 +68,6 @@ export function MarketingPositionSummary({ estimate, position, workspace, prefer
   const mismatch = Math.abs(position.estimatedYieldPerAcre - position.budgetYieldPerAcre) >= 0.005
   const pending = limits.pending
   const accounted = position.committedBushels
-  const remainingLimit = Math.max(0, Math.floor((limits.ceiling - accounted - pending) * 100) / 100)
   const progressPct = position.productionBushels ? accounted / position.productionBushels * 100 : 0
   const capLabel = limits.ceiling === limits.limit ? 'sale limit' : limits.ceiling < position.productionBushels ? 'preharvest limit' : 'crop total'
   function updateEdit(key: string, edit?: CostEdit) {
@@ -104,6 +108,12 @@ export function MarketingPositionSummary({ estimate, position, workspace, prefer
     {(mismatch || position.pricedBushels > 0) && <p className="marketing-position-note">Budget goal bid at {whole.format(position.budgetYieldPerAcre)} bu/ac · {dollarsPerBu(position.budgetGoalBid)}</p>}
     {position.shortfallBushels > 0 && <p role="alert">Commitments are {whole.format(position.shortfallBushels)} bu over production. Review the sales before using these prices.</p>}
     {trial === null && selected && position.unpricedBushels > 0 && <p className="marketing-position-note">{selected.bid.elevator} · {formatFarmDate(selected.bid.bid_date)} · {monthName(selected.deliveryMonth)} delivery{selectedHaul !== null && ` · Net after ${costSource} ${moneyPerBu(elevatorPrice(selected.bid.cash_price ?? 0, -selectedHaul))}`}</p>}
+    {needsDeliveryMonth && <p className="marketing-position-note">Set a delivery month in your plan to compare net bids for the next sale.</p>}
+    {comparison && targetDeliveryMonth && <section className="best-net-bid" role="status" aria-label="Best net bid">
+      <p><strong>Best net bid · {moneyPerBu(comparison.best.net)}</strong> · {monthName(targetDeliveryMonth)} delivery</p>
+      <p>{netBidSummary(comparison)}</p>
+      {comparisonHasTemporaryCost && <p className="marketing-position-note">Includes temporary hauling and fee estimates.</p>}
+    </section>}
     {!position.shortfallBushels && position.projectedProfitPerAcre !== null && position.projectedProfitTotal !== null && <>
       {position.unpricedBushels > 0 && <label className="position-bid">Local bid for unpriced grain ($/bu)
         <input inputMode="decimal" value={bidText} placeholder={String(position.budgetBid)}
@@ -127,7 +137,7 @@ export function MarketingPositionSummary({ estimate, position, workspace, prefer
             ? `${monthName(option.bid.delivery_start.slice(0, 7))}${option.bid.delivery_end && option.bid.delivery_end.slice(0, 7) !== option.bid.delivery_start.slice(0, 7) ? `–${monthName(option.bid.delivery_end.slice(0, 7))}` : ''}`
             : `${monthName(option.bid.bid_date.slice(0, 7))} spot`
           return <section className="marketing-bid-row" key={option.bid.id}>
-            <div className="marketing-bid-heading"><strong>{option.bid.elevator}</strong><span>{deliveryText} · {formatFarmDate(option.bid.bid_date)}{!option.fresh ? ' · Older quote' : targetDeliveryMonth && !option.matchesDelivery ? ` · Not for ${monthName(targetDeliveryMonth)} plan` : ''}</span></div>
+            <div className="marketing-bid-heading"><strong>{option.bid.elevator}</strong>{comparison && comparison.advantagePerBushel > 0 && comparison.best.bid.id === option.bid.id && <span className="best-net-bid-mark">Best net</span>}<span>{deliveryText} · {formatFarmDate(option.bid.bid_date)}{!option.fresh ? ' · Older quote' : targetDeliveryMonth && !option.matchesDelivery ? ` · Not for ${monthName(targetDeliveryMonth)} plan` : ''}</span></div>
             <label>Hauling and fees ($/bu)<input inputMode="decimal" aria-label={`${option.bid.elevator} hauling and fees per bushel`} value={haulText}
               disabled={edit?.saving} aria-invalid={haul === null}
               onChange={event => updateEdit(key, { text: event.target.value, expected: edit ? edit.expected : version })} /></label>
@@ -158,12 +168,14 @@ export function MarketingPositionSummary({ estimate, position, workspace, prefer
           {' '}Includes priced sales, fees and settlement deductions.
         </p>}
       {position.unpricedBushels > 0 && <SalePreview estimate={estimate} position={position} limits={limits} selectedQuote={trial === null && selected && selectedHaul !== null ? { bid: selected.bid, haulingPerBushel: selectedHaul, costSource, deliveryMonth: selected.deliveryMonth } : null}
-        defaultBid={trial ?? (selectedHaul === null ? '' : String(selected?.bid.cash_price ?? ''))} />}
+        defaultBid={trial ?? (selectedHaul === null ? '' : String(selected?.bid.cash_price ?? ''))}
+        onPreview={() => { if (selected) setSelectedId(selected.bid.id) }}
+        recommendedBushels={recommendationIsSelected ? comparison.bushels : undefined} />}
     </>}
   </aside>
 }
 
-function SalePreview({ estimate, position, limits, defaultBid, selectedQuote }: SaleProps & { defaultBid: string; selectedQuote: { bid: CashBid; haulingPerBushel: number; costSource: string; deliveryMonth: string } | null }) {
+function SalePreview({ estimate, position, limits, defaultBid, selectedQuote, recommendedBushels, onPreview }: SaleProps & { onPreview: () => void; defaultBid: string; selectedQuote: { bid: CashBid; haulingPerBushel: number; costSource: string; deliveryMonth: string } | null; recommendedBushels?: number }) {
   const navigate = useNavigate()
   const profile = useOptionalFarmAccess()?.profile
   const [quantity, setQuantity] = useState('')
@@ -187,7 +199,8 @@ function SalePreview({ estimate, position, limits, defaultBid, selectedQuote }: 
   const waiting = sale && rest !== null && sale.unpricedBushels > 0 ? profitAtBid(position, rest) : null
   const change = waiting && sale ? Math.round(sale.profitTotal * 100) - Math.round(waiting.total * 100) : 0
 
-  return <details className="sale-preview">
+  // A cost edit may change the ranking. Keep the buyer once the farmer opens the sale.
+  return <details className="sale-preview" onToggle={event => { if (event.currentTarget.open) onPreview() }}>
     <summary>What if I sell?</summary>
     <p>{bu(available)} available for a new sale.{pending > 0 && ' ' + bu(pending) + ' reserved for open offers.'} This estimate records no sale.</p>
     {available > 0 && <>
@@ -195,6 +208,7 @@ function SalePreview({ estimate, position, limits, defaultBid, selectedQuote }: 
       {appliedQuote && appliedQuote.haulingPerBushel !== position.deliveryCostPerBushel && <p>The estimate uses this elevator’s cost. Recorded sales use budget hauling and any fees you record.</p>}
       <div className="sale-inputs">
         <label>Bushels to sell<input inputMode="decimal" value={quantity} onChange={e => setQuantity(e.target.value)} /></label>
+        {!quantity && offer === null && recommendedBushels && <button type="button" className="secondary-action" onClick={() => setQuantity(String(recommendedBushels))}>Use {bu(recommendedBushels)}</button>}
         <label>Sale bid ($/bu)<input inputMode="decimal" value={offer ?? defaultBid} onChange={e => setOffer(e.target.value)} /></label>
         {amount !== unpricedBushels && <label>Later bid ($/bu)<input inputMode="decimal" value={later} onChange={e => setLater(e.target.value)} /></label>}
       </div>

@@ -5301,6 +5301,86 @@ test('Proposed corn sale changes only the preview, leaving actual sales, receipt
   expect(unexpected).toEqual([])
 })
 
+test('Best net bid compares only fresh quotes for the next planned delivery and keeps the chosen sale unsaved', async ({ page, context }) => {
+  await page.clock.setFixedTime(new Date(now))
+  const elevatorCosts: Record<string, unknown>[] = [
+    { farm_id: farmA, elevator_key: 'river', cost_per_bushel: 0.34, updated_at: now },
+  ]
+  const { farm, estimate, contracts, settings, targets, cashBids, planWrites, unexpected } =
+    await cornPlanFixture(page, context, { grain_elevator_costs: elevatorCosts })
+  Object.assign(estimate, { aph_yield: 200, expected_bushels: 200000 })
+  const scope = { farm_id: farmA, commodity_id: commodityId, crop_year: 2027, operating_entity_id: null, enterprise_label: null, created_at: now, updated_at: now }
+  contracts.push({ ...todayRows(farm).grain_contracts![0] as object, ...scope, sale_date: '2026-07-05', bushels: 40000,
+    cash_price: 4.20, delivery_start: '2027-10-01', delivery_end: '2027-10-31' })
+  settings.push({ ...scope, id: '00000000-0000-4000-8000-000000007400', harvest_month: 10, pre_harvest_limit_pct: 40,
+    cash_needed_by: null, cash_need_amount: null, storage_capacity_bushels: null,
+    timing_by_month: { '2027-03-01': { delivery_month: '2027-10-01', payment_date: null } } })
+  targets.push({ ...scope, id: '00000000-0000-4000-8000-000000007401', target_month: '2027-03-01',
+    target_price: 4.90, target_pct_of_production: 30, breakeven_relative_pct: null, deadline: null, notes: null })
+  const quote = { farm_id: farmA, commodity_id: commodityId, basis: -0.2, notes: null, updated_at: now, created_at: now }
+  cashBids.push(
+    { ...quote, id: '00000000-0000-4000-8000-000000007402', elevator: 'Home elevator', bid_date: '2026-07-14',
+      cash_price: 5.10, delivery_start: '2027-10-01', delivery_end: '2027-10-31' },
+    { ...quote, id: '00000000-0000-4000-8000-000000007403', elevator: 'River', bid_date: '2026-07-15',
+      cash_price: 5.25, delivery_start: '2027-10-01', delivery_end: '2027-10-31' },
+    { ...quote, id: '00000000-0000-4000-8000-000000007404', elevator: 'Wrong month', bid_date: '2026-07-15',
+      cash_price: 5.80, delivery_start: '2027-11-01', delivery_end: '2027-11-30' },
+    { ...quote, id: '00000000-0000-4000-8000-000000007405', elevator: 'Old bid', bid_date: '2026-07-01',
+      cash_price: 6, delivery_start: '2027-10-01', delivery_end: '2027-10-31' })
+  await page.route('https://*.supabase.co/functions/v1/deliver-grain-alert', route => fulfillJson(route, {}))
+  await page.goto('/today')
+  const best = page.locator('.best-net-bid')
+  await expect(best).toContainText('Best net bid')
+  await expect(best).toContainText('Home elevator')
+  await expect(best).toContainText('River')
+  await expect(best).toContainText('$800 more')
+  await expect(best).toContainText('20,000 bu')
+  const week = page.getByRole('region', { name: 'Marketing this week' })
+  await expect(week).toContainText('Home elevator at $5.10/bu')
+  await expect(page.locator('.today-marketing-summary')).toContainText('$54,000.00')
+  await week.getByRole('link', { name: 'Review marketing plan' }).click()
+  const position = page.locator('.marketing-position-summary')
+  await expect(position.locator('.best-net-bid')).toContainText('$800 more')
+  const compare = position.locator('.marketing-bid-compare')
+  await compare.locator('summary').click()
+  const row = (name: string) => compare.locator('.marketing-bid-row').filter({ hasText: name })
+  await expect(row('Home elevator')).toContainText('$4.95')
+  await expect(row('River')).toContainText('$4.91')
+  await expect(row('Wrong month')).not.toContainText('Best net')
+  await expect(row('Old bid').getByRole('button')).toBeDisabled()
+  const homeCost = row('Home elevator').getByLabel('Home elevator hauling and fees per bushel')
+  await homeCost.fill('0.40')
+  await expect(position.locator('.best-net-bid')).toContainText('River')
+  await expect(position.locator('.best-net-bid')).toContainText('$4,200 more')
+  await row('Home elevator').getByRole('button', { name: 'Undo edit' }).click()
+  await expect(position.locator('.best-net-bid')).toContainText('$800 more')
+  expect(elevatorCostCalls).toEqual([])
+  expect(staleElevatorCostCalls).toEqual([])
+  const saved = { contracts: structuredClone(contracts), targets: structuredClone(targets), settings: structuredClone(settings) }
+  const preview = position.locator('.sale-preview')
+  await preview.locator('summary').click()
+  await expect(preview.getByLabel('Sale bid')).toHaveValue('5.1')
+  await preview.getByRole('button', { name: 'Use 20,000 bu' }).click()
+  await expect(preview.getByLabel('Bushels to sell')).toHaveValue('20000')
+  await expect(preview).toContainText('$5,000.00 total')
+  await homeCost.fill('0.40')
+  await expect(best).toContainText('River pays $4,200 more')
+  await expect(preview.getByLabel('Sale bid')).toHaveValue('5.1')
+  await row('Home elevator').getByRole('button', { name: 'Undo edit' }).click()
+  await row('River').getByRole('button', { name: /Use October 2027 bid/ }).click()
+  await expect(preview.getByLabel('Sale bid')).toHaveValue('5.25')
+  await expect(preview).toContainText('$4,200.00 total')
+  await preview.getByRole('button', { name: 'Review sale' }).click()
+  const form = page.locator('form.contract-entry')
+  await expect(form.getByLabel('Buyer')).toHaveValue('River')
+  await expect(form.getByLabel('Cash $/bu')).toHaveValue('5.25')
+  expect(contracts).toHaveLength(1)
+  expect(planWrites()).toBe(0)
+  expect({ contracts, targets, settings }).toEqual(saved)
+  expect(elevatorCostCalls).toEqual([])
+  expect(unexpected).toEqual([])
+})
+
 test('Missing elevator-cost table keeps a one-time bid comparison and budget fallback available', async ({ page, context }) => {
   await page.clock.setFixedTime(new Date(now))
   const { cashBids, targets, settings, planWrites, contracts, unexpected } = await cornPlanFixture(page, context)

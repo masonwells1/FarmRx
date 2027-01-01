@@ -1,4 +1,3 @@
-import { mock } from 'node:test'
 import { Window } from 'happy-dom'
 import React, { createElement, useState } from 'react'
 import { act } from 'react'
@@ -464,9 +463,11 @@ const novemberIds = {
   contract: uid(801), deliveryOffline: uid(802), delivery: uid(803), deliveryRejected: uid(804), deliveryCorrected: uid(805), bin: uid(807), movementOffline: uid(808), inbound: uid(809), outboundRejected: uid(810), outbound: uid(811),
 }
 const idOrder = Object.values(novemberIds); let idIndex = 0
+// Keep this delivery in the completed 2026 crop year alongside the October cash bid.
+const novemberCropYear = 2026
 const novemberWorkspace: GrainWorkspace = {
   ...workspace,
-  production_estimates: [estimate],
+  production_estimates: [{ ...estimate, crop_year: novemberCropYear }],
   grain_contracts: [], grain_contract_deliveries: [], grain_loads: [], grain_bins: [], bin_inventory: [], bin_transactions: [],
   cash_bids: [{ id: uid(806), farm_id: fields.farm.id, elevator: 'County elevator', commodity_id: assignment.commodity_id, bid_date: '2026-10-01', basis: 0, cash_price: 4.75, delivery_start: null, delivery_end: null, notes: null, feed_source: null, feed_report_id: null, feed_geography: null, created_at: stamp, updated_at: stamp }],
   capabilities: { contract_deliveries: true, contract_price_finalization: true, bin_movements: true },
@@ -494,7 +495,7 @@ function ContractHarness() {
   const refresh = async () => setSnapshot({ ...novemberWorkspace, grain_contracts: [...novemberWorkspace.grain_contracts], grain_contract_deliveries: [...novemberWorkspace.grain_contract_deliveries] })
   const contract = snapshot.grain_contracts[0]
   return createElement(React.Fragment, null,
-    createElement('section', { 'aria-label': 'Contracts owning area' }, createElement(SaveReceipt, { state: useSaveReceipt(receiptId) }), createElement(ContractEntry, { workspace: snapshot, scope: { farm_id: fields.farm.id, crop_year: estimate.crop_year, commodity_id: estimate.commodity_id, operating_entity_id: null, enterprise_label: null }, services: novemberServices, saleLimit: null, onSaved: refresh, onReceipt })),
+    createElement('section', { 'aria-label': 'Contracts owning area' }, createElement(SaveReceipt, { state: useSaveReceipt(receiptId) }), createElement(ContractEntry, { workspace: snapshot, scope: { farm_id: fields.farm.id, crop_year: novemberCropYear, commodity_id: estimate.commodity_id, operating_entity_id: null, enterprise_label: null }, services: novemberServices, saleLimit: null, onSaved: refresh, onReceipt })),
     contract && createElement(ContractActions, { contract, workspace: snapshot, services: novemberServices, onSaved: refresh, onDeliverySaved: refresh, onReceipt }),
   )
 }
@@ -564,7 +565,7 @@ await act(async () => { contractRoot.render(createElement(ContractRouter, null, 
   } finally { await act(async () => reviewRoot.unmount()); reviewContainer.remove() }
 }
 // Grain usability (s1b): the form names the crop it saves to, takes quarter cents, and gives the basis box a keyboard with a minus key.
-assert(contractContainer.querySelector('.contract-entry-scope')?.textContent === `New sale for ${estimate.crop_year} Yellow Corn — whole farm`, `C6: Add contract must name the crop and year it saves to. ${contractContainer.querySelector('.contract-entry-scope')?.textContent}`)
+assert(contractContainer.querySelector('.contract-entry-scope')?.textContent === `New sale for ${novemberCropYear} Yellow Corn — whole farm`, `C6: Add contract must name the crop and year it saves to. ${contractContainer.querySelector('.contract-entry-scope')?.textContent}`)
 assert(control(contractContainer, 'Cash $/bu').getAttribute('step') === 'any', 'C0: the contract price box must take quarter cents.')
 // C19: a cash price typed, then the type switched to HTA, must not become the futures price.
 await change(control(contractContainer, 'Cash $/bu'), '4.50'); await change(control(contractContainer, 'Type'), 'hta')
@@ -579,7 +580,7 @@ assert(openDialog()?.textContent?.includes('Basis of -$35.00 per bushel?') && Nu
 await click(dialogButton('Go back')); assert(Number(contractWrites) === 0 && Number(idIndex) === 0 && contractBasis.value === '-35', 'C8: Go back keeps the typed basis and saves nothing.')
 await change(control(contractContainer, 'Type'), 'forward_cash'); await change(control(contractContainer, 'Cash $/bu'), '5')
 // C4: delivery dates the wrong way round are explained beside the button, and the hidden date boxes are opened to show them.
-await change(control(contractContainer, 'Start'), `${estimate.crop_year}-11-30`); await change(control(contractContainer, 'End'), `${estimate.crop_year}-09-01`)
+await change(control(contractContainer, 'Start'), `${novemberCropYear}-11-30`); await change(control(contractContainer, 'End'), `${novemberCropYear}-09-01`)
 const contractDetails = contractContainer.querySelector('.contract-entry details') as HTMLDetailsElement
 await act(async () => { contractDetails.open = false; contractDetails.dispatchEvent(new Event('toggle')); await flush() })
 await submitContractForm()
@@ -602,12 +603,10 @@ assert(contractWrites === 1 && seenContracts[0]?.id === novemberIds.contract && 
 contractGate.release(); await act(async () => { await flush(); await flush() })
 assert(contractWrites === 1 && contractContainer.textContent?.includes('Saved'), 'Contracts owning area must show Saved for the exact completed contract ID.')
 assert(seenContracts[0]?.delivery_start === null && seenContracts[0]?.delivery_end === null, 'C3: a contract the farmer never dated must be saved undated, not with a hidden Sep-Nov window.')
-// Place the farm after the September ticket regardless of the month the test runs.
-mock.timers.enable({ apis: ['Date'], now: Date.UTC(estimate.crop_year, 9, 1, 12) })
 // B37: a ticket number typed with commas is kept as the plain number. C7: the delivery carries the date and note typed.
 const deliveryInput = control(contractContainer, 'Delivered bushels') as HTMLInputElement; await change(deliveryInput, '13,000')
 assert(deliveryInput.value === '13,000', `B37: delivered bushels must accept 1,200-style commas, kept as typed. ${deliveryInput.value}`)
-await change(control(contractContainer, 'Delivered on'), `${estimate.crop_year}-09-28`); await change(control(contractContainer, 'Ticket # or note'), 'Ticket 4411')
+await change(control(contractContainer, 'Delivered on'), `${novemberCropYear}-09-28`); await change(control(contractContainer, 'Ticket # or note'), 'Ticket 4411')
 let genericContractWritesBeforeDelivery = contractWrites
 const priorNovemberConfirm = window.confirm; window.confirm = () => { throw new Error('window.confirm must not be used: the in-app dialog host is mounted.') }; let deliveryConfirmations = 0
 async function answerOverDelivery(answer: 'Record anyway' | 'Go back') { assert(openDialog()?.textContent?.includes('more than the contract. Record anyway?'), 'Each delivery attempt must cross the real over-delivery confirmation boundary.'); deliveryConfirmations += 1; await click(dialogButton(answer)) }
@@ -618,7 +617,7 @@ assert(deliveryWrites === 0 && attemptedDeliveries.length === 1 && attemptedDeli
 deliveryMode = 'ambiguous'
 const correctedDelivery = button(contractContainer, 'Record delivery'); await act(async () => { correctedDelivery.click(); correctedDelivery.click(); await flush() }); await answerOverDelivery('Record anyway')
 assert(Number(deliveryWrites) === 1 && seenDeliveries[0]?.id === novemberIds.delivery && contractContainer.textContent?.includes('Saving…'), 'Delivery must show Saving for one exact stable draft ID.')
-assert(seenDeliveries[0]?.delivered_on === `${estimate.crop_year}-09-28` && seenDeliveries[0]?.note === 'Ticket 4411' && seenDeliveries[0]?.bushels === 13_000, 'C7: a delivery must be sent with the date and ticket note the farmer typed.')
+assert(seenDeliveries[0]?.delivered_on === `${novemberCropYear}-09-28` && seenDeliveries[0]?.note === 'Ticket 4411' && seenDeliveries[0]?.bushels === 13_000, 'C7: a delivery must be sent with the date and ticket note the farmer typed.')
 deliveryGate.release(); await act(async () => { await flush(); await flush() })
 assert(contractContainer.textContent?.includes('Confirmation needed') && contractContainer.textContent?.includes('may already be recorded') && !contractContainer.textContent?.includes('Needs attention') && contractContainer.textContent?.includes('Retry keeps the same delivery') && contractContainer.textContent?.includes('Retry delivery'), 'A lost delivery response must truthfully retain Confirmation needed and explicit same-entry retry custody.')
 deliveryGate = gate(); const retryDelivery = button(contractContainer, 'Retry delivery'); await act(async () => { retryDelivery.click(); retryDelivery.click(); await flush() }); await answerOverDelivery('Record anyway')
@@ -638,7 +637,6 @@ const deliveryForm = control(contractContainer, 'Delivered bushels').closest('fo
 await act(async () => { deliveryForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await flush() })
 assert(contractContainer.querySelector('.contract-action-message')?.textContent === 'Enter delivered bushels.' && Number(deliveryWrites) === 4, 'C26: submitting the delivery form (Enter / Go) must run Record delivery, and say plainly what is missing.')
 await act(async () => { contractRoot.unmount() }); contractContainer.remove()
-mock.timers.reset()
 
 // Grain usability (s1b): a contract that load tickets already deliver against asks before a hand-typed delivery; Cancel correction
 // throws the abandoned edit away; and a basis set on an HTA keeps its quarter cents and warns when it looks like cents.
