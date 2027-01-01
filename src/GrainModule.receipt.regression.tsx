@@ -1,3 +1,4 @@
+import { mock } from 'node:test'
 import { Window } from 'happy-dom'
 import React, { createElement, useState } from 'react'
 import { act } from 'react'
@@ -601,6 +602,8 @@ assert(contractWrites === 1 && seenContracts[0]?.id === novemberIds.contract && 
 contractGate.release(); await act(async () => { await flush(); await flush() })
 assert(contractWrites === 1 && contractContainer.textContent?.includes('Saved'), 'Contracts owning area must show Saved for the exact completed contract ID.')
 assert(seenContracts[0]?.delivery_start === null && seenContracts[0]?.delivery_end === null, 'C3: a contract the farmer never dated must be saved undated, not with a hidden Sep-Nov window.')
+// Place the farm after the September ticket regardless of the month the test runs.
+mock.timers.enable({ apis: ['Date'], now: Date.UTC(estimate.crop_year, 9, 1, 12) })
 // B37: a ticket number typed with commas is kept as the plain number. C7: the delivery carries the date and note typed.
 const deliveryInput = control(contractContainer, 'Delivered bushels') as HTMLInputElement; await change(deliveryInput, '13,000')
 assert(deliveryInput.value === '13,000', `B37: delivered bushels must accept 1,200-style commas, kept as typed. ${deliveryInput.value}`)
@@ -635,6 +638,7 @@ const deliveryForm = control(contractContainer, 'Delivered bushels').closest('fo
 await act(async () => { deliveryForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await flush() })
 assert(contractContainer.querySelector('.contract-action-message')?.textContent === 'Enter delivered bushels.' && Number(deliveryWrites) === 4, 'C26: submitting the delivery form (Enter / Go) must run Record delivery, and say plainly what is missing.')
 await act(async () => { contractRoot.unmount() }); contractContainer.remove()
+mock.timers.reset()
 
 // Grain usability (s1b): a contract that load tickets already deliver against asks before a hand-typed delivery; Cancel correction
 // throws the abandoned edit away; and a basis set on an HTA keeps its quarter cents and warns when it looks like cents.
