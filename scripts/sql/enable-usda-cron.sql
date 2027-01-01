@@ -42,8 +42,12 @@ begin
         if response.status is distinct from 200 then
           raise exception 'FarmRx % failed (HTTP %)', endpoint, response.status;
         end if;
-        if endpoint = 'usda-mars-feed' and response.content::jsonb ->> 'ok' = '0' then
-          return;
+        if endpoint = 'usda-mars-feed' then
+          -- The feed returns a count of successful reports, excluding daily skips.
+          if jsonb_typeof(response.content::jsonb -> 'ok') is distinct from 'number' then
+            raise exception 'Unexpected FarmRx feed result';
+          end if;
+          if (response.content::jsonb ->> 'ok')::integer = 0 then return; end if;
         end if;
       end loop;
     end

@@ -47,6 +47,13 @@ begin
   set local test.body = '{"ok":0}';
   execute run;
   assert current_setting('test.calls') = base || 'usda-mars-feed,';
+  set local test.body = '{"ok":false}';
+  begin
+    execute run;
+    raise exception 'Invalid success response was accepted';
+  exception when raise_exception then
+    if sqlerrm <> 'Unexpected FarmRx feed result' then raise; end if;
+  end;
   set local test.status = '503';
   begin
     execute run;
