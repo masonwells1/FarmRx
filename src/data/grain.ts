@@ -883,7 +883,12 @@ export interface GrainRepository {
   saveGrainCarrySettings(settings: GrainCarrySettings): Promise<GrainCarrySettings>
   saveGrainCarryGrid(grid: GrainCarryGrid): Promise<GrainCarryGrid>
 }
-export interface GrainServices { grainRepository: GrainRepository; profitabilityRepository: ProfitabilityRepository; createGrainId: () => string }
+export interface GrainServices {
+  grainRepository: GrainRepository
+  profitabilityRepository: ProfitabilityRepository
+  createGrainId: () => string
+  readBidVersion?(context: FarmOperationContext): Promise<{ latest: Pick<CashBid, 'id' | 'updated_at'> | null; count: number | null }>
+}
 
 const finite = (value: number | null) => value === null || Number.isFinite(value)
 export function validateGrainContract(contract: GrainContract, commodityIds: Set<string>): string[] {

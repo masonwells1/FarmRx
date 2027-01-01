@@ -288,7 +288,9 @@ try {
   await act(async () => { root.render(createElement('div')); await flush() })
 
   // ---- Basis: a basis typed in cents is asked about before it is saved (C8), and the date is the farmer's.
-  await act(async () => { root.render(createElement(MemoryRouter, null, createElement(Basis, { workspace, services, onSaved: async () => undefined }), createElement(ConfirmDialogHost))); await flush() })
+  let finishBidRefresh!: () => void
+  const bidRefresh = new Promise<void>(resolve => { finishBidRefresh = resolve })
+  await act(async () => { root.render(createElement(MemoryRouter, null, createElement(Basis, { workspace, services, onSaved: () => bidRefresh }), createElement(ConfirmDialogHost))); await flush() })
   const basisForm = container.querySelector('form.basis-entry') as HTMLFormElement
   assert((control(basisForm, 'Crop') as HTMLSelectElement).value === 'corn_yellow', 'The crop starts on one this farm grows.')
   assert((control(basisForm, 'Basis') as HTMLInputElement).step === 'any' && !(control(basisForm, 'Basis') as HTMLInputElement).getAttribute('inputmode'), 'Basis takes a quarter cent and keeps a keyboard with a minus key.')
@@ -304,6 +306,9 @@ try {
   assert(Number(savedBids.length) === 1 && savedBids[0]!.basis === -0.35 && savedBids[0]!.bid_date === '2026-09-30', `A dollar basis saves with the date the farmer picked: ${JSON.stringify(savedBids[0])}`)
   assert((control(basisForm, 'Bid date') as HTMLInputElement).value !== '2026-09-30', 'After a save the date goes back to today, so the next bid is not back-dated.')
   const basisInput = control(basisForm, 'Basis') as HTMLInputElement
+  await change(basisInput, '-0.24')
+  await act(async () => { finishBidRefresh(); await flush() })
+  assert(basisInput.value === '-0.24', 'The next bid can be typed while refreshing the previous save.')
   assert(basisInput.getAttribute('aria-describedby') === 'basis-sign-hint' && !basisInput.closest('label')?.textContent?.includes('Under futures'), 'The sign hint describes the Basis box without being part of its name.')
   await act(async () => { root.render(createElement('div')); await flush() })
 

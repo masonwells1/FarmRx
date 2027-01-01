@@ -1,6 +1,7 @@
 import { cropResult, productionCost } from "./data/cropTargets";
+import { DraftBoundary, useDraftLock, useFormDrafts } from "./components/FormDrafts";
 import { AmendContract, ContractHistory, OpeningCrop } from "./GrainMarketing";
-import { Fragment, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, NavLink, useLocation } from "react-router";
 import { parseTodayRecordIntent, parseTodayGrainLineIntent } from "./data/todayIntents";
 import { NeedsAttentionList } from "./components/NeedsAttentionList";
@@ -52,7 +53,6 @@ import {
   recordMarketingAlertTransitions,
   requestOwnerAlertDelivery,
   verifyGrainAlertOperationContext,
-  type GrainAlert,
 } from "./data/grainAlerts";
 import {
   evaluateMarketingAlertRules,
@@ -479,6 +479,7 @@ export function NeedsEstimate({ tabLabel, hasCrops, canWrite = true }: { tabLabe
  * a button that always fails. */
 export function GrainPage({ services, canManageFarm = false }: { services: GrainServices; canManageFarm?: boolean }) {
   const [workspace, setWorkspace] = useState<GrainWorkspace | null>(null);
+  const formDrafts = useFormDrafts();
   const [attentionQueueKey, setAttentionQueueKey] = useState<string | null>(null);
   const [lastReceiptId, setLastReceiptId] = useState<string | null>(null);
   const receipt = useSaveReceipt(lastReceiptId);
@@ -515,7 +516,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
   const [saleLimitNotice, setSaleLimitNotice] = useState<{ key: string; message: string } | null>(null);
   const [loadError, setLoadError] = useState("");
   const [settingsNotice, setSettingsNotice] = useState("");
-  const [alerts, setAlerts] = useState<GrainAlert[]>([]);
+  const alerts = useMemo(() => workspace ? evaluateGrainAlerts(workspace) : [], [workspace]);
   const [deliveryNotice, setDeliveryNotice] = useState("");
   // GL-3b: a deleted contract takes its row off the screen with it, so anything the delete has to tell
   // the farmer cannot live in the row. This sits above the table, where the contract used to be.
@@ -614,10 +615,10 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
   const refresh = async (strict = false) => {
     try {
       const alertOperationContext = await captureGrainAlertOperationContext();
-      originRef.current = { userId: alertOperationContext.userId, farmId: alertOperationContext.farmId };
       const [data, queueKey] = await Promise.all([services.grainRepository.getData(), services.grainRepository.getNeedsAttentionQueueKey?.().catch(() => null) ?? Promise.resolve(null)]);
       await verifyGrainAlertOperationContext(alertOperationContext);
       if (data.fields.farm.id !== alertOperationContext.farmId) throw new Error("The selected farm changed while grain alerts were loading.");
+      originRef.current = alertOperationContext;
       setAttentionQueueKey(queueKey);
       const ruleEvaluation = evaluateMarketingAlertRules(data);
       const nextAlerts = evaluateGrainAlerts(data);
@@ -682,7 +683,6 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
           setSaleLimits((current) => ({ ...current, [kept.key]: kept.value }));
         }
       }
-      setAlerts(nextAlerts);
       // GL-2: until the live database carries the crop-year eligibility rule, this client writes nothing
       // about a SAVED MARKETING RULE and asks for no delivery of one. A merge deploys this client on its
       // own while applying the migration is a separate owner action, so a new client runs against the old
@@ -781,7 +781,55 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
     return () => { unsubscribe(); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // The account and farm this page loaded for: a save runs only while both are still the live selection (another tab may have changed either).
-  const originRef = useRef<{ userId: string; farmId: string } | null>(null);
+  const originRef = useRef<Awaited<ReturnType<typeof captureGrainAlertOperationContext>> | null>(null);
+  // A full refresh can send alerts. Only project new bid data into the open page.
+  useEffect(() => {
+    const { readBidVersion, grainRepository } = services;
+    if (!readBidVersion || !grainRepository.getSnapshot) return;
+    let active = true;
+    let checking = false;
+    // A correction to old history can be newer than every row in the bounded display.
+    let checked: { bids: GrainWorkspace["cash_bids"]; version: string } | undefined;
+    const check = async () => {
+      const context = originRef.current;
+      const bids = workspaceRef.current?.cash_bids;
+      if (!context || !bids || checking || document.hidden || !navigator.onLine) return;
+      checking = true;
+      try {
+        const { latest, count } = await readBidVersion(context);
+        if (!active || originRef.current !== context) return;
+        // Multiple bids can share a timestamp. A new one may sort behind the same first row.
+        const version = `${count}:${latest?.id}:${latest?.updated_at}`;
+        if (checked?.bids === bids) {
+          if (checked.version === version) return;
+        } else if (count === bids.length && (!latest || bids.some(row => row.id === latest.id && row.updated_at === latest.updated_at))) {
+          checked = { bids, version };
+          return;
+        }
+        await verifyGrainAlertOperationContext(context);
+        const snapshot = await grainRepository.getSnapshot!(context);
+        if (!active || snapshot.source !== "live" || snapshot.data.fields.farm.id !== context.farmId) return;
+        await verifyGrainAlertOperationContext(context);
+        if (!active || originRef.current !== context || workspaceRef.current?.cash_bids !== bids) return;
+        const { cash_bids, usda_market_reports } = snapshot.data;
+        checked = { bids: cash_bids, version };
+        setWorkspace(current => current?.cash_bids === bids && current.fields.farm.id === context.farmId
+          ? { ...current, cash_bids, usda_market_reports } : current);
+      } catch {
+        // Keep the dated bids and any draft on screen. Retry on the next tick or reconnect.
+      } finally {
+        checking = false;
+      }
+    };
+    // App revalidates access and remounts Grain on "online", loading the bids there.
+    const timer = window.setInterval(check, 60_000);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [services]);
   // The revision of the browser draft last written or adopted per position: a save clears only that revision (another tab may have written since).
   const saleLimitDraftRevisions = useRef<Record<string, string | null>>({});
   // Per position: the row the current editing session started from (sent as the version, so another device's change conflicts instead
@@ -960,6 +1008,9 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
   }} />;
   // Bins, crop-year naming and basis need no production estimate, so this one block serves the page
   // both before and after the first estimate exists.
+  const bidDraftKey = view?.section === "bid" && selectedEstimate
+    ? `grain-bid:${selectedEstimate.id}:${selectedEstimate.commodity_id}:${selectedEstimate.crop_year}:${view.deliveryMonth ?? ""}`
+    : "grain-bid";
   const storageTab = (
     <section className="grain-section storage-layout">
       <Bins
@@ -984,17 +1035,19 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
         canManageFarm={canManageFarm}
         onSaved={async () => { await refresh(true); whisper(); }}
       />
-      <Basis
-        key={view?.section === "bid" ? `${selectedEstimate?.id}:${view.deliveryMonth ?? ""}` : "basis"}
-        bidEstimate={view?.section === "bid" ? selectedEstimate : undefined}
-        bidMonth={view?.estimateId === selectedEstimate?.id ? view?.deliveryMonth : undefined}
-        workspace={workspace}
-        services={services}
-        onSaved={async () => {
-          whisper();
-          await refresh();
-        }}
-      />
+      <DraftBoundary key={bidDraftKey} name={bidDraftKey}>
+        <Basis
+          draftKey={bidDraftKey}
+          bidEstimate={view?.section === "bid" ? selectedEstimate : undefined}
+          bidMonth={view?.estimateId === selectedEstimate?.id ? view?.deliveryMonth : undefined}
+          workspace={workspace}
+          services={services}
+          onSaved={async () => {
+            whisper();
+            await refresh();
+          }}
+        />
+      </DraftBoundary>
     </section>
   );
   // No estimate yet: the tabs still show, because Loads and Bins & basis work without one. The pages
@@ -1172,6 +1225,8 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
             const matches = workspace.production_estimates.filter(row => row.crop_year === year);
             const next = matches.find(row => row.commodity_id === selectedEstimate.commodity_id && row.operating_entity_id === selectedEstimate.operating_entity_id && row.enterprise_label === selectedEstimate.enterprise_label) ?? matches[0];
             if (budgetPlanId) setLeftBudget(location.key);
+            // Returning to a linked plan after changing years starts from its planned delivery.
+            if (view?.section === "bid" && next && next.id !== selectedEstimate.id) formDrafts?.clear(bidDraftKey);
             setSelectedEstimateId(next?.id ?? selectedEstimate.id);
             setFilterYear(year || null);
             setEditingTarget(null);
@@ -4299,6 +4354,7 @@ export function ContractEntry({
   const needsPrice = type !== "basis" && !openCash;
   const priceLabel = type === "hta" || split ? "Futures $/bu" : "Cash $/bu";
   return (
+    <fieldset className="contract-save-lock" disabled={isSaving || submitting}>
     <form className="contract-entry" onSubmit={(event) => void submit(event)}>
       {/* The crop and year picker sits above this form, so the form names where the sale goes. */}
       {!initialOffer && <p className="contract-entry-scope">New sale for <strong>{scopeLabel(workspace, scope)}</strong></p>}
@@ -4485,6 +4541,7 @@ export function ContractEntry({
             : "Add contract"}
       </button>
     </form>
+    </fieldset>
   );
 }
 
@@ -5608,7 +5665,10 @@ function MovementForm({
   );
 }
 
+type BidDraft = { elevator: string; cropChoice: string | null; cashPrice: string; basis: string; bidDate: string; monthChoice: string | null }
+
 export function Basis({
+  draftKey = "grain-bid",
   workspace,
   services,
   onSaved,
@@ -5617,25 +5677,20 @@ export function Basis({
 }: {
   bidEstimate?: ProductionEstimate;
   bidMonth?: string;
+  draftKey?: string;
   workspace: GrainWorkspace;
   services: GrainServices;
   onSaved: () => Promise<void>;
 }) {
-  const [elevator, setElevator] = useState("");
-  // Follow the selected crop until the farmer makes an explicit choice in the bid form.
-  const [cropChoice, setCommodity] = useState<string | null>(null);
+  const drafts = useFormDrafts();
+  const farmToday = () => planDateFor(new Date(), workspace.fields.farm.time_zone);
+  const today = farmToday();
+  const emptyBid = { elevator: "", cropChoice: null, basis: "", cashPrice: "", bidDate: today, monthChoice: null };
+  const [draft, setDraft] = useState<BidDraft>(() => drafts?.get<BidDraft>(draftKey) ?? emptyBid);
+  const { elevator, cropChoice, basis, cashPrice, bidDate, monthChoice } = draft;
   const commodity = bidEstimate?.commodity_id ?? cropChoice
     ?? workspace.fields.commodities.find((item) => workspace.fields.crop_assignments.some((assignment) => assignment.commodity_id === item.id))?.id
     ?? workspace.fields.commodities[0]?.id ?? "";
-  const [basis, setBasis] = useState("");
-  const [cashPrice, setCashPrice] = useState("");
-  // The farm's calendar day: the alert sweep ages bids by it, so a bid dated here is never "tomorrow" on the farm.
-  const farmToday = () => planDateFor(new Date(), workspace.fields.farm.time_zone);
-  const today = farmToday();
-  const [bidDate, setBidDate] = useState(today);
-  // Blank is a spot bid. A month ("2027-11") makes it a forward bid, which is what lets a new-crop bid
-  // value new-crop HTAs instead of today's old-crop basis.
-  const [monthChoice, setDeliveryMonth] = useState<string | null>(null);
   const saved = bidEstimate && commodity === bidEstimate.commodity_id
     ? workspace.marketing_plan_settings?.find(row => sameScope(row, bidEstimate)) : null;
   const deliveryMonth = monthChoice ?? (bidMonth && saved && Object.values(saved.timing_by_month).some(row => row.delivery_month === bidMonth + "-01") ? bidMonth : "");
@@ -5643,10 +5698,28 @@ export function Basis({
   const [receiptId, setReceiptId] = useState<string | null>(null);
   const receipt = useSaveReceipt(receiptId);
   const selectedCrop = workspace.fields.commodities.find(item => item.id === commodity);
-  const submitLock = useRef(createSubmitLock());
+  const submitLock = useDraftLock(draftKey);
+  const [savingBid, setSavingBid] = useState(false);
+  function edit(change: Partial<BidDraft>) {
+    // Reconnect remounts the farm. Keep the exact crop and delivery the farmer was entering.
+    const next = { ...draft, cropChoice: commodity, monthChoice: deliveryMonth, ...change };
+    drafts?.set(draftKey, next);
+    setDraft(next);
+  }
+  function changeCrop(cropChoice: string) {
+    drafts?.set(`${draftKey}:${commodity}`, { ...draft, cropChoice: commodity });
+    const key = `${draftKey}:${cropChoice}`;
+    const savedBid = drafts?.get<BidDraft>(key);
+    drafts?.clear(key);
+    edit(savedBid ?? { ...emptyBid, cropChoice });
+  }
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const parsedCashPrice = inputAmount(cashPrice, 6, 999999.999999);
+    if (!selectedCrop) {
+      setError("Choose a current crop for this bid.");
+      return;
+    }
     if (!elevator.trim()) {
       setError("Enter the elevator name.");
       return;
@@ -5681,6 +5754,7 @@ export function Basis({
       if (basisLooksLikeCents(parsedBasis) && !(await confirmDialog(basisCentsPrompt(parsedBasis)))) return;
       const id = services.createGrainId();
       setReceiptId(id);
+      setSavingBid(true);
       await services.grainRepository.saveCashBid({
         id,
         farm_id: workspace.fields.farm.id,
@@ -5698,14 +5772,13 @@ export function Basis({
         created_at: timestamp,
         updated_at: timestamp,
       });
-      setBasis("");
-      setCashPrice("");
-      // Back to today, so the next bid is not quietly saved under the date of the last one.
-      setBidDate(farmToday());
-      setDeliveryMonth(bidEstimate ? null : "");
+      drafts?.clear(draftKey);
+      setSavingBid(false);
+      setDraft({ ...draft, basis: "", cashPrice: "", bidDate: farmToday(), monthChoice: bidEstimate ? null : "" });
       setError("");
       await onSaved();
     } catch (exception) {
+      setSavingBid(false);
       setReceiptId(null);
       setError(farmerError(exception, "save this cash bid"));
     } finally {
@@ -5785,7 +5858,7 @@ export function Basis({
                   <strong>{bid.elevator}</strong>
                   <span>
                     {bid.delivery_start ? monthLabel(bid.delivery_start) : "Spot"}
-                    {bid.delivery_end && bid.delivery_end !== bid.delivery_start && ` – ${monthLabel(bid.delivery_end)}`}
+                    {bid.delivery_end && bid.delivery_end.slice(0, 7) !== bid.delivery_start?.slice(0, 7) && ` – ${monthLabel(bid.delivery_end)}`}
                   </span>
                   <span>
                     {bid.cash_price !== null && `Cash ${pricePerBu.format(bid.cash_price)} · `}
@@ -5816,7 +5889,8 @@ export function Basis({
             list="basis-elevator-suggestions"
             maxLength={200}
             value={elevator}
-            onChange={(event) => setElevator(event.target.value)}
+            disabled={savingBid}
+            onChange={(event) => edit({ elevator: event.target.value })}
           />
         </label>
         <datalist id="basis-elevator-suggestions">
@@ -5828,7 +5902,8 @@ export function Basis({
           Crop
           <select
             value={commodity}
-            onChange={(event) => setCommodity(event.target.value)}
+            disabled={savingBid}
+            onChange={(event) => changeCrop(event.target.value)}
           >
             {workspace.fields.commodities.map((item) => (
               <option key={item.id} value={item.id}>
@@ -5846,7 +5921,8 @@ export function Basis({
             inputMode="decimal"
             required={!!bidEstimate}
             value={cashPrice}
-            onChange={(event) => setCashPrice(event.target.value)}
+            disabled={savingBid}
+            onChange={(event) => edit({ cashPrice: event.target.value })}
           />
         </label>
         {/* No inputMode: the iPhone decimal keypad has no minus key, and most basis is negative.
@@ -5860,7 +5936,8 @@ export function Basis({
             placeholder="Basis $/bu (e.g. -0.35)"
             aria-describedby="basis-sign-hint"
             value={basis}
-            onChange={(event) => setBasis(event.target.value)}
+            disabled={savingBid}
+            onChange={(event) => edit({ basis: event.target.value })}
           />
         </label>
         {/* Outside the label, so it is not read as part of the box's name and does not push the
@@ -5874,7 +5951,8 @@ export function Basis({
             type="date"
             max={today}
             value={bidDate}
-            onChange={(event) => setBidDate(event.target.value)}
+            disabled={savingBid}
+            onChange={(event) => edit({ bidDate: event.target.value })}
           />
         </label>
         <label>
@@ -5882,11 +5960,12 @@ export function Basis({
           <input
             type="month"
             value={deliveryMonth}
-            onChange={(event) => setDeliveryMonth(event.target.value)}
+            disabled={savingBid}
+            onChange={(event) => edit({ monthChoice: event.target.value })}
           />
         </label>
-        <button className="secondary-action" type="submit">
-          {bidEstimate ? "Save cash bid" : "Add basis"}
+        <button className="secondary-action" type="submit" disabled={submitLock.current.locked}>
+          {savingBid ? "Saving bid…" : bidEstimate ? "Save cash bid" : "Add basis"}
         </button>
         {bidEstimate && receipt === "saved" ? <span className="save-receipt save-receipt-saved" role="status">Cash bid saved. Your marketing plan is unchanged.</span> : <SaveReceipt state={receipt} />}
         {bidEstimate && <Link className="secondary-action" to="/grain/plan" state={{ kind: "grain-view", estimateId: bidEstimate.id, year: bidEstimate.crop_year, bidId: receiptId }}>Back to {bidEstimate.crop_year} marketing plan</Link>}

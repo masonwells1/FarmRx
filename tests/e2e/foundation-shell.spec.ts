@@ -3376,6 +3376,96 @@ test('Today opens by default with record tiles and Next up, and hands the Rain a
   expect(unexpected).toEqual([])
 })
 
+test('open Grain picks up new Illinois bids and corrections without disturbing a manual bid', async ({ page, context }) => {
+  await seedSession(context)
+  await page.clock.install()
+  const farm = farms[0]!
+  const rows = todayRows(farm)
+  const bids = [...rows.cash_bids!]
+  const unexpected = await mockSupabase(page, [farm], [], true, 1, ownerProfile, userId, {}, {
+    ...rows, cash_bids: bids, crop_assignments: [],
+    commodities: [...rowsFor('commodities', farm), { id: 'soybeans', name: 'Soybeans', crop_family: 'soybeans', traits: {}, is_active: true, created_at: now, updated_at: now }],
+    usda_market_reports: [{ report_id: '3192', name: 'Illinois Grain Bids', geography: 'IL', geography_label: 'Illinois', verified_at: now, verification_note: null, created_at: now, updated_at: now }],
+  })
+  farmRegions[farm.id] = 'IL'
+  let probes = 0
+  let reads = 0
+  await page.route('https://*.supabase.co/rest/v1/cash_bids*', async route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (url.searchParams.get('select') !== 'id,updated_at') {
+      reads++
+      return route.fallback()
+    }
+    expect(request.headers()['x-farm-rx-expected-user-id']).toBe(userId)
+    expect(exactQuery(url, { select: 'id,updated_at', farm_id: 'eq.' + farm.id, order: 'updated_at.desc,id.desc', limit: '1' })).toBe(true)
+    probes++
+    const { id, updated_at } = bids.at(-1) as { id: string; updated_at: string }
+    await route.fulfill({ json: [{ id, updated_at }], headers: {
+      'access-control-allow-origin': '*', 'access-control-expose-headers': 'content-range', 'content-range': `0-0/${bids.length}`,
+    } })
+  })
+  await page.goto('/grain/storage')
+  const elevator = page.locator('#grain-bid-elevator')
+  await elevator.fill('My elevator')
+  const manualPrice = page.locator('.basis-entry').getByLabel(/Cash price/)
+  await manualPrice.fill('4.15')
+  const crop = page.locator('.basis-entry').getByLabel('Crop')
+  await crop.selectOption('soybeans')
+  await expect(manualPrice).toHaveValue('')
+  await expect(elevator).toHaveValue('')
+  await manualPrice.fill('11.90')
+  await crop.selectOption(commodityId)
+  await expect(manualPrice).toHaveValue('4.15')
+  const panel = page.locator('.basis-usda').filter({ hasText: 'USDA bids for Corn' })
+  await expect(panel).toHaveCount(0)
+  const initialReads = reads
+  await page.clock.fastForward(60_000)
+  await expect.poll(() => probes).toBe(1)
+  const incoming = { ...bids[0] as object, id: '00000000-0000-4000-8000-000000000096', commodity_id: commodityId,
+    elevator: 'Little Egypt', bid_date: '2026-12-31', delivery_start: '2027-01-01', delivery_end: '2027-01-31', cash_price: 4.31, basis: -0.12, notes: '[USDA MARS 3192 · Illinois]',
+    feed_source: 'usda_mars', feed_report_id: '3192', feed_geography: 'IL', updated_at: '2026-12-31T22:31:00Z' }
+  bids.push(incoming)
+  await page.evaluate(() => Object.defineProperty(document, 'hidden', { value: true, configurable: true }))
+  await page.clock.fastForward(60_000)
+  expect(probes).toBe(1)
+  expect(reads).toBe(initialReads)
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, 'hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await panel.locator('summary').click()
+  await expect(panel.getByRole('listitem')).toContainText('Cash $4.31')
+  incoming.cash_price = 4.32
+  incoming.updated_at = '2026-12-31T22:33:00Z'
+  await page.clock.fastForward(60_000)
+  await expect(panel.getByRole('listitem')).toContainText('Cash $4.32')
+  // The incoming bid still sorts first by update time and ID.
+  bids.splice(-1, 0, { ...incoming, id: '00000000-0000-4000-8000-000000000095', elevator: 'River terminal' })
+  await page.clock.fastForward(60_000)
+  await expect(panel.getByRole('listitem')).toHaveCount(2)
+  bids.splice(-2, 1)
+  await page.clock.fastForward(60_000)
+  await expect(panel.getByRole('listitem')).toHaveCount(1)
+  await page.evaluate(() => Object.defineProperty(navigator, 'onLine', { value: false, configurable: true }))
+  incoming.cash_price = 4.33
+  incoming.updated_at = '2026-12-31T22:35:00Z'
+  await page.clock.fastForward(60_000)
+  expect(probes).toBe(5)
+  await page.evaluate(() => {
+    Reflect.deleteProperty(navigator, 'onLine')
+    window.dispatchEvent(new Event('online'))
+  })
+  await expect(panel).toContainText('Cash $4.33')
+  await expect(manualPrice).toHaveValue('4.15')
+  await panel.locator('summary').click()
+  await expect(panel.getByText('Jan 2027', { exact: true })).toBeVisible()
+  await expect(elevator).toHaveValue('My elevator')
+  await crop.selectOption('soybeans')
+  await expect(manualPrice).toHaveValue('11.90')
+  expect(unexpected).toEqual([])
+})
+
 test('Bins & basis shows the latest Illinois USDA bids separately from farm bids', async ({ page, context }) => {
   await seedSession(context)
   const farm = farms[0]!
@@ -4524,6 +4614,8 @@ test('purchase contract entry persists sale terms and private contract documents
   })
   const contractWrites: Record<string, unknown>[] = []
   const storageCalls: Array<{ method: string; path: string; headers: Record<string, string>; body: unknown }> = []
+  let finishSecondSale!: () => void
+  const secondSale = new Promise<void>(resolve => { finishSecondSale = resolve })
   let uploadAttempts = 0
   let deleteAttempts = 0
   let objectExists = false
@@ -4540,6 +4632,7 @@ test('purchase contract entry persists sale terms and private contract documents
     if (request.method() !== 'POST') { await route.fallback(); return }
     const body = request.postDataJSON() as Record<string, unknown>
     contractWrites.push(body)
+    if (contractWrites.length === 2) await secondSale
     const saved = { ...body, created_at: now, updated_at: now }
     contractRows.push(saved)
     await fulfillJson(route, saved)
@@ -4642,8 +4735,14 @@ test('purchase contract entry persists sale terms and private contract documents
   await expect.poll(() => contractWrites.length).toBe(2)
   expect(contractWrites[1]).toMatchObject({ contract_type: 'forward_cash', buyer: 'Browser Test Elevator', bushels: 3000, cash_price: null, marketing_type: 'delayed_price', minimum_price: null })
 
+  const nextBushels = entry.getByRole('spinbutton', { name: 'Bushels', exact: true })
+  await expect(nextBushels).toBeDisabled()
+  finishSecondSale()
+  await expect(nextBushels).toBeEditable()
+  await expect(nextBushels).toHaveValue('')
+
   // A floor contract keeps its minimum while the cash price is open; it never enters the priced total.
-  await entry.getByRole('spinbutton', { name: 'Bushels', exact: true }).fill('1800')
+  await nextBushels.fill('1800')
   await entry.getByLabel('Sales arrangement').selectOption('minimum_price')
   await expect(entry.getByLabel('Cash $/bu')).toHaveCount(0)
   await entry.getByLabel('Minimum cash price, $/bu').fill('3.80')

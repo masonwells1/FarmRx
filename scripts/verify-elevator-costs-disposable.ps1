@@ -25,19 +25,27 @@
     finally { $ErrorActionPreference = $prior }
     [pscustomobject]@{ ExitCode = $code; Output = ($output -join "`n") }
   }
-  $lockHeld = $false
-  for ($attempt = 0; $attempt -lt 40; $attempt++) {
-    $lockMarker = docker exec $container psql -qAt -v ON_ERROR_STOP=1 -U postgres -d farmrx_disposable -c $lockMarkerSql
-    if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the disposable per-elevator advisory lock.' }
-    if ($lockMarker -eq 't') { $lockHeld = $true; break }
-    Start-Sleep -Milliseconds 100
+  try {
+    $lockHeld = $false
+    for ($attempt = 0; $attempt -lt 40; $attempt++) {
+      $lockMarker = docker exec $container psql -qAt -v ON_ERROR_STOP=1 -U postgres -d farmrx_disposable -c $lockMarkerSql
+      if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the disposable per-elevator advisory lock.' }
+      if ($lockMarker -eq 't') { $lockHeld = $true; break }
+      Start-Sleep -Milliseconds 100
+    }
+    if (!$lockHeld) {
+      $firstResult = Receive-Job -Job $first -Wait -ErrorAction Stop
+      throw "The first disposable elevator transaction did not acquire its test lock. $($firstResult.Output)"
+    }
+    $prior = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { $secondOutput = @($secondSql | docker exec -i $container psql -q -v ON_ERROR_STOP=1 -U postgres -d farmrx_disposable 2>&1); $secondCode = $LASTEXITCODE }
+    finally { $ErrorActionPreference = $prior }
+    $firstResult = Receive-Job -Job $first -Wait -ErrorAction Stop
+    if ($first.State -ne 'Completed') { throw 'The first disposable elevator transaction did not finish.' }
+  } finally {
+    Remove-Job -Job $first -Force
   }
-  if (!$lockHeld) { $firstResult = Receive-Job -Job $first -Wait -AutoRemoveJob; throw "The first disposable elevator transaction did not acquire its test lock. $($firstResult.Output)" }
-  $prior = $ErrorActionPreference
-  $ErrorActionPreference = 'Continue'
-  try { $secondOutput = @($secondSql | docker exec -i $container psql -q -v ON_ERROR_STOP=1 -U postgres -d farmrx_disposable 2>&1); $secondCode = $LASTEXITCODE }
-  finally { $ErrorActionPreference = $prior }
-  $firstResult = Receive-Job -Job $first -Wait -AutoRemoveJob
   if ($firstResult.ExitCode -ne 0 -or $secondCode -eq 0 -or ($secondOutput -join "`n") -notmatch 'FARM_RX_ELEVATOR_COST_CHANGED') {
     throw "Concurrent elevator saves did not resolve as one success and one stale rejection. First=$($firstResult.Output) Second=$($secondOutput -join "`n")"
   }
