@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { bestNetBid } from './bestNetBid'
+import type { ElevatorCost } from './elevatorCosts'
 import { manualCashBidsForDelivery, normalizeBidDelivery, todayCashBid, todayMarketingChoices } from './todayMarketing'
 import type { CashBid, GrainWorkspace, ProductionEstimate } from './grain'
 import type { BudgetCostLine, CropBudget, ProfitabilityData } from './profitability'
@@ -39,4 +41,50 @@ const longWindow = { ...freshOctober, delivery_start: '2027-09-01', delivery_end
 assert.equal(manualCashBidsForDelivery({ ...grain, cash_bids: [longWindow] }, choices[0]!.scope,
   '2027-10-25', new Date('2027-10-25T18:00:00Z'), '2027-10')[0]?.deliveryMonth, '2027-10', 'Show the matching month within the window.')
 assert.equal(todayMarketingChoices({ ...grain, fields: { ...grain.fields, farm: { ...farmRow, id: 'another-farm' } } }, profitability, 'missing').length, 0, 'Never match another farm’s budget.')
+
+const rankedCosts: ElevatorCost[] = [
+  { farm_id: farm, elevator_key: 'town', cost_per_bushel: 0.15, updated_at: stamp },
+  { farm_id: farm, elevator_key: 'river', cost_per_bushel: 0.34, updated_at: stamp },
+  { farm_id: 'another-farm', elevator_key: 'island', cost_per_bushel: 0, updated_at: stamp },
+]
+const rankedWorkspace = { ...quoteWorkspace, grain_elevator_costs: rankedCosts } as GrainWorkspace
+const town = { ...freshOctober, elevator: 'Town', cash_price: 5.1 }
+const river = { ...freshOctober, id: 'river-one', elevator: 'River', cash_price: 5.25 }
+const riverOlder = { ...freshOctober, id: 'river-older', elevator: 'RIVER', cash_price: 6.0, created_at: '2026-12-28T12:00:00Z' }
+const island = { ...freshOctober, id: 'island', farm_id: 'another-farm', elevator: 'Island', cash_price: 100 }
+const rankedOptions = manualCashBidsForDelivery({ ...rankedWorkspace, cash_bids: [riverOlder, river, town, island] }, choices[0]!.scope,
+  '2027-10-25', new Date('2027-10-25T18:00:00Z'), '2027-10')
+const ranked = bestNetBid(rankedWorkspace, rankedOptions, '2027-10', 20_000, 0.15)
+assert.deepEqual(ranked && [ranked.best.bid.elevator, ranked.best.net, ranked.runnerUp.bid.elevator, ranked.runnerUp.net,
+  ranked.bushels, ranked.advantagePerBushel, ranked.advantageTotal], ['Town', 4.95, 'River', 4.91, 20_000, 0.04, 800],
+  'Rank by net price after each saved elevator cost and show the next sale advantage.')
+assert.equal(ranked?.runnerUp.bid.id, 'river-one', 'Use the newest matching quote per normalized elevator.')
+assert.equal(bestNetBid(rankedWorkspace, rankedOptions, undefined, 20_000, 0.15), null, 'Do not rank without the planned delivery month.')
+assert.equal(bestNetBid(rankedWorkspace, rankedOptions, '2027-10', 0, 0.15), null, 'Do not claim a payout for a zero-bushel target.')
+assert.equal(bestNetBid(rankedWorkspace, rankedOptions, '2027-10', 20_000, 0.15, name => name === 'Town' ? null : undefined), null,
+  'An invalid override must not fall back to the saved amount.')
+const temporary = bestNetBid(rankedWorkspace, rankedOptions, '2027-10', 20_000.25, 0.15, name => name === 'Town' ? 0.1 : undefined)
+assert.equal(temporary?.best.net, 5, 'Use a temporary edited cost ahead of the stored cost.')
+assert.equal(temporary?.advantageTotal, 1_800.02, 'Keep cents when multiplying a six-decimal comparison by fractional bushels.')
+const budgetFallback = bestNetBid({ ...rankedWorkspace, grain_elevator_costs: [] }, rankedOptions, '2027-10', 20_000, 0.15)
+assert.equal(budgetFallback?.best.net, 5.1, 'Fall back to budget hauling when no saved elevator cost exists.')
+const reset = bestNetBid({ ...rankedWorkspace, grain_elevator_costs: [
+  { farm_id: farm, elevator_key: 'river', cost_per_bushel: null, updated_at: stamp },
+] }, rankedOptions, '2027-10', 20_000, 0.15)
+assert.equal(reset?.runnerUp.net, 4.95, 'A cleared saved cost falls back to budget hauling.')
+const tied = bestNetBid(rankedWorkspace, [
+  { ...rankedOptions[0]!, bid: { ...town, cash_price: 5.1 }, deliveryMonth: '2027-10' },
+  { ...rankedOptions[0]!, bid: { ...river, cash_price: 5.1 }, deliveryMonth: '2027-10' },
+], '2027-10', 1, 0.15, () => 0.15)
+assert.equal(tied?.advantagePerBushel, 0, 'A tie is a comparison with no claimed extra payout.')
+assert.equal(tied?.advantageTotal, 0, 'A tie never claims extra dollars.')
+assert.equal(bestNetBid(rankedWorkspace, rankedOptions.slice(0, 1), '2027-10', 20_000, 0.15), null,
+  'Do not claim a best bid when no other fresh eligible elevator exists.')
+const windows = manualCashBidsForDelivery({ ...rankedWorkspace, cash_bids: [
+  { ...town, delivery_end: '2027-10-26' }, { ...river, delivery_start: '2027-10-27' },
+] }, choices[0]!.scope, '2027-10-25', new Date('2027-10-25T18:00:00Z'), '2027-10')
+assert.equal(bestNetBid(rankedWorkspace, windows, '2027-10', 20000, 0.15), null, 'Same month alone is insufficient when delivery windows do not overlap.')
+const exact = (cost: number, volume: number) => bestNetBid(rankedWorkspace, rankedOptions, '2027-10', volume, 0.15, name => name === 'River' ? cost : 0)
+assert.equal(exact(0.50, 3.3)?.advantageTotal, 1.16, 'A $0.35 difference times 3.30 bu rounds up at $1.155.')
+assert.equal(exact(0.150001, 20000)?.advantageTotal, 0.02, 'Keep all six decimals before multiplying.')
 console.log('Today marketing summary crop selection and bid regressions passed.')
