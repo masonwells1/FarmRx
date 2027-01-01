@@ -23,7 +23,13 @@ const uid = (n: number) => `00000000-0000-4000-9000-${String(n).padStart(12, '0'
 const seed = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 
 let repo = new MockGrainRepository(fieldsRepository)
-async function fresh() { store.clear(); repo = new MockGrainRepository(fieldsRepository); await repo.getData() }
+async function fresh() {
+  store.clear()
+  repo = new MockGrainRepository(fieldsRepository)
+  await repo.getData()
+  // Today's movements must follow the opening measurement even on January 1.
+  edit(grain => { for (const bin of grain.bin_inventory) bin.measured_at = `${year - 1}-12-31T00:00:00.000Z` })
+}
 function edit(change: (grain: GrainData) => void) { const envelope = JSON.parse(store.get(KEY)!) as { grain: GrainData }; change(envelope.grain); store.set(KEY, JSON.stringify(envelope)) }
 async function data() { return repo.getData() }
 async function refused(action: () => Promise<unknown>, expected: string | RegExp, label: string) {
