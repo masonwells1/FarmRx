@@ -4354,6 +4354,7 @@ export function ContractEntry({
   const needsPrice = type !== "basis" && !openCash;
   const priceLabel = type === "hta" || split ? "Futures $/bu" : "Cash $/bu";
   return (
+    <fieldset className="contract-save-lock" disabled={isSaving || submitting}>
     <form className="contract-entry" onSubmit={(event) => void submit(event)}>
       {/* The crop and year picker sits above this form, so the form names where the sale goes. */}
       {!initialOffer && <p className="contract-entry-scope">New sale for <strong>{scopeLabel(workspace, scope)}</strong></p>}
@@ -4540,6 +4541,7 @@ export function ContractEntry({
             : "Add contract"}
       </button>
     </form>
+    </fieldset>
   );
 }
 

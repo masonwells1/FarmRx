@@ -4614,6 +4614,8 @@ test('purchase contract entry persists sale terms and private contract documents
   })
   const contractWrites: Record<string, unknown>[] = []
   const storageCalls: Array<{ method: string; path: string; headers: Record<string, string>; body: unknown }> = []
+  let finishSecondSale!: () => void
+  const secondSale = new Promise<void>(resolve => { finishSecondSale = resolve })
   let uploadAttempts = 0
   let deleteAttempts = 0
   let objectExists = false
@@ -4630,6 +4632,7 @@ test('purchase contract entry persists sale terms and private contract documents
     if (request.method() !== 'POST') { await route.fallback(); return }
     const body = request.postDataJSON() as Record<string, unknown>
     contractWrites.push(body)
+    if (contractWrites.length === 2) await secondSale
     const saved = { ...body, created_at: now, updated_at: now }
     contractRows.push(saved)
     await fulfillJson(route, saved)
@@ -4732,8 +4735,14 @@ test('purchase contract entry persists sale terms and private contract documents
   await expect.poll(() => contractWrites.length).toBe(2)
   expect(contractWrites[1]).toMatchObject({ contract_type: 'forward_cash', buyer: 'Browser Test Elevator', bushels: 3000, cash_price: null, marketing_type: 'delayed_price', minimum_price: null })
 
+  const nextBushels = entry.getByRole('spinbutton', { name: 'Bushels', exact: true })
+  await expect(nextBushels).toBeDisabled()
+  finishSecondSale()
+  await expect(nextBushels).toBeEditable()
+  await expect(nextBushels).toHaveValue('')
+
   // A floor contract keeps its minimum while the cash price is open; it never enters the priced total.
-  await entry.getByRole('spinbutton', { name: 'Bushels', exact: true }).fill('1800')
+  await nextBushels.fill('1800')
   await entry.getByLabel('Sales arrangement').selectOption('minimum_price')
   await expect(entry.getByLabel('Cash $/bu')).toHaveCount(0)
   await entry.getByLabel('Minimum cash price, $/bu').fill('3.80')
