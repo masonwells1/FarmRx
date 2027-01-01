@@ -5381,6 +5381,109 @@ test('Best net bid compares only fresh quotes for the next planned delivery and 
   expect(unexpected).toEqual([])
 })
 
+
+test('Today sets a missing delivery month on its next target and preserves other plan checks across a stale save', async ({ page, context }) => {
+  await page.clock.setFixedTime(new Date(now))
+  const costs: Record<string, unknown>[] = [{ farm_id: farmA, elevator_key: 'river elevator', cost_per_bushel: 0.34, updated_at: now }]
+  const { estimate, cashBids, settings, targets, planWrites, unexpected } = await cornPlanFixture(page, context, { grain_elevator_costs: costs })
+  Object.assign(estimate, { aph_yield: 200, expected_bushels: 200000 })
+  const scope = { farm_id: farmA, commodity_id: commodityId, crop_year: 2027, operating_entity_id: null, enterprise_label: null, created_at: now, updated_at: now }
+  settings.push({ ...scope, id: '00000000-0000-4000-8000-000000007460', harvest_month: 10, pre_harvest_limit_pct: 40,
+    cash_needed_by: '2027-11-01', cash_need_amount: 185000, storage_capacity_bushels: 100000,
+    timing_by_month: { '2027-05-01': { delivery_month: '2027-11-01', payment_date: '2027-12-15' } } })
+  targets.push(
+    { ...scope, id: '00000000-0000-4000-8000-000000007461', target_month: '2027-03-01',
+      target_price: 4.90, target_pct_of_production: 10, breakeven_relative_pct: null, deadline: null, notes: null },
+    { ...scope, id: '00000000-0000-4000-8000-000000007462', target_month: '2027-05-01',
+      target_price: 4.95, target_pct_of_production: 10, breakeven_relative_pct: null, deadline: null, notes: null })
+  const originalTargets = structuredClone(targets)
+  const quote = { farm_id: farmA, commodity_id: commodityId, basis: -0.2, notes: null, updated_at: now, created_at: now }
+  cashBids.push(
+    { ...quote, id: '00000000-0000-4000-8000-000000007463', elevator: 'Home elevator', bid_date: '2026-07-14',
+      cash_price: 5.10, delivery_start: '2027-10-01', delivery_end: '2027-10-31' },
+    { ...quote, id: '00000000-0000-4000-8000-000000007464', elevator: 'River Elevator', bid_date: '2026-07-15',
+      cash_price: 5.25, delivery_start: '2027-10-01', delivery_end: '2027-10-31' })
+  let attempts = 0
+  await page.route('**/rest/v1/rpc/save_marketing_plan_and_targets', async route => {
+    if (++attempts === 1) {
+      settings[0] = { ...settings[0]!, cash_need_amount: 175000, updated_at: '2026-07-15T13:00:00.000Z' }
+      return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ code: 'P0001', message: 'MARKETING_PLAN_SETTINGS_CHANGED' }) })
+    }
+    return route.fallback()
+  })
+  await page.route('https://*.supabase.co/functions/v1/deliver-grain-alert', route => fulfillJson(route, {}))
+  await page.goto('/today')
+  const card = page.locator('.today-marketing-summary')
+  const month = card.getByLabel('Delivery month')
+  const save = card.getByRole('button', { name: 'Save month' })
+  await expect(month).toHaveValue('')
+  await expect(save).toBeDisabled()
+  await expect(month.getByRole('option', { name: 'September 2027' })).toHaveCount(0)
+  await expect(card).not.toContainText('Best net bid')
+  await month.selectOption({ label: 'October 2027' })
+  expect(attempts).toBe(0)
+  await save.click()
+  await expect(card).toContainText('These plan checks changed. Reload to review them before saving again.')
+  await expect.poll(() => attempts).toBe(1)
+  expect(planWrites()).toBe(0)
+  expect(targets).toEqual(originalTargets)
+  await card.getByRole('button', { name: /reload plan/i }).click()
+  await expect(card.getByLabel('Delivery month')).toHaveValue('')
+  expect(settings[0]!.timing_by_month).toEqual({ '2027-05-01': { delivery_month: '2027-11-01', payment_date: '2027-12-15' } })
+  await month.selectOption({ label: 'October 2027' })
+  await save.click()
+  await expect(card.locator('.best-net-bid')).toContainText('Home elevator pays $800 more than River Elevator on 20,000 bu.')
+  await expect(card).toContainText('Saved October 2027 delivery for the March 2027 target.')
+  await expect(month).toHaveCount(0)
+  await expect.poll(() => attempts).toBe(2)
+  expect(planWrites()).toBe(1)
+  expect(targets).toEqual(originalTargets)
+  expect(settings[0]).toMatchObject({ harvest_month: 10, pre_harvest_limit_pct: 40, cash_needed_by: '2027-11-01',
+    cash_need_amount: 175000, storage_capacity_bushels: 100000,
+    timing_by_month: {
+      '2027-03-01': { delivery_month: '2027-10-01', payment_date: null },
+      '2027-05-01': { delivery_month: '2027-11-01', payment_date: '2027-12-15' },
+    } })
+  await page.reload()
+  await expect(card.locator('.best-net-bid')).toContainText('$800 more')
+  expect(settings[0]!.timing_by_month).toMatchObject({ '2027-05-01': { delivery_month: '2027-11-01', payment_date: '2027-12-15' } })
+  expect(targets).toEqual(originalTargets)
+  expect(unexpected).toEqual([])
+})
+
+test('Today can set delivery before bids or plan settings exist and keeps the choice offline', async ({ page, context }) => {
+  await page.clock.setFixedTime(new Date(now))
+  const { targets, settings, planWrites, unexpected } = await cornPlanFixture(page, context)
+  targets.push({ id: '00000000-0000-4000-8000-000000007466', farm_id: farmA, commodity_id: commodityId, crop_year: 2027,
+    operating_entity_id: null, enterprise_label: null, target_month: '2027-11-01', target_price: 4.9, target_pct_of_production: 10,
+    breakeven_relative_pct: null, deadline: null, notes: null, updated_at: now, created_at: now })
+  await page.route('https://*.supabase.co/functions/v1/deliver-grain-alert', route => fulfillJson(route, {}))
+  await page.goto('/today')
+  const card = page.locator('.today-marketing-summary')
+  const month = card.getByLabel('Delivery month')
+  const save = card.getByRole('button', { name: 'Save month' })
+  await expect(month).toBeVisible()
+  await expect(month.getByRole('option', { name: 'October 2027' })).toHaveCount(0)
+  await month.selectOption({ label: 'January 2028' })
+  await context.setOffline(true)
+  await save.click()
+  await expect(card.getByRole('alert')).toContainText('Connect to the internet')
+  await expect(month).toHaveValue('2028-01-01')
+  expect(planWrites()).toBe(0)
+  const reopened = page.waitForResponse(response => response.url().includes('/rest/v1/marketing_plan_settings?'))
+  await context.setOffline(false)
+  await reopened
+  await expect(month).toHaveValue('2028-01-01')
+  expect(planWrites()).toBe(0)
+  await save.evaluate((button: HTMLButtonElement) => { button.click(); button.click() })
+  await expect(card).toContainText('Saved January 2028 delivery for the November 2027 target.')
+  await expect(card.locator('.best-net-bid')).toHaveCount(0)
+  expect(planWrites()).toBe(1)
+  expect(settings[0]?.timing_by_month).toEqual({ '2027-11-01': { delivery_month: '2028-01-01', payment_date: null } })
+  expect(targets).toHaveLength(1)
+  expect(unexpected).toEqual([])
+})
+
 test('Missing elevator-cost table keeps a one-time bid comparison and budget fallback available', async ({ page, context }) => {
   await page.clock.setFixedTime(new Date(now))
   const { cashBids, targets, settings, planWrites, contracts, unexpected } = await cornPlanFixture(page, context)

@@ -8,7 +8,7 @@ import type { Field, FieldsRepository } from './data/fields'
 import type { InventoryRepository, InventoryWorkspace } from './data/inventory'
 import type { Notification, NotificationsRepository } from './data/notifications'
 import type { PendingPassOutcome, ProgramsRepository } from './data/programs'
-import { deliveryDefaultEstimate, grainBidFormat, type GrainRepository, type GrainWorkspace } from './data/grain'
+import { deliveryDefaultEstimate, grainBidFormat, sameScope, type GrainRepository, type GrainWorkspace } from './data/grain'
 import type { ProfitabilityRepository, ProfitabilityWorkspace } from './data/profitability'
 import { calculateCurrentMarketingPosition, profitAtBid } from './data/currentMarketingPosition'
 import { todayMarketingChoices } from './data/todayMarketing'
@@ -20,13 +20,12 @@ import { readCachedForecast } from './data/weatherService'
 import { glyph, tileGlyphs } from './components/RecordGlyphs'
 import { MyDay, useTodayPreference } from './components/MyDay'
 import { WeeklyMarketing } from './components/WeeklyMarketing'
+import { TodayDeliveryMonth } from './components/TodayDeliveryMonth'
 import { WeatherCredit } from './components/WeatherCredit'
 import { formatFarmDate } from './lib/farmDate'
 import { farmerError } from './lib/farmerErrors'
 
-// Today (GOAL.md, Initiative FD-1) is the front door: a read-only projection of records the modules already own. It reads through
-// the pure snapshot path only, with the access context the shell already validated, so opening it never replays queued work,
-// generates due items, refreshes a forecast, or writes a cache. Every tile and row hands off to the module that owns the record.
+// Opening Today only reads snapshots. The delivery month is saved through Grain on an explicit tap.
 
 type Section<T> = { status: 'loading' } | { status: 'ready'; data: T } | { status: 'failed'; message: string }
 type TodaySnapshots = { fields: Section<Field[]>; equipment: Section<EquipmentTasksWorkspace | null>; notifications: Section<Notification[] | null>; inventory: Section<InventoryWorkspace | null>; programs: Section<ReadonlyMap<string, PendingPassOutcome> | null>; grain: Section<GrainWorkspace | null> }
@@ -183,7 +182,17 @@ export function TodayPage({ fieldsRepository, equipmentTasksRepository, notifica
               {localBid.delivery_start && quotes && ' · ' + new Date((quotes.deliveryMonth ?? localBid.delivery_start.slice(0, 7)) + '-01T12:00:00').toLocaleString('en-US', { month: 'long', year: 'numeric' }) + ' delivery'}
               {comparison ? <> · {pricePerBu(comparison.best.cost)} {buyerCost != null ? 'saved hauling and fees' : 'budget hauling'}</>
                 : buyerCost != null && localBid.cash_price !== null && <> · Net {pricePerBu(elevatorPrice(localBid.cash_price, -buyerCost))} after {pricePerBu(buyerCost)} saved hauling and fees</>}</p>}
-            {quotes?.needsDeliveryMonth && <p>Set a delivery month in your plan to compare net bids for the next sale.</p>}
+            {quotes && grain && canEditFarmModule(profile, 'grain') && grain.capabilities?.marketing_plan_settings
+              ? <TodayDeliveryMonth key={quotes.remaining[0]?.target.id} quotes={quotes} repository={grainRepository}
+                  onReload={() => setReloadKey(key => key + 1)}
+                  onSaved={saved => setSnapshots(current => {
+                    const loaded = dataOf(current.grain)
+                    if (!loaded || loaded.fields.farm.id !== saved.farm_id) return current
+                    const rows = loaded.marketing_plan_settings ?? []
+                    if (rows.find(row => sameScope(row, saved))?.updated_at !== quotes.limits.settings?.updated_at) return current
+                    return { ...current, grain: ready({ ...loaded, marketing_plan_settings: [...rows.filter(row => !sameScope(row, saved)), saved] }) }
+                  })} />
+              : quotes?.needsDeliveryMonth && <p>Set a delivery month in your plan to compare net bids for the next sale.</p>}
             {!localBid && quotes && quotes.bidOptions.length > 0 && <p>{quotes.bidOptions.some(row => row.matchesDelivery)
               ? 'Older quote. Check a fresh bid for this delivery.'
               : 'No current bid for the planned delivery month.'}</p>}

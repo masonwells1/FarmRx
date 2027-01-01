@@ -19,7 +19,7 @@ export interface WeeklyAction {
 
 const bu = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' bu'
 const price = (n: number) => grainBidFormat.format(n) + '/bu'
-const month = (date: string) => new Date(date.slice(0, 7) + '-01T12:00:00').toLocaleString('en-US', { month: 'long', year: 'numeric' })
+export const month = (date: string) => new Date(date.slice(0, 7) + '-01T12:00:00').toLocaleString('en-US', { month: 'long', year: 'numeric' })
 
 export function marketingLimits(workspace: GrainWorkspace, scope: PositionScope, crop: number, now = new Date()) {
   const today = farmCalendarDate(now, workspace.fields.farm.time_zone)
@@ -56,12 +56,12 @@ export function plannedSaleBids(workspace: GrainWorkspace, scope: PositionScope,
   // Open offers reserve capacity but do not fulfill a target. Round down to sellable hundredths.
   const room = limits.ceiling - position.committedBushels - limits.pending
   const remainingLimit = Math.max(0, Math.floor(room * 100 + 1e-6) / 100)
-  const comparison = first && deliveryMonth && deliveryMonth >= today.slice(0, 7)
-    && (!first.target.deadline || first.target.deadline >= today) && remainingLimit > 0 && matching.length > 1
+  const canPlanSale = !!first && remainingLimit > 0 && (!first.target.deadline || first.target.deadline >= today)
+  const comparison = canPlanSale && deliveryMonth && deliveryMonth >= today.slice(0, 7) && matching.length > 1
     ? bestNetBid(workspace, matching, deliveryMonth, Math.min(first.gap, remainingLimit), position.deliveryCostPerBushel, costOverride)
     : null
-  const needsDeliveryMonth = !!first && !deliveryMonth && remainingLimit > 0 && matching.length > 1
-  return { today, limits, targets, remaining, remainingLimit, deliveryMonth, needsDeliveryMonth, bidOptions, matching, comparison }
+  const needsDeliveryMonth = canPlanSale && !deliveryMonth && matching.length > 1
+  return { today, limits, targets, remaining, remainingLimit, deliveryMonth, canPlanSale, needsDeliveryMonth, bidOptions, matching, comparison }
 }
 
 export function netBidSummary({ best, runnerUp, bushels, advantagePerBushel, advantageTotal }: BestNetBid) {
