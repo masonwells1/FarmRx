@@ -13,6 +13,10 @@
 .marketing-position-summary dt { color: var(--matte-gray); font-size: 13px; }
 .marketing-position-summary dd { margin: 0; font-size: clamp(20px, 2.4vw, 27px); font-weight: 750; overflow-wrap: anywhere; }
 .marketing-position-note { color: var(--matte-gray); font-size: 14px; }
+.best-net-bid { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--hairline); border-radius: 8px; background: #fff; font-variant-numeric: tabular-nums; }
+.best-net-bid p { margin: 0; }
+.best-net-bid > p:first-child { color: var(--deep-green); }
+.best-net-bid-mark { justify-self: start; padding: 2px 7px; border-radius: 999px; background: var(--green-tint); color: var(--deep-green) !important; font-size: 12px !important; font-weight: 700 !important; }
 .marketing-position-summary .position-bid { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
 .marketing-position-summary .position-bid input { min-height: 48px; font-size: 16px; max-width: 8rem; border: 1px solid var(--border, #c3cfc9); border-radius: 8px; background: white; padding: 8px 10px; }
 .marketing-commitment-progress { display: block; width: 100%; height: 10px; accent-color: var(--deep-green); }
@@ -40,6 +44,7 @@
 .sale-preview p { margin: 0; }
 .sale-inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr)); gap: 10px; margin: 12px 0; }
 .sale-inputs label { display: grid; align-content: end; gap: 5px; font-size: 16px; font-weight: 650; }
+.sale-inputs > button { align-self: end; justify-self: start; min-height: 48px; }
 .sale-inputs input { width: 100%; min-width: 0; min-height: 48px; padding: 8px; border: 1px solid var(--matte-gray); border-radius: 8px; background: white; font-size: 16px; }
 .sale-result:not(:empty) { display: grid; gap: 8px; padding: 12px 0 4px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 @media (max-width: 600px) {
