@@ -4305,9 +4305,9 @@ export function ContractEntry({
         if (!(await confirmDialog({ title: `Premium of ${draft.premium_cents_per_bu}¢ per bushel?`, body: `Premium is entered in cents, so ${draft.premium_cents_per_bu} is less than one cent. For ${asCents}¢, type ${asCents}.`, confirmLabel: "Keep this premium" }))) return;
       }
       const keys = Object.keys(draft) as (keyof typeof draft)[];
-      const sameTerms = (row: GrainContract, retry = false) => keys.every(key =>
-        key === "created_at" || key === "updated_at" || (!retry && key === "delivery_cost_per_bushel") || (row[key] ?? null) === (draft[key] ?? null));
-      if (previous && !sameTerms(previous, true)) {
+      const sameTerms = (row: GrainContract) => keys.every(key =>
+        key === "created_at" || key === "updated_at" || key === "delivery_cost_per_bushel" || (row[key] ?? null) === (draft[key] ?? null));
+      if (previous && (!sameTerms(previous) || previous.delivery_cost_per_bushel !== draft.delivery_cost_per_bushel)) {
         setError("Check Contracts for the earlier sale before changing it. Retry with the original terms, or reload after checking.");
         return;
       }
@@ -5813,22 +5813,14 @@ export function Basis({
   };
   // Before an elevator is typed the chart shows this crop's recent bids from every elevator, so it
   // is never empty just because the box is.
-  const allElevators = !elevator.trim();
-  // Matched the way the farmer types it: "riverside " finds the saved "Riverside".
-  const elevatorKey = elevator.trim().toLowerCase();
+  const selectedElevator = elevatorKey(elevator);
+  const allElevators = !selectedElevator;
   // A regional quote and a farm's elevator can share a name. Keep them separate even when filtering.
-  const history = workspace.cash_bids
-    .filter(
-      (bid) => !isMarsBid(bid) && bid.commodity_id === commodity && (allElevators || bid.elevator.trim().toLowerCase() === elevatorKey),
-    )
-    .sort((left, right) => left.bid_date.localeCompare(right.bid_date))
-    .slice(-8)
-    .map(normalizeBidDelivery);
-  const basisHistory = workspace.cash_bids
-    .filter((bid) => !isMarsBid(bid) && bid.basis !== null && bid.commodity_id === commodity && (allElevators || bid.elevator.trim().toLowerCase() === elevatorKey))
-    .sort((left, right) => left.bid_date.localeCompare(right.bid_date))
-    .slice(-8)
-    .map(normalizeBidDelivery);
+  const matchingBids = workspace.cash_bids
+    .filter((bid) => !isMarsBid(bid) && bid.commodity_id === commodity && (allElevators || elevatorKey(bid.elevator) === selectedElevator))
+    .sort((left, right) => left.bid_date.localeCompare(right.bid_date));
+  const history = matchingBids.slice(-8).map(normalizeBidDelivery);
+  const basisHistory = matchingBids.filter((bid) => bid.basis !== null).slice(-8).map(normalizeBidDelivery);
   const max = Math.max(0.01, ...basisHistory.map((bid) => Math.abs(bid.basis!)));
   // GL-1: the feed reaches a farm only through its explicit market region and a verified USDA report for that state.
   const marketRegion = workspace.fields.farm.market_region ?? null;
@@ -6012,6 +6004,8 @@ export function Basis({
         history.length > 0 && <p className="panel-note basis-chart-note">Latest bids from every elevator. Type an elevator to see its trend.</p>
       ) : history.length === 0 ? (
         <p className="panel-note basis-chart-note">No bids from {elevator.trim()} for this crop yet.</p>
+      ) : basisHistory.length === 0 ? (
+        <p className="panel-note basis-chart-note">Cash bids only. No basis recorded for this elevator yet.</p>
       ) : (
       <svg
         className="basis-chart"

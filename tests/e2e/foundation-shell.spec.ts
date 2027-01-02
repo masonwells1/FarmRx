@@ -5126,6 +5126,8 @@ test('Marketing this week gives a first plan step when the 2027 crop has no targ
   await expect(beans).toBeVisible()
   await beans.locator('summary').click()
   await expect(beans.getByRole('listitem')).toContainText('Cash $12.76')
+  await form.getByLabel('Elevator').fill('old   QUOTE')
+  await expect(page.locator('.basis-chart rect')).toHaveCount(1)
   await expect(form.getByLabel('Cash price')).toHaveValue('')
   await page.route('https://*.supabase.co/rest/v1/cash_bids*', async route => {
     const id = new URL(route.request().url()).searchParams.get('id')
@@ -5149,6 +5151,8 @@ test('Marketing this week gives a first plan step when the 2027 crop has no targ
   await expect(form.getByLabel('Bid date')).toHaveValue(now.slice(0, 10))
   await expect(form.getByLabel('Basis ($/bu)')).not.toHaveAttribute('required')
   await form.getByLabel('Elevator').fill('Pioneer')
+  await expect(page.locator('.basis-card')).toContainText('No basis recorded for this elevator yet')
+  await expect(page.locator('.basis-card')).toContainText('basis unknown')
   await form.getByLabel('Cash price').fill('5.1800123')
   await form.getByLabel('Basis ($/bu)').fill('-0.20')
   await form.getByRole('button', { name: 'Save bid' }).click()
@@ -5591,6 +5595,7 @@ test('Review sale carries the chosen October bid to one editable contract and ch
     { ...quote, id: '00000000-0000-4000-8000-000000007312', elevator: 'Town', bid_date: '2026-07-14', cash_price: 5.10, delivery_start: '2027-10-01', delivery_end: '2027-10-31' },
     { ...quote, id: '00000000-0000-4000-8000-000000007313', elevator: 'River', bid_date: '2026-07-15', cash_price: 5.25, delivery_start: '2027-11-01', delivery_end: '2027-11-30' },
     { ...quote, id: '00000000-0000-4000-8000-000000007314', elevator: 'Old bid', bid_date: '2026-07-01', cash_price: 6, delivery_start: '2027-10-01', delivery_end: '2027-10-31' })
+  const submittedIds: string[] = []
   await page.route('**/rest/v1/grain_contracts*', async route => {
     const query = new URL(route.request().url()).searchParams
     const id = query.get('id')
@@ -5599,6 +5604,8 @@ test('Review sale carries the chosen October bid to one editable contract and ch
     }
     if (route.request().method() !== 'POST') return route.fallback()
     const row = { ...route.request().postDataJSON(), created_at: now, updated_at: now }
+    submittedIds.push(row.id)
+    if (submittedIds.length === 1) return route.fulfill({ status: 400, json: { code: '23514', message: 'Test rejection' } })
     contracts.push(row)
     await fulfillJson(route, row)
   })
@@ -5723,7 +5730,15 @@ test('Review sale carries the chosen October bid to one editable contract and ch
   await form.getByLabel('Sale date').fill('2026-07-15')
   expect(contracts).toHaveLength(1)
   await form.getByRole('button', { name: 'Add contract' }).click()
+  await expect(form.getByRole('alert')).toBeVisible()
+  await hauling.fill('0.42')
+  await form.getByRole('button', { name: 'Add contract' }).click()
+  await expect(form.getByRole('alert')).toContainText('Retry with the original terms')
+  expect(submittedIds).toHaveLength(1)
+  await hauling.fill('0.34')
+  await form.getByRole('button', { name: 'Add contract' }).click()
   await expect.poll(() => contracts.length).toBe(2)
+  expect(submittedIds).toEqual([submittedIds[0], submittedIds[0]])
   expect(contracts[1]).toMatchObject({ buyer: 'Town', crop_year: 2027, bushels: 20000, cash_price: 5.1, delivery_cost_per_bushel: 0.34, fee_cents: 0, delivery_start: '2027-10-01', delivery_end: '2027-10-31' })
   await expect(amount).toHaveValue('')
   await expect(hauling).toHaveCount(0)
