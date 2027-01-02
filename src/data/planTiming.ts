@@ -89,22 +89,23 @@ export function saleCashNeed(workspace: GrainWorkspace, scope: PositionScope, to
   return { deadline, neededCents, uncoveredCents: forecast.uncoveredCents, today, earliest: harvest > today ? harvest : today }
 }
 
-export function saleCashImpact(need: SaleCashNeed | null, netCents: number, paymentDate: string, earliestPayment: string): SaleCashImpact {
+// A blank quantity lets the farmer check timing before choosing how many bushels to sell.
+export function saleCashImpact(need: SaleCashNeed | null, netCents: number | null, paymentDate: string, earliestPayment: string): SaleCashImpact {
   if (!need) return { status: 'unavailable', remainingCents: null, appliedCents: 0 }
   if (!isCalendarDate(need.today) || !isCalendarDate(need.deadline) ||
-      !Number.isSafeInteger(need.neededCents) || need.neededCents <= 0 || !Number.isSafeInteger(netCents) ||
+      !Number.isSafeInteger(need.neededCents) || need.neededCents <= 0 || (netCents !== null && !Number.isSafeInteger(netCents)) ||
       (need.uncoveredCents !== null && (!Number.isSafeInteger(need.uncoveredCents) || need.uncoveredCents < 0))) {
     return { status: 'invalid', remainingCents: need.uncoveredCents, appliedCents: 0 }
   }
   if (need.uncoveredCents === 0) return { status: 'covered', remainingCents: 0, appliedCents: 0 }
   if (need.uncoveredCents === null) return { status: 'unavailable', remainingCents: null, appliedCents: 0 }
   if (need.deadline < need.today) return { status: 'past', remainingCents: need.uncoveredCents, appliedCents: 0 }
-  if (netCents <= 0) return { status: 'no-proceeds', remainingCents: need.uncoveredCents, appliedCents: 0 }
+  if (netCents !== null && netCents <= 0) return { status: 'no-proceeds', remainingCents: need.uncoveredCents, appliedCents: 0 }
   if (!paymentDate) return { status: 'unknown', remainingCents: need.uncoveredCents, appliedCents: 0 }
   if (!isCalendarDate(paymentDate) || !isCalendarDate(earliestPayment) ||
       paymentDate < need.earliest || paymentDate < earliestPayment) return { status: 'invalid', remainingCents: need.uncoveredCents, appliedCents: 0 }
   if (paymentDate > need.deadline) return { status: 'late', remainingCents: need.uncoveredCents, appliedCents: 0 }
-  const appliedCents = Math.min(netCents, need.uncoveredCents)
+  const appliedCents = Math.min(netCents ?? 0, need.uncoveredCents)
   const remainingCents = need.uncoveredCents - appliedCents
   return { status: 'on-time', remainingCents, appliedCents }
 }

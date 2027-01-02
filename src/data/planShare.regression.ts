@@ -1,5 +1,6 @@
 import { forecastTiming, planChecks, saleCashImpact, saleCashNeed, timingError, type SaleCashNeed } from './planTiming'
-import { planShare } from './cropTargets'
+import { cashGoalSale, grainValueCents, planShare } from './cropTargets'
+import { availableSaleBushels } from './weeklyMarketing'
 import { strict as assert } from 'node:assert'
 
 const months = [10, 10, 10, 15, 15].map(percent => ({ percent, price: 4.90 }))
@@ -78,5 +79,25 @@ assert.equal(timing('2027-10-01', -1).status, 'no-proceeds')
 assert.equal(timing('bad').status, 'invalid')
 assert.equal(timing('2027-10-01', 1000, { ...need!, deadline: '2027-09-14' }).status, 'past')
 assert.deepEqual(saleCashImpact(null, 10_020_000, '2027-10-01', '2027-10-01'), { status: 'unavailable', remainingCents: null, appliedCents: 0 })
+
+// Existing receipts and confirmed balances reduce the goal exactly once, before sizing a sale.
+assert.deepEqual(cashGoalSale(need!.uncoveredCents, 5.01, 40_000), { bushels: 34_931, shortCents: 0 })
+assert.deepEqual(saleCashImpact(need, null, '2027-11-01', '2027-10-01'), { status: 'on-time', remainingCents: 17_500_000, appliedCents: 0 })
+for (const [rate, fee, minimum] of [[5.01, 0, 36_927], [4.95, 0, 37_374], [5.01, 25_000, 36_977], [5.010125, 0, 36_926]]) {
+  assert.deepEqual(cashGoalSale(18_500_000, rate, 40_000, fee), { bushels: minimum, shortCents: 0 })
+  assert.ok(grainValueCents(minimum, rate) - fee >= 18_500_000)
+  assert.ok(grainValueCents(minimum - 1, rate) - fee < 18_500_000)
+}
+assert.deepEqual(cashGoalSale(500, 4.995, 1), { bushels: 1, shortCents: 0 })
+assert.deepEqual(cashGoalSale(500, 4.994999, 1), { bushels: 1, shortCents: 1 })
+assert.deepEqual(cashGoalSale(501, 5, 1.25), { bushels: 1.01, shortCents: 0 })
+assert.deepEqual(cashGoalSale(18_500_000, 5.01, availableSaleBushels(80_000, 40_000, 5000)), { bushels: 35_000, shortCents: 965_000 })
+assert.deepEqual(cashGoalSale(18_500_000, 5.01, 35_000, 25_000), { bushels: 35_000, shortCents: 990_000 })
+assert.equal(availableSaleBushels(80_000.998, 40_000, 5000), 35_000.99)
+for (const gap of [null, 0, -1, NaN]) assert.equal(cashGoalSale(gap, 5, 40_000), null)
+for (const invalid of [0, -1, Infinity, NaN]) {
+  assert.equal(cashGoalSale(500, invalid, 40_000), null)
+  assert.equal(cashGoalSale(500, 5, invalid), null)
+}
 
 console.log('Marketing plan share and timing checks passed')

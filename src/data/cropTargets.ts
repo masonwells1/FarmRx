@@ -20,6 +20,23 @@ export function grainValueCents(bushels: number, rate: number) {
   return Number((value + (value < 0n ? -unit : unit) / 2n) / unit)
 }
 
+/** Size one sale against the gap before this sale. Round up to whole bushels when they fit. */
+export function cashGoalSale(gapCents: number | null, netPerBushel: number, available: number, feeCents = 0) {
+  if (gapCents === null || gapCents <= 0 || !Number.isSafeInteger(gapCents) ||
+    feeCents < 0 || !Number.isSafeInteger(feeCents) || !Number.isFinite(netPerBushel) || netPerBushel <= 0 ||
+    !Number.isFinite(available) || available <= 0) return null
+  const rate = scaled(netPerBushel)
+  if (rate <= 0n) return null
+  // Invert grainValueCents: half a cent below the target rounds to the target.
+  const threshold = (BigInt(gapCents) + BigInt(feeCents)) * unit - unit / 2n
+  const hundredths = (threshold + rate - 1n) / rate
+  const whole = Number((hundredths + 99n) / 100n)
+  const minimum = whole <= available ? whole : Number(hundredths) / 100
+  if (minimum <= available) return { bushels: minimum, shortCents: 0 }
+  const proceeds = grainValueCents(available, netPerBushel) - feeCents
+  return { bushels: available, shortCents: gapCents - Math.max(0, proceeds) }
+}
+
 export function targetBid(costPerAcre: number, yieldPerAcre: number, profitGoalPerAcre: number, deliveryCostPerBushel: number) {
   if (![costPerAcre, yieldPerAcre, profitGoalPerAcre, deliveryCostPerBushel].every(n => Number.isFinite(n) && n >= 0) || yieldPerAcre < 0.000001) {
     throw new Error('Check the production cost, yield, profit goal and delivery costs.')
