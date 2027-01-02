@@ -91,7 +91,13 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
   const cash = inputAmount(cashText, 2, 999999)
   const cropName = (b: CropBudget) => workspace.fields.commodities.find(c => c.id === b.commodity_id)?.name ?? b.commodity_id
   const entity = budget.enterprise_label ?? workspace.fields.entities.find(e => e.id === budget.operating_entity_id)?.name ?? 'Whole farm'
-  const sales = view === 'sales' && selected && canSeeGrain && typeof position !== 'string' ? position : undefined
+  let sales = view === 'sales' && selected && canSeeGrain && typeof position !== 'string' ? position : undefined
+  if (sales && delivery !== null && delivery !== sales.summary.deliveryCostPerBushel) {
+    // Rebase recorded costs once for the whole matrix, using the same grain and settlements as the saved budget.
+    const preview = calculateCurrentMarketingPosition({ workspace: sales.grain, scope: budget,
+      budget: { ...budget, delivery_cost_per_bushel: delivery }, costLines: workspace.cost_lines })
+    sales = preview ? { ...sales, deliveryCostAdjustmentCents: preview.deliveryCostAdjustmentCents } : undefined
+  }
   const area = sales?.acres ?? acres
   const unit = display === 'total' && !area ? 'ac' : display
   const saved = active?.id === budget.id && goal === budget.profit_goal_per_acre && delivery === budget.delivery_cost_per_bushel
@@ -216,7 +222,7 @@ export function CropTargets({ workspace, budget, lines, acres, prices, yields, g
               <td>{result?.goalBid == null ? '—' : show(result.goalBid)}</td></tr>
           })}</tbody></table></div>
       </> : view === 'sales' && !sales ? <p role="status">{!selected ? 'Use this budget for marketing to include sales.' : typeof position === 'string' ? position : 'Grain unavailable.'}</p> : <>
-        {sales && <p><strong>{sales.actual ? 'Actual harvest' : 'Expected crop'} · {amount.format(sales.bushels)} bu. </strong>{amount.format(sales.priced)} bu priced · {amount.format(sales.committed)} bu committed on {amount.format(area)} Grain acres. Each bid models the average on all bushels without a final price, including open contracts. Includes recorded fees and deductions. Extra costs apply to the entire crop.</p>}
+        {sales && <p><strong>{sales.actual ? 'Actual harvest' : 'Expected crop'} · {amount.format(sales.bushels)} bu. </strong>{amount.format(sales.priced)} bu priced · {amount.format(sales.committed)} bu committed on {amount.format(area)} Grain acres. Each bid models the average on all bushels without a final price, including open contracts. Includes recorded fees and deductions. Priced sales keep their recorded hauling costs. Other bushels use the budget rate.</p>}
         {sales && sales.committed - sales.bushels > 0.000001 && <p role="alert">Short crop · {amount.format(sales.committed - sales.bushels)} bu short of commitments. Other yields are scenarios only.</p>}
         <h3>{view === 'cost' ? 'Profit at ' + show(price) + '/bu by production cost' : 'Profit at each price and yield'}</h3>
         <p>Fixed costs per acre · {view === 'cost' ? 'Costs in $/ac' : 'Elevator bids in $/bu, including extra hauling and fees'} · Tap a square to check your spending limit. {current && zeroes.size > 0 && 'Underlines show where profit crosses zero.'}</p>

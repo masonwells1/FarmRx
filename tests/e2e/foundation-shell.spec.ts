@@ -5580,7 +5580,7 @@ test('Review sale carries the chosen October bid to one editable contract and ch
     { farm_id: farmA, elevator_key: 'river', cost_per_bushel: 0.34, updated_at: now },
     { farm_id: farmB, elevator_key: 'town', cost_per_bushel: 0.43, updated_at: now },
   ]
-  const { farm, estimate, contracts, settings, targets, cashBids, planWrites, unexpected } = await cornPlanFixture(page, context, { grain_elevator_costs: elevatorCosts })
+  const { farm, budget, estimate, contracts, settings, targets, cashBids, planWrites, unexpected } = await cornPlanFixture(page, context, { grain_elevator_costs: elevatorCosts })
   Object.assign(estimate, { aph_yield: 200, expected_bushels: 200000 })
   const scope = { farm_id: farmA, commodity_id: commodityId, crop_year: 2027, operating_entity_id: null, enterprise_label: null, created_at: now, updated_at: now }
   contracts.push({ ...todayRows(farm).grain_contracts![0] as object, ...scope, sale_date: '2026-07-05', bushels: 40000,
@@ -5753,6 +5753,17 @@ test('Review sale carries the chosen October bid to one editable contract and ch
   await expect(season).toContainText('$1,200.00')
   await expect(position).toContainText('20,000 bu left')
   await expect(page.locator('.actual-plan-card > .table-scroll tbody tr')).toHaveCount(2)
+  await page.goto('/profitability?budget=' + budget.id + '#targets')
+  const matrix = page.locator('#targets')
+  await expect(matrix.getByLabel('Explore')).toHaveValue('sales')
+  await matrix.getByLabel('Profit shown').selectOption('total')
+  await expect(matrix.locator('.matrix-answer')).toContainText('$1,200.00 total')
+  // A 10¢ rate increase affects the 40,000 legacy bushels. The 20,000 with a recorded rate stay fixed.
+  await matrix.getByLabel('Extra hauling').fill('0.25')
+  await expect(matrix.locator('.matrix-answer')).toContainText('-$2,800.00 total')
+  await expect(matrix.locator('.profit-matrix tbody tr').filter({ hasText: '200 est.' }).locator('td').last()).toHaveText('$5.23')
+  await matrix.getByLabel('Extra hauling').fill('0.15')
+  await expect(matrix.locator('.matrix-answer')).toContainText('$1,200.00 total')
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1)
   expect([planWrites(), contracts.length, targets.length]).toEqual([0, 2, 1])
   expect(elevatorCostCalls.map(call => [call.p_farm_id, call.p_elevator_key, call.p_cost_per_bushel])).toEqual([[farmA, 'town', 0.16], [farmA, 'river', 0.39], [farmA, 'river', 0], [farmA, 'river', null], [farmA, 'town', null]])
