@@ -5758,6 +5758,13 @@ test('Review sale carries the chosen October bid to one editable contract and ch
   await expect(season).toContainText('$1,200.00')
   await expect(position).toContainText('20,000 bu left')
   await expect(page.locator('.actual-plan-card > .table-scroll tbody tr')).toHaveCount(2)
+  await page.route('**/rest/v1/rpc/replace_profitability_matrix_steps', route => {
+    const probe = route.request().postDataJSON()
+    expect(probe.p_farm_id).not.toBe(farmA)
+    expect(probe.p_budget_id).not.toBe(budget.id)
+    expect(probe).toMatchObject({ p_steps: [], p_expected_steps: [] })
+    return fulfillJson(route, [])
+  })
   await page.goto('/profitability?budget=' + budget.id + '#targets')
   const matrix = page.locator('#targets')
   await expect(matrix.getByLabel('Explore')).toHaveValue('sales')

@@ -141,12 +141,12 @@ export function TodayPage({ fieldsRepository, equipmentTasksRepository, notifica
   const quotes = grain && marketingChoice && marketingPosition
     ? plannedSaleBids(grain, marketingChoice.scope, marketingPosition, new Date()) : null
   const comparison = quotes?.comparison
-  const localBid = comparison?.best.bid ?? quotes?.matching[0]?.bid ?? null
+  const localBid = comparison ? comparison.best.bid : quotes?.matching[0]?.bid ?? null
   const trialBid = localBid?.cash_price ?? marketingPosition?.budgetBid ?? null
   const buyerCost = grain && localBid ? elevatorCost(grain, localBid.elevator)?.cost_per_bushel : null
-  const bidProfit = trialBid !== null && marketingPosition ? profitAtBid(marketingPosition, trialBid, buyerCost ?? marketingPosition.deliveryCostPerBushel) : null
+  const saleCost = comparison?.best.cost ?? buyerCost ?? marketingPosition?.deliveryCostPerBushel ?? 0
+  const bidProfit = trialBid !== null && marketingPosition ? profitAtBid(marketingPosition, trialBid, saleCost) : null
   const nextSaleBushels = quotes?.canPlanSale ? Math.min(quotes.remaining[0]?.gap ?? 0, quotes.remainingLimit) : 0
-  const saleCost = buyerCost ?? marketingPosition?.deliveryCostPerBushel ?? 0
   // Multiple elevators without a comparison can have non-overlapping delivery windows.
   const clearSaleChoice = comparison ? comparison.advantagePerBushel > 0
     : quotes?.matching.every(row => elevatorKey(row.bid.elevator) === elevatorKey(localBid?.elevator ?? ''))

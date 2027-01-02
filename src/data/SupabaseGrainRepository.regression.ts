@@ -286,6 +286,9 @@ async function run() {
   await snapshotRepo.replaceMarketingPlanOperation(snapshotData.marketing_plan_targets[0], [], operationContext(snapshotData.fields.farm.id))
   await snapshotRepo.saveCashBidOperation(snapshotData.cash_bids[0], operationContext(snapshotData.fields.farm.id))
   const cashOnlyBid: CashBid = { ...snapshotData.cash_bids[0], id: uid(985), basis: null, cash_price: 4.8 }
+  const emptyBidGateway = new FakeGateway()
+  emptyBidGateway.state.bundle.cash_bids = [{ ...cashOnlyBid, cash_price: null }]
+  await rejects(() => repository(emptyBidGateway).getData(), 'Reading a bid with neither cash nor basis must fail.')
   await snapshotRepo.saveCashBidOperation(cashOnlyBid, operationContext(snapshotData.fields.farm.id))
   assert(snapshotGateway.bidInputs.at(-1)?.basis === null, 'The repository must preserve an unknown cash-bid basis as null.')
   await rejects(() => snapshotRepo.saveCashBidOperation({ ...cashOnlyBid, cash_price: null }, operationContext(snapshotData.fields.farm.id)), 'A bid with neither cash price nor basis must be refused.')
