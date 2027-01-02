@@ -38,6 +38,7 @@ export function proposedSale(position: CurrentMarketingPosition, bushels: number
   if (!total || profitPerAcre === undefined) return null
   return {
     gross,
+    netCents,
     netProceeds: netCents / 100,
     committedBushels: sales.committed,
     unpricedBushels: Math.max(0, roundDecimalHalfUp(position.unpricedBushels - bushels, 2)),

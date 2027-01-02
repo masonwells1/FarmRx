@@ -57,11 +57,12 @@ export function plannedSaleBids(workspace: GrainWorkspace, scope: PositionScope,
   const room = limits.ceiling - position.committedBushels - limits.pending
   const remainingLimit = Math.max(0, Math.floor(room * 100 + 1e-6) / 100)
   const canPlanSale = !!first && remainingLimit > 0 && (!first.target.deadline || first.target.deadline >= today)
+  const nextSaleBushels = canPlanSale ? Math.min(first.gap, remainingLimit) : 0
   const comparison = canPlanSale && deliveryMonth && deliveryMonth >= today.slice(0, 7) && matching.length > 1
-    ? bestNetBid(workspace, matching, deliveryMonth, Math.min(first.gap, remainingLimit), position.deliveryCostPerBushel, costOverride)
+    ? bestNetBid(workspace, matching, deliveryMonth, nextSaleBushels, position.deliveryCostPerBushel, costOverride)
     : null
   const needsDeliveryMonth = canPlanSale && !deliveryMonth && matching.length > 1
-  return { today, limits, targets, remaining, remainingLimit, deliveryMonth, canPlanSale, needsDeliveryMonth, bidOptions, matching, comparison }
+  return { today, limits, targets, remaining, remainingLimit, nextSaleBushels, deliveryMonth, canPlanSale, needsDeliveryMonth, bidOptions, matching, comparison }
 }
 
 export function netBidSummary({ best, runnerUp, bushels, advantagePerBushel, advantageTotal }: BestNetBid) {

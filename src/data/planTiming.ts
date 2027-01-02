@@ -1,4 +1,4 @@
-import { isCalendarDate, type GrainWorkspace, type MarketingPlanSettings, type PositionScope } from './grain'
+import { isCalendarDate, sameScope, type GrainWorkspace, type MarketingPlanSettings, type PositionScope } from './grain'
 import { planShare } from './cropTargets'
 import { settlementSummary } from './settlementSummary'
 
@@ -61,6 +61,50 @@ export interface MarketingCashForecast {
   confirmedDueCents: number | null
   overdueCents: number | null
   uncoveredCents: number | null
+}
+
+export interface SaleCashNeed {
+  deadline: string
+  neededCents: number
+  uncoveredCents: number | null
+  today: string
+}
+
+export interface SaleCashImpact {
+  status: 'unavailable' | 'covered' | 'past' | 'unknown' | 'invalid' | 'late' | 'on-time' | 'no-proceeds'
+  remainingCents: number | null
+  appliedCents: number
+}
+
+/** Show how a proposed payment changes only the existing crop's confirmed cash gap. */
+export function saleCashNeed(workspace: GrainWorkspace, scope: PositionScope, today: string): SaleCashNeed | null {
+  const settings = workspace.marketing_plan_settings?.find(row => sameScope(row, scope))
+  const deadline = settings?.cash_needed_by
+  const amount = settings?.cash_need_amount
+  const neededCents = amount == null ? null : Math.round(amount * 100)
+  if (!deadline || !isCalendarDate(deadline) || !isCalendarDate(today) || neededCents === null || !Number.isSafeInteger(neededCents) || neededCents <= 0) return null
+  const forecast = marketingCashForecast(workspace, scope, neededCents, deadline, today)
+  return { deadline, neededCents, uncoveredCents: forecast.uncoveredCents, today }
+}
+
+export function saleCashImpact(need: SaleCashNeed | null, netCents: number, paymentDate: string, earliestPayment: string): SaleCashImpact {
+  if (!need) return { status: 'unavailable', remainingCents: null, appliedCents: 0 }
+  if (!isCalendarDate(need.today) || !isCalendarDate(need.deadline) ||
+      !Number.isSafeInteger(need.neededCents) || need.neededCents <= 0 || !Number.isSafeInteger(netCents) ||
+      (need.uncoveredCents !== null && (!Number.isSafeInteger(need.uncoveredCents) || need.uncoveredCents < 0))) {
+    return { status: 'invalid', remainingCents: need.uncoveredCents, appliedCents: 0 }
+  }
+  if (need.uncoveredCents === 0) return { status: 'covered', remainingCents: 0, appliedCents: 0 }
+  if (need.uncoveredCents === null) return { status: 'unavailable', remainingCents: null, appliedCents: 0 }
+  if (need.deadline < need.today) return { status: 'past', remainingCents: need.uncoveredCents, appliedCents: 0 }
+  if (netCents <= 0) return { status: 'no-proceeds', remainingCents: need.uncoveredCents, appliedCents: 0 }
+  if (!paymentDate) return { status: 'unknown', remainingCents: need.uncoveredCents, appliedCents: 0 }
+  if (!isCalendarDate(paymentDate) || !isCalendarDate(earliestPayment) ||
+      paymentDate < need.today || paymentDate < earliestPayment) return { status: 'invalid', remainingCents: need.uncoveredCents, appliedCents: 0 }
+  if (paymentDate > need.deadline) return { status: 'late', remainingCents: need.uncoveredCents, appliedCents: 0 }
+  const appliedCents = Math.min(netCents, need.uncoveredCents)
+  const remainingCents = need.uncoveredCents - appliedCents
+  return { status: 'on-time', remainingCents, appliedCents }
 }
 
 /** Use the same unpaid balances, due dates and crop scope as the settlement ledger. */
