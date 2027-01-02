@@ -246,7 +246,7 @@ function SalePreview({ estimate, position, limits, remainingLimit, invalidQuote,
             originalCashPrice: selectedQuote?.bid.cash_price ?? undefined,
             deliveryMonth: selectedQuote?.deliveryMonth,
             expectedPaymentDate: payment?.date || undefined,
-            haulingPerBushel: selectedQuote?.haulingPerBushel ?? (payment?.date ? position.deliveryCostPerBushel : undefined) }, estimate)
+            haulingPerBushel: selectedQuote?.haulingPerBushel ?? (payment ? position.deliveryCostPerBushel : undefined) }, estimate)
           if (state) void navigate('/grain/contracts', { state })
         }}>Review sale</button>
         <p>Check the details before you add the contract. Nothing has been saved.</p>
