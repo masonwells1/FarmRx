@@ -58,7 +58,8 @@ const cashWorkspace = {
     created_at: '2027-01-01T12:00:00Z', updated_at: '2027-01-01T12:00:00Z' }],
 } as unknown as import('./grain').GrainWorkspace
 const need: SaleCashNeed | null = saleCashNeed(cashWorkspace, scope, '2027-09-15')
-assert.deepEqual(need, { deadline: '2027-11-01', neededCents: 18_500_000, uncoveredCents: 17_500_000, today: '2027-09-15' })
+assert.deepEqual(need, { deadline: '2027-11-01', neededCents: 18_500_000, uncoveredCents: 17_500_000, today: '2027-09-15', earliest: '2027-10-01' })
+assert.equal(saleCashImpact(need, 10_020_000, '2027-09-30', '2027-09-15').status, 'invalid')
 assert.equal(saleCashNeed(cashWorkspace, { ...scope, commodity_id: 'soybeans' }, '2027-09-15'), null)
 assert.equal(saleCashNeed({ ...cashWorkspace, capabilities: { grain_settlements: false } } as typeof cashWorkspace, scope, '2027-09-15')?.uncoveredCents, null)
 assert.equal(saleCashNeed(cashWorkspace, scope, '2027-09-31'), null)

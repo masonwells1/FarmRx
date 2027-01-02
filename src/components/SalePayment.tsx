@@ -27,7 +27,7 @@ export function useSalePayments(workspace: GrainWorkspace | null | undefined, es
     const planned = quotes.canPlanSale && target && month && month === quotes.deliveryMonth
       ? settings?.timing_by_month[target.target_month]?.payment_date : null
     const key = [estimate.farm_id, estimate.id, target?.id, settings?.updated_at, bid?.id, month].join('/')
-    const earliest = [need.today, month ? month + '-01' : '', bid?.delivery_start ?? ''].sort().at(-1)!
+    const earliest = [need.earliest, month ? month + '-01' : '', bid?.delivery_start ?? ''].sort().at(-1)!
     return { need, earliest, date: dates[key] ?? planned ?? '', fromPlan: !!planned && dates[key] === undefined,
       change: date => setDates(previous => ({ ...previous, [key]: isCalendarDate(date) ? date : '' })) }
   }

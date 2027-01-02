@@ -68,6 +68,7 @@ export interface SaleCashNeed {
   neededCents: number
   uncoveredCents: number | null
   today: string
+  earliest: string
 }
 
 export interface SaleCashImpact {
@@ -84,7 +85,8 @@ export function saleCashNeed(workspace: GrainWorkspace, scope: PositionScope, to
   const neededCents = amount == null ? null : Math.round(amount * 100)
   if (!deadline || !isCalendarDate(deadline) || !isCalendarDate(today) || neededCents === null || !Number.isSafeInteger(neededCents) || neededCents <= 0) return null
   const forecast = marketingCashForecast(workspace, scope, neededCents, deadline, today)
-  return { deadline, neededCents, uncoveredCents: forecast.uncoveredCents, today }
+  const harvest = settings.harvest_month ? `${scope.crop_year}-${String(settings.harvest_month).padStart(2, '0')}-01` : ''
+  return { deadline, neededCents, uncoveredCents: forecast.uncoveredCents, today, earliest: harvest > today ? harvest : today }
 }
 
 export function saleCashImpact(need: SaleCashNeed | null, netCents: number, paymentDate: string, earliestPayment: string): SaleCashImpact {
@@ -100,7 +102,7 @@ export function saleCashImpact(need: SaleCashNeed | null, netCents: number, paym
   if (netCents <= 0) return { status: 'no-proceeds', remainingCents: need.uncoveredCents, appliedCents: 0 }
   if (!paymentDate) return { status: 'unknown', remainingCents: need.uncoveredCents, appliedCents: 0 }
   if (!isCalendarDate(paymentDate) || !isCalendarDate(earliestPayment) ||
-      paymentDate < need.today || paymentDate < earliestPayment) return { status: 'invalid', remainingCents: need.uncoveredCents, appliedCents: 0 }
+      paymentDate < need.earliest || paymentDate < earliestPayment) return { status: 'invalid', remainingCents: need.uncoveredCents, appliedCents: 0 }
   if (paymentDate > need.deadline) return { status: 'late', remainingCents: need.uncoveredCents, appliedCents: 0 }
   const appliedCents = Math.min(netCents, need.uncoveredCents)
   const remainingCents = need.uncoveredCents - appliedCents

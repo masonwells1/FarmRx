@@ -4187,7 +4187,7 @@ export function ContractEntry({
       )
     : null;
   const [buyer, setBuyer] = useState(initialOffer?.buyer ?? saleReview?.buyer ?? "");
-  const reviewCost = !initialOffer && saleReview?.haulingPerBushel != null;
+  const reviewCost = !initialOffer && !!saleReview?.buyer && saleReview.haulingPerBushel != null;
   const [hauling, setHauling] = useState(saleReview?.haulingPerBushel?.toString() ?? "");
   const [estimatedPayment, setEstimatedPayment] = useState(saleReview?.expectedPaymentDate ?? "");
   const deliveryCost = reviewCost ? inputAmount(hauling, 6, 999999.999999) : null;
@@ -4243,14 +4243,16 @@ export function ContractEntry({
   const openCash = marketingType === "delayed_price" || marketingType === "minimum_price";
   const split = type === "forward_cash" && splitPrice && !openCash;
   const purchaseCash = split && price && basis ? (Math.round(Number(price) * 1e6) + Math.round(Number(basis) * 1e6)) / 1e6 : null;
-  const cashNeed = reviewCost && saleCashNeed(workspace, scope, farmCalendarDate(new Date(), workspace.fields.farm.time_zone));
+  // Without a quoted buyer, budget hauling belongs only to the estimate.
+  const previewCost = reviewCost ? deliveryCost : saleReview?.haulingPerBushel;
+  const cashNeed = !initialOffer && previewCost != null && saleCashNeed(workspace, scope, farmCalendarDate(new Date(), workspace.fields.farm.time_zone));
   const reviewPrice = split ? purchaseCash : inputAmount(price, 6, 999999.999999);
   const reviewNet = cashNeed && !costUnavailable && !openCash && !landlordShare && !saleLimitMessage &&
-    (type === "forward_cash" || type === "cash_spot") && deliveryCost !== null &&
+    (type === "forward_cash" || type === "cash_spot") &&
     reviewPrice !== null && reviewPrice >= 0 && reviewPrice < 1_000_000 &&
     inputAmount(bushelCount, 2, 9999999999.99) && inputAmount(fee || "0", 2, 9999999999.99) !== null &&
     inputAmount(premium || "0", 4, 999999.9999) !== null && (!start || !end || start <= end)
-    ? grainValueCents(proposedBushels, elevatorPrice(reviewPrice, Number(premium) / 100 - deliveryCost)) - Math.round(Number(fee) * 100)
+    ? grainValueCents(proposedBushels, elevatorPrice(reviewPrice, Number(premium) / 100 - previewCost)) - Math.round(Number(fee) * 100)
     : null;
   const offerOverage = initialOffer && Number.isFinite(proposedBushels) && proposedBushels > initialOffer.bushels
     ? Math.round((proposedBushels - initialOffer.bushels) * 100) / 100
@@ -4552,7 +4554,7 @@ export function ContractEntry({
       </details>
       {!detailsAvailable && <p className="contract-entry-hint">Sale date and contract terms are available after the grain contract database update.</p>}
       {cashNeed && reviewNet !== null && <SalePayment netCents={reviewNet} trial={{
-        need: cashNeed, earliest: [cashNeed.today, saleDate, start].sort().at(-1)!,
+        need: cashNeed, earliest: [cashNeed.earliest, saleDate, start].sort().at(-1)!,
         date: marketingType === "deferred_payment" ? deferredPaymentDate : estimatedPayment,
       }} />}
       {error && (
