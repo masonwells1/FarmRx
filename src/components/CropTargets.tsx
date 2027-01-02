@@ -55,7 +55,7 @@ function usePricedCrop(budget: CropBudget, costLines: BudgetCostLine[], enabled:
       return {
         estimate, summary, grain, bushels: summary.productionBushels, actual: summary.actual, acres: summary.acres,
         priced: summary.pricedBushels, committed: summary.committedBushels, revenue: summary.pricedRevenue,
-        deductionsCents: summary.deductionsCents,
+        deductionsCents: summary.deductionsCents, deliveryCostAdjustmentCents: summary.deliveryCostAdjustmentCents,
       }
     }
     void load().then(value => { if (current) setResult(value) }).catch(() => { if (current) setResult('Grain unavailable. Reopen this chart to retry.') })

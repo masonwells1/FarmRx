@@ -2,7 +2,7 @@ import { cropResult, productionCost } from "./data/cropTargets";
 import { DraftBoundary, useDraftLock, useFormDrafts } from "./components/FormDrafts";
 import { AmendContract, ContractHistory, OpeningCrop } from "./GrainMarketing";
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
-import { Link, NavLink, useLocation } from "react-router";
+import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import { parseTodayRecordIntent, parseTodayGrainLineIntent } from "./data/todayIntents";
 import { NeedsAttentionList } from "./components/NeedsAttentionList";
 import { SaveReceipt } from "./components/SaveReceipt";
@@ -24,7 +24,7 @@ import { GrainSettlements } from "./GrainSettlements";
 import { cashBidEligibleForCropYear } from "./data/marketingYear";
 import { MarketingPlanBuilder } from "./components/MarketingPlanBuilder";
 import { directSaleBushels, settlementSummary } from "./data/settlementSummary";
-import { withElevatorCost, type ElevatorCost } from "./data/elevatorCosts";
+import { elevatorCost, elevatorKey, withElevatorCost, type ElevatorCost } from "./data/elevatorCosts";
 import { lenderReportCsv, marketingCalendar, marketingPlanRows, replaceCalendarYearTargets, targetForMarketingMonth } from "./data/grainMarketingPlan";
 // `base` is the row the editing session started from (the version the commit sends, so a row changed elsewhere conflicts);
 // `sent` is the last value this browser saved for the scope, kept so a replayed row of this browser's own is recognised.
@@ -42,6 +42,7 @@ import { createSubmitLock, createSubmitLockMap } from "./lib/submitLock";
 import type { BinInventory, BinTransaction, FirmOffer, FirmOfferStatus, FirmOfferType, GrainAlertSettings, GrainBin, GrainCarryGrid, GrainCarrySettings, GrainContract, GrainContractDelivery, GrainContractType, GrainLoad, GrainLoadDraft, GrainServices, GrainWorkspace, LoadTruck, MarketingAlertRule, MarketingAlertRuleType, MarketingPlanTarget, PositionScope, ProductionEstimate } from "./data/grain";
 import type { CropBudget } from "./data/profitability";
 import { marketingBudget } from "./data/marketingBudget";
+import { contractDeliveryCostAdjustmentCents } from "./data/currentMarketingPosition";
 import { contractUndeliveredBushels, deriveBinLots, deriveCommittedFree, deriveCommittedFreeLot, deriveUnknownCropYearBushels } from "./data/committedFree";
 import type { BinLotOnHand } from "./data/committedFree";
 import { formatFarmDate } from "./lib/farmDate";
@@ -72,6 +73,7 @@ import {
 import { cropYearBids, knownCounterparties, isMarsBid, latestBasis, marsBidDetail, marsBidLabel } from "./data/basisMath";
 import { GrainCostOfCarry } from "./GrainCostOfCarry";
 import { inputAmount } from "./data/decimal";
+import { grainBidFormat } from "./data/grain";
 import { scopeLabel } from "./data/grainScopeLabel";
 import {
   deliveryWindow,
@@ -95,7 +97,7 @@ import { fillFirmOfferFallback, firmOfferContractId } from "./data/firmOfferFill
 import { bidDate, latestAlertEligibleCashBid, marketedPercentLabel, validateAlertEmails, validateMarketingAlertRule } from "./data/marketingAlerts";
 import { marketingLimits } from "./data/weeklyMarketing";
 import { normalizeBidDelivery } from "./data/todayMarketing";
-import { takeGrainSaleReviewDraft, type GrainSaleReviewDraft, type GrainSaleReviewIntent } from "./data/grainSaleReviewDraft";
+import { reviewQuote, takeGrainSaleReviewDraft, type GrainSaleReviewDraft, type GrainSaleReviewIntent } from "./data/grainSaleReviewDraft";
 
 const money = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -972,22 +974,14 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
     saleReviewDraft.farmId === workspace.fields.farm.id && saleReviewDraft.estimateId === selectedEstimate.id && location.pathname === "/grain/contracts"
     ? saleReviewDraft
     : null;
-  const matchingBid = activeSaleReviewDraft?.cashBidId
-    ? workspace.cash_bids.find(bid => {
-        const commodity = workspace.fields.commodities.find(row => row.id === selectedEstimate?.commodity_id);
-        return bid.id === activeSaleReviewDraft.cashBidId && bid.farm_id === workspace.fields.farm.id &&
-          bid.commodity_id === selectedEstimate?.commodity_id && bid.cash_price !== null &&
-          Math.round(bid.cash_price * 1_000_000) === Math.round(activeSaleReviewDraft.cashPrice * 1_000_000) &&
-          cashBidEligibleForCropYear(commodity, selectedEstimate.crop_year, bid.bid_date, bid.delivery_start, bid.delivery_end);
-      })
-    : undefined;
-  const saleReviewBid = matchingBid && normalizeBidDelivery(matchingBid);
+  const saleReviewBid = activeSaleReviewDraft && selectedEstimate
+    ? reviewQuote(activeSaleReviewDraft, workspace, selectedEstimate, new Date()) : undefined;
+  const missingQuote = !!activeSaleReviewDraft?.cashBidId && !saleReviewBid;
   const saleReview = activeSaleReviewDraft ? {
     bushels: activeSaleReviewDraft.bushels,
     cashPrice: activeSaleReviewDraft.cashPrice,
-    buyer: saleReviewBid?.elevator,
-    deliveryStart: saleReviewBid?.delivery_start ?? undefined,
-    deliveryEnd: saleReviewBid?.delivery_end ?? undefined,
+    haulingPerBushel: activeSaleReviewDraft.haulingPerBushel,
+    ...saleReviewBid,
   } : undefined;
   // Filter presentation only. Reconciliation, duplicate checks and saves need the complete farm.
   const viewYear = filterYear !== null && selectedEstimate?.crop_year === filterYear ? filterYear : null;
@@ -1371,6 +1365,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
               scope={selectedScope}
               budgetId={budgetPlanId}
               fromToday={!!budgetPlanId && location.state?.fromToday === true}
+              compareBids={location.state?.compareBids === true}
               seasonOpen={openReport === "season"}
               onToggleSeason={() => setOpenReport(openReport === "season" ? null : "season")}
               recordedBidId={view?.estimateId === selectedEstimate.id ? view.bidId : undefined}
@@ -1516,7 +1511,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
           )}
           {/* A member who may only view gets no write controls here, only this sentence: every sale or delivery they tried would be refused. */}
           {!canWriteSettings ? <p className="panel-note contracts-read-only">You can view contracts. Ask the farm owner to record sales or deliveries.</p> : deliveryIntent ? <div className="grain-delivery-intent" role="status"><div><strong>Recording a grain delivery</strong><p>Pick the crop and year above, then the contract below, and enter the delivered bushels. Nothing is written until you tap Record delivery.</p><p>Hauling a truck out of a bin? <Link to="/grain/loads">Record it as a load</Link> instead. It takes the grain out of the bin and records the delivery in one step.</p></div><button className="secondary-action" type="button" onClick={() => setDismissedDelivery(location.key)}>Record a sale instead</button></div> : <Fragment key={activeSaleReviewDraft?.draftKey ?? "manual"}>
-            <ContractEntry
+            {missingQuote ? <p role="alert">This quote changed or expired. <Link to="/grain/plan">Review current bids</Link> before recording a sale.</p> : <ContractEntry
             // GL-3a made the crop and year picker permanent on this tab, which introduced a way to save a
             // contract under the wrong scope: React reused this form across a scope change, so a draft
             // typed for 2026 kept its delivery window while the save spread the newly chosen 2027 scope.
@@ -1534,7 +1529,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
               await refresh();
             }}
             onReceipt={setLastReceiptId}
-            />
+            />}
           </Fragment>}
           {/* News, not an error: green, and the farmer can put it away. */}
           {repairNotice && (
@@ -1580,6 +1575,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
                       <td className="phone-full" data-label="Buyer">
                         <strong>{contract.buyer}</strong>
                         <ContractHistory contract={contract} />
+                        {contract.delivery_cost_per_bushel != null && <small>Hauling and fees {grainBidFormat.format(contract.delivery_cost_per_bushel)}/bu</small>}
                         <small>
                           {contract.contract_number ?? "No contract #"}
                         </small>
@@ -3590,10 +3586,8 @@ export function PositionCard({
   // cards of the same commodity apart; the crop family only repeated the name below it.
   const scopeName = scope.enterprise_label ?? (scope.operating_entity_id === null ? null : workspace.fields.entities.find((item) => item.id === scope.operating_entity_id)?.name ?? null);
   const lotGap = lotGapText(workspace, estimate.commodity_id, estimate.crop_year, committedFree.free);
-  // HTAs are valued at the newest farmer-entered bid's basis for this crop year (latestBasis), which is $0 until there is
-  // one, or while the newest one was entered as a cash price only. The note follows that same bid.
-  const newestManualBid = cropYearBids(workspace, scope)[0];
-  const htaBasisMissing = newestManualBid?.basis === null || newestManualBid?.basis === undefined;
+  // A cash-only quote does not replace the most recent known basis used to value HTAs.
+  const htaBasisMissing = !cropYearBids(workspace, scope).some((bid) => bid.basis !== null);
   const htaOpen = basisOpen.length > 0;
   return (
     <article className="position-card">
@@ -4029,6 +4023,7 @@ export function ActualVsPlan({
     return cropResult(economics.cost, { bushels: scenarioProduction }, 0, economics.delivery, profitPerAcre, acres, 'ac', {
       acres, committed: sold, priced: position.finalBushels, revenue: position.finalRevenue,
       deductionsCents: fees + ledger.discountsCents + ledger.checkoffCents,
+      deliveryCostAdjustmentCents: contractDeliveryCostAdjustmentCents(contracts, economics.delivery, ledger.settledContracts),
     })?.goalBid ?? null;
   };
   const neededGoals = [...new Set([0, 25, 50, profitGoalPerAcre])].sort((a,b) => a-b);
@@ -4170,7 +4165,7 @@ export function ContractEntry({
   scope: PositionScope;
   services: GrainServices;
   onSaved: () => Promise<void>;
-  saleReview?: { bushels: number; cashPrice: number; buyer?: string; deliveryStart?: string; deliveryEnd?: string };
+  saleReview?: { bushels: number; cashPrice: number; buyer?: string; deliveryStart?: string; deliveryEnd?: string; haulingPerBushel?: number };
   initialOffer?: FirmOffer;
   onFilled?: (contract: GrainContract) => Promise<void>;
   isSaving?: boolean;
@@ -4189,6 +4184,10 @@ export function ContractEntry({
       )
     : null;
   const [buyer, setBuyer] = useState(initialOffer?.buyer ?? saleReview?.buyer ?? "");
+  const reviewCost = !initialOffer && saleReview?.haulingPerBushel != null;
+  const [hauling, setHauling] = useState(saleReview?.haulingPerBushel?.toString() ?? "");
+  const deliveryCost = reviewCost ? inputAmount(hauling, 6, 999999.999999) : null;
+  const costUnavailable = reviewCost && !workspace.capabilities?.contract_delivery_cost;
   const [type, setType] = useState<GrainContractType>(
     preset?.contract_type ?? "forward_cash",
   );
@@ -4248,6 +4247,10 @@ export function ContractEntry({
     if (isSaving || submitting || !submitLock.current.acquire()) return;
     try {
       const previous = pendingContract.current;
+      if (costUnavailable || (reviewCost && deliveryCost === null)) {
+        setError(costUnavailable ? "Update the farm database before saving hauling on a sale." : "Enter hauling and fees per bushel. Use 0 for no cost.");
+        return;
+      }
       const timestamp = previous?.created_at ?? new Date().toISOString();
       const draft: Omit<GrainContract, "id"> = {
       ...scope,
@@ -4266,6 +4269,7 @@ export function ContractEntry({
       futures_month: detailsAvailable && futuresMonth ? `${futuresMonth}-01` : null,
       pricing_deadline: detailsAvailable ? pricingDeadline || null : null,
       delivery_location: detailsAvailable ? location.trim() || null : null,
+      delivery_cost_per_bushel: deliveryCost,
       fee_cents: detailsAvailable && fee !== "" ? Math.round(Number(fee) * 100) : 0,
       marketing_type: detailsAvailable ? (marketingType || null) : null,
       minimum_price: detailsAvailable && marketingType === "minimum_price" && minimumPrice !== "" ? Number(minimumPrice) : null,
@@ -4301,13 +4305,13 @@ export function ContractEntry({
         if (!(await confirmDialog({ title: `Premium of ${draft.premium_cents_per_bu}¢ per bushel?`, body: `Premium is entered in cents, so ${draft.premium_cents_per_bu} is less than one cent. For ${asCents}¢, type ${asCents}.`, confirmLabel: "Keep this premium" }))) return;
       }
       const keys = Object.keys(draft) as (keyof typeof draft)[];
-      const sameTerms = (row: GrainContract) => keys.every(key =>
-        key === "created_at" || key === "updated_at" || (row[key] ?? null) === (draft[key] ?? null));
-      if (previous && !sameTerms(previous)) {
+      const sameTerms = (row: GrainContract, retry = false) => keys.every(key =>
+        key === "created_at" || key === "updated_at" || (!retry && key === "delivery_cost_per_bushel") || (row[key] ?? null) === (draft[key] ?? null));
+      if (previous && !sameTerms(previous, true)) {
         setError("Check Contracts for the earlier sale before changing it. Retry with the original terms, or reload after checking.");
         return;
       }
-      if (!previous && !initialOffer && workspace.grain_contracts.some(sameTerms) && !(await confirmDialog({
+      if (!previous && !initialOffer && workspace.grain_contracts.some(row => sameTerms(row)) && !(await confirmDialog({
         title: "Record another matching sale?",
         body: `You already have a matching contract for ${displayBushels(draft.bushels)} bu with ${buyer}. Record another only if this is a separate sale.`,
         confirmLabel: "Record another",
@@ -4368,7 +4372,11 @@ export function ContractEntry({
           placeholder="Buyer or elevator"
           maxLength={200}
           value={buyer}
-          onChange={(event) => setBuyer(event.target.value)}
+          onChange={(event) => {
+            const next = event.target.value;
+            if (reviewCost && elevatorKey(next) !== elevatorKey(buyer)) setHauling("");
+            setBuyer(next);
+          }}
         />
         <datalist id="contract-buyer-suggestions">
           {buyers.map((item) => (
@@ -4463,6 +4471,14 @@ export function ContractEntry({
       )}
       {split && purchaseCash !== null && <output>Cash {pricePerBu.format(purchaseCash)}/bu before premium</output>}
       {openCash && <p>Cash price open. Price bushels on the saved contract.</p>}
+      {reviewCost && <>
+        <label>Hauling and fees ($/bu)
+          <input required inputMode="decimal" value={hauling} placeholder="Enter cost or 0"
+            onChange={event => setHauling(event.target.value)} />
+        </label>
+        <p className="panel-note contract-entry-note">This replaces budget hauling for this sale. Leave out any fees you enter separately below or on the settlement.</p>
+        {costUnavailable && <p role="alert">Update the farm database before saving hauling on a sale.</p>}
+      </>}
       <details open={detailsOpen} onToggle={(event) => setDetailsOpen(event.currentTarget.open)}>
         <summary>Delivery dates, contract #, premium (optional){detailsAvailable ? " · Sale terms, fees and shares" : ""}</summary>
         <div>
@@ -5682,12 +5698,14 @@ export function Basis({
   services: GrainServices;
   onSaved: () => Promise<void>;
 }) {
+  const navigate = useNavigate();
   const drafts = useFormDrafts();
   const farmToday = () => planDateFor(new Date(), workspace.fields.farm.time_zone);
   const today = farmToday();
   const emptyBid = { elevator: "", cropChoice: null, basis: "", cashPrice: "", bidDate: today, monthChoice: null };
   const [draft, setDraft] = useState<BidDraft>(() => drafts?.get<BidDraft>(draftKey) ?? emptyBid);
   const { elevator, cropChoice, basis, cashPrice, bidDate, monthChoice } = draft;
+  const rememberedCost = bidEstimate && elevatorCost(workspace, elevator)?.cost_per_bushel;
   const commodity = bidEstimate?.commodity_id ?? cropChoice
     ?? workspace.fields.commodities.find((item) => workspace.fields.crop_assignments.some((assignment) => assignment.commodity_id === item.id))?.id
     ?? workspace.fields.commodities[0]?.id ?? "";
@@ -5716,6 +5734,7 @@ export function Basis({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const parsedCashPrice = inputAmount(cashPrice, 6, 999999.999999);
+    const addAnother = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "another";
     if (!selectedCrop) {
       setError("Choose a current crop for this bid.");
       return;
@@ -5728,9 +5747,15 @@ export function Basis({
       setError("Enter a cash price from zero to under $1,000,000 with up to six decimals.");
       return;
     }
-    const parsedBasis = Number(basis);
-    if (!Number.isFinite(parsedBasis) || inputAmount(basis.replace(/^-/, ""), 6, 999999.999999) === null) {
-      setError("Enter the elevator's basis in dollars per bushel with up to six decimals.");
+    const basisText = basis.trim();
+    const parsedMagnitude = basisText === "" ? null : inputAmount(basisText.replace(/^-/, ""), 6, 999999.999999);
+    const parsedBasis = parsedMagnitude === null ? null : basisText.startsWith("-") ? -parsedMagnitude : parsedMagnitude;
+    if (basisText !== "" && parsedBasis === null) {
+      setError("Enter the elevator's basis in dollars per bushel with up to six decimals, or leave it blank.");
+      return;
+    }
+    if (parsedBasis === null && parsedCashPrice === null) {
+      setError("Enter a cash price or basis.");
       return;
     }
     if (!bidDate || bidDate > farmToday()) {
@@ -5751,7 +5776,7 @@ export function Basis({
     try {
       // A basis typed in cents ("-35" for 35 under) would save as -$35.00. Ask before saving it,
       // and keep what was typed if the farmer goes back to fix it.
-      if (basisLooksLikeCents(parsedBasis) && !(await confirmDialog(basisCentsPrompt(parsedBasis)))) return;
+      if (parsedBasis !== null && basisLooksLikeCents(parsedBasis) && !(await confirmDialog(basisCentsPrompt(parsedBasis)))) return;
       const id = services.createGrainId();
       setReceiptId(id);
       setSavingBid(true);
@@ -5774,9 +5799,10 @@ export function Basis({
       });
       drafts?.clear(draftKey);
       setSavingBid(false);
-      setDraft({ ...draft, basis: "", cashPrice: "", bidDate: farmToday(), monthChoice: bidEstimate ? null : "" });
+      setDraft({ ...draft, elevator: addAnother ? "" : elevator, basis: "", cashPrice: "", bidDate: farmToday(), monthChoice: addAnother ? deliveryMonth : bidEstimate ? null : "" });
       setError("");
       await onSaved();
+      if (bidEstimate && !addAnother && (getSaveReceipt(id) ?? "saved") === "saved") navigate("/grain/plan", { state: { kind: "grain-view", estimateId: bidEstimate.id, year: bidEstimate.crop_year, bidId: id } });
     } catch (exception) {
       setSavingBid(false);
       setReceiptId(null);
@@ -5798,7 +5824,12 @@ export function Basis({
     .sort((left, right) => left.bid_date.localeCompare(right.bid_date))
     .slice(-8)
     .map(normalizeBidDelivery);
-  const max = Math.max(0.01, ...history.map((bid) => Math.abs(bid.basis)));
+  const basisHistory = workspace.cash_bids
+    .filter((bid) => !isMarsBid(bid) && bid.basis !== null && bid.commodity_id === commodity && (allElevators || bid.elevator.trim().toLowerCase() === elevatorKey))
+    .sort((left, right) => left.bid_date.localeCompare(right.bid_date))
+    .slice(-8)
+    .map(normalizeBidDelivery);
+  const max = Math.max(0.01, ...basisHistory.map((bid) => Math.abs(bid.basis!)));
   // GL-1: the feed reaches a farm only through its explicit market region and a verified USDA report for that state.
   const marketRegion = workspace.fields.farm.market_region ?? null;
   const regionReports = workspace.usda_market_reports.filter(
@@ -5860,10 +5891,7 @@ export function Basis({
                     {bid.delivery_start ? monthLabel(bid.delivery_start) : "Spot"}
                     {bid.delivery_end && bid.delivery_end.slice(0, 7) !== bid.delivery_start?.slice(0, 7) && ` – ${monthLabel(bid.delivery_end)}`}
                   </span>
-                  <span>
-                    {bid.cash_price !== null && `Cash ${pricePerBu.format(bid.cash_price)} · `}
-                    Basis {bid.basis > 0 ? "+" : ""}{pricePerBu.format(bid.basis)}
-                  </span>
+                  <span>{bid.cash_price !== null && `Cash ${pricePerBu.format(bid.cash_price)} · `}{bid.basis !== null && `Basis ${bid.basis > 0 ? "+" : ""}${pricePerBu.format(bid.basis)}`}</span>
                   {marsBidDetail(bid) && <span className="basis-source">USDA {marsBidDetail(bid)}</span>}
                 </li>
               ))}
@@ -5873,7 +5901,7 @@ export function Basis({
       })}
       {bidEstimate && <div className="section-heading"><div>
         <h3>Record a cash bid</h3>
-        <p>{selectedCrop?.name ?? "Selected crop"} {bidEstimate.crop_year} · Enter the elevator's cash price and basis. If they only gave you a cash price, ask for the basis before saving. Farm Rx does not guess it.</p>
+        <p>{selectedCrop?.name ?? "Selected crop"} {bidEstimate.crop_year} · Enter the elevator's cash price and delivery month. Add basis when you know it.</p>
       </div></div>}
       <form className="basis-entry" aria-label={bidEstimate ? "Record a cash bid" : "Add basis history"}
         onChange={() => { setReceiptId(null); setError(""); }} onSubmit={(event) => void submit(event)}>
@@ -5898,6 +5926,9 @@ export function Basis({
             <option key={item} value={item} />
           ))}
         </datalist>
+        {rememberedCost != null && <p className="basis-hint" role="status">
+          {grainBidFormat.format(rememberedCost)}/bu saved hauling and fees. Edit in Compare bids.
+        </p>}
         {!bidEstimate && <label>
           Crop
           <select
@@ -5928,9 +5959,8 @@ export function Basis({
         {/* No inputMode: the iPhone decimal keypad has no minus key, and most basis is negative.
             step="any" so a quarter-cent basis is not refused by the browser. */}
         <label>
-          Basis ($/bu)
+          Basis ($/bu) <small>optional</small>
           <input
-            required
             type="number"
             step="any"
             placeholder="Basis $/bu (e.g. -0.35)"
@@ -5964,9 +5994,10 @@ export function Basis({
             onChange={(event) => edit({ monthChoice: event.target.value })}
           />
         </label>
-        <button className="secondary-action" type="submit" disabled={submitLock.current.locked}>
-          {savingBid ? "Saving bid…" : bidEstimate ? "Save cash bid" : "Add basis"}
-        </button>
+        {bidEstimate ? <>
+          <button className="primary-action" type="submit" disabled={submitLock.current.locked} value="back">{savingBid ? "Saving bid…" : "Save bid"}</button>
+          <button className="secondary-action" type="submit" disabled={submitLock.current.locked} value="another">{savingBid ? "Saving bid…" : "Save and add another"}</button>
+        </> : <button className="secondary-action" type="submit" disabled={submitLock.current.locked}>{savingBid ? "Saving bid…" : "Add basis"}</button>}
         {bidEstimate && receipt === "saved" ? <span className="save-receipt save-receipt-saved" role="status">Cash bid saved. Your marketing plan is unchanged.</span> : <SaveReceipt state={receipt} />}
         {bidEstimate && <Link className="secondary-action" to="/grain/plan" state={{ kind: "grain-view", estimateId: bidEstimate.id, year: bidEstimate.crop_year, bidId: receiptId }}>Back to {bidEstimate.crop_year} marketing plan</Link>}
       </form>
@@ -5989,10 +6020,10 @@ export function Basis({
         aria-label={`Basis history for ${elevator}`}
       >
         <line x1="0" x2="320" y1="75" y2="75" className="basis-zero" />
-        {history.map((bid, index) => {
-          const height = (Math.abs(bid.basis) / max) * 60;
+        {basisHistory.map((bid, index) => {
+          const height = (Math.abs(bid.basis!) / max) * 60;
           const x = 16 + index * 38;
-          const y = bid.basis >= 0 ? 75 - height : 75;
+          const y = bid.basis! >= 0 ? 75 - height : 75;
           return (
             <g key={bid.id}>
               <rect
@@ -6000,7 +6031,7 @@ export function Basis({
                 y={y}
                 width="24"
                 height={height}
-                className={bid.basis >= 0 ? "basis-positive" : "basis-negative"}
+                className={bid.basis! >= 0 ? "basis-positive" : "basis-negative"}
               />
               <text x={x + 12} y="142" textAnchor="middle">
                 {bid.bid_date.slice(5)}
@@ -6025,10 +6056,9 @@ export function Basis({
                 {bid.delivery_start ? ` · for ${monthLabel(bid.delivery_start)}` : ""}
               </span>
               <strong>
-                {bid.basis > 0 ? "+" : ""}
-                {pricePerBu.format(bid.basis)}
+                {bid.basis === null ? `Cash ${pricePerBu.format(bid.cash_price ?? 0)} · basis unknown` : `${bid.basis > 0 ? "+" : ""}${pricePerBu.format(bid.basis)} basis`}
               </strong>
-              {bid.cash_price !== null && (
+              {bid.cash_price !== null && bid.basis !== null && (
                 <small>Cash {pricePerBu.format(bid.cash_price)}</small>
               )}
             </div>

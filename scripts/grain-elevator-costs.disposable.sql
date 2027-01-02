@@ -40,7 +40,29 @@ begin
   saved:=public.save_grain_elevator_cost(farm_a,E'  HOME\t elevator\013',0.340125,null);
   if saved->>'elevator_key'<>'home elevator' or (saved->>'cost_per_bushel')::numeric<>0.340125 then raise exception 'first normalized elevator cost was not returned'; end if;
   normalized:=(saved->>'updated_at')::timestamptz;
+  insert into public.cash_bids(farm_id,elevator,commodity_id,bid_date,cash_price,basis,delivery_start,delivery_end)
+    values(farm_a,'Home elevator','corn_yellow','2027-07-06',5.35,null,'2027-10-01','2027-10-31');
+  if not exists(select 1 from public.cash_bids where farm_id=farm_a and cash_price=5.35 and basis is null) then
+    raise exception 'a missing basis did not stay unknown';
+  end if;
+  begin
+    insert into public.cash_bids(farm_id,elevator,commodity_id,bid_date,cash_price,basis)
+      values(farm_a,'Empty bid','corn_yellow','2027-07-06',null,null);
+    raise exception 'empty bid was accepted';
+  exception when check_violation then null;
+  end;
+  insert into public.grain_contracts(id,farm_id,crop_year,commodity_id,contract_type,buyer,bushels,cash_price,delivery_cost_per_bushel)
+    values(gen_random_uuid(),farm_a,2027,'corn_yellow','forward_cash','Home elevator',20000,5.35,0.340125);
+  begin
+    insert into public.grain_contracts(id,farm_id,crop_year,commodity_id,contract_type,buyer,bushels,cash_price,delivery_cost_per_bushel)
+      values(gen_random_uuid(),farm_a,2027,'corn_yellow','forward_cash','Home elevator',20000,5.35,-0.01);
+    raise exception 'negative delivery cost was accepted';
+  exception when check_violation then null;
+  end;
   saved:=public.save_grain_elevator_cost(farm_a,'HOME ELEVATOR',0,normalized);
+  if not exists(select 1 from public.grain_contracts where farm_id=farm_a and delivery_cost_per_bushel=0.340125) then
+    raise exception 'changing elevator defaults changed the recorded sale cost';
+  end if;
   if (saved->>'cost_per_bushel')::numeric<>0 then raise exception 'zero cost was rejected or changed'; end if;
   normalized:=(saved->>'updated_at')::timestamptz;
   saved:=public.save_grain_elevator_cost(farm_a,'home elevator',null,normalized);
@@ -127,6 +149,8 @@ select set_config('request.jwt.claims','{"role":"authenticated","sub":"00000000-
 select set_config('request.headers',jsonb_build_object('x-farm-rx-expected-user-id','00000000-0000-4000-8000-000000000002','x-farm-rx-access-epochs',jsonb_build_object(:'elevator_farm_b',1)::text)::text,false);
 do $$ declare farm_a uuid:=current_setting('probe.elevator_farm_a')::uuid; begin
   if exists(select 1 from public.grain_elevator_costs where farm_id=farm_a) then raise exception 'second farm owner read first farm cost'; end if;
+  if exists(select 1 from public.grain_contracts where farm_id=farm_a)
+     or exists(select 1 from public.cash_bids where farm_id=farm_a) then raise exception 'cross-farm sale or quote read'; end if;
   begin perform public.save_grain_elevator_cost(farm_a,'private elevator',0,null); raise exception 'second farm owner wrote first farm cost'; exception when others then if sqlerrm<>'FARM_ACCESS_EPOCH_CHANGED' then raise; end if; end;
   perform public.save_grain_elevator_cost(current_setting('probe.elevator_farm_b')::uuid,'HOME ELEVATOR',0.55,null);
 end $$;

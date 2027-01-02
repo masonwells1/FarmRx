@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import type { GrainWorkspace, PositionScope } from './grain'
 import type { BudgetCostLine, CropBudget } from './profitability'
 import { calculateCurrentMarketingPosition, profitAtBid } from './currentMarketingPosition'
+import { proposedSale } from './proposedSale'
 
 const scope: PositionScope = { farm_id: 'farm', crop_year: 2027, commodity_id: 'corn_yellow', operating_entity_id: null, enterprise_label: null }
 const budget = {
@@ -51,6 +52,21 @@ assert.deepEqual(profitAtBid(sold, 5.08), { perAcre: 50.8, total: 50800 })
 assert.equal(profitAtBid(sold, -4), null)
 assert.equal(sold.projectedProfitPerAcre, -2)
 assert.equal(sold.projectedProfitTotal, -2_000)
+assert.equal(sold.deliveryCostAdjustmentCents, 0, 'Legacy contracts without a saved cost continue using budget hauling.')
+
+const elevatorSale = calculateCurrentMarketingPosition({ workspace: workspace(200_000, 1_000, [
+  cashContract(40_000, 4.2), cashContract(20_000, 5.35, { delivery_cost_per_bushel: 0.34 }),
+]), scope, budget, costLines: [line] })!
+assert.equal(elevatorSale.deliveryCostAdjustmentCents, -380_000)
+assert.equal(elevatorSale.pricedRevenue, 275_000, 'Gross grain revenue stays separate from the delivery cost adjustment.')
+assert.deepEqual(profitAtBid(elevatorSale, 4.75), { perAcre: 6.2, total: 6_200 })
+assert.equal(proposedSale(sold, 20_000, 5.35, 4.75, 0, 0.34)?.profitTotal, 6_200)
+assert.equal(proposedSale(sold, 20_000, 5.36, 4.75, 0, 0.34)?.profitTotal, 6_400,
+  'A one-cent bid change increases a 20,000-bushel sale projection by $200 while retaining the elevator cost.')
+assert.equal(profitAtBid(calculateCurrentMarketingPosition({ workspace: workspace(200_000, 1_000, [
+  cashContract(40_000, 4.2), cashContract(20_000, 5.35, { delivery_cost_per_bushel: 0 }),
+]), scope, budget, costLines: [line] })!, 4.75)?.total, 13_000,
+  'A below-budget elevator cost remains a credit and is not lost in deductions.')
 
 const fees = calculateCurrentMarketingPosition({ workspace: workspace(15_200, 80, [cashContract(5_320, 4.2, { fee_cents: 300 })], {
   grain_loads: [{ id: 'direct-sale', farm_id: scope.farm_id, commodity_id: scope.commodity_id, crop_year: scope.crop_year, voided_at: null,

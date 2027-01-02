@@ -1,4 +1,5 @@
 import { farmCalendarDate } from './farmDates'
+import { inputAmount } from './decimal'
 import type { Commodity, FieldsData, ReadOnlySnapshot } from './fields'
 import type { FarmOperationContext } from './farmOperationContext'
 import type { ProfitabilityRepository } from './profitability'
@@ -70,6 +71,8 @@ export interface GrainContract extends PositionScope {
   pricing_deadline?: string | null
   delivery_location?: string | null
   fee_cents?: number
+  /** Per-bushel delivery and hauling cost captured when this sale was reviewed. Null uses the budget. */
+  delivery_cost_per_bushel?: number | null
   marketing_type?: GrainContractMarketingType
   minimum_price?: number | null
   deferred_payment_date?: string | null
@@ -84,7 +87,7 @@ export interface GrainSettlementPayment { id: string; farm_id: string; grain_set
 export interface GrainContractDelivery { id: string; farm_id: string; grain_contract_id: string; bushels: number; delivered_on: string; note: string | null; created_at: string; allow_overdelivery?: boolean; /** LD-2: set when a saved load recorded this delivery as a confirmed effect. */ grain_load_id?: string | null }
 export type GrainContractAttachmentState = 'uploading' | 'ready' | 'removing'
 export interface GrainContractAttachment { id: string; farm_id: string; grain_contract_id: string; object_path: string; file_name: string; content_type: 'application/pdf' | 'image/jpeg' | 'image/png'; size_bytes: number; upload_state: GrainContractAttachmentState; created_at: string }
-export interface GrainCapabilities { elevator_costs?: boolean; grain_email?: boolean; grain_email_owner_id?: string | null; bin_movements: boolean; contract_price_finalization: boolean; contract_deliveries: boolean; /** False until the slice-3 tables exist on the live database; the screens then keep their session-only behavior. */ persisted_settings?: boolean; marketing_plan_settings?: boolean;
+export interface GrainCapabilities { elevator_costs?: boolean; contract_delivery_cost?: boolean; grain_email?: boolean; grain_email_owner_id?: string | null; bin_movements: boolean; contract_price_finalization: boolean; contract_deliveries: boolean; /** False until the slice-3 tables exist on the live database; the screens then keep their session-only behavior. */ persisted_settings?: boolean; marketing_plan_settings?: boolean;
   /** GL-2: false until the live database carries the crop-year eligibility rule. A merge deploys this
    * client to production on its own, while applying the migration is a separate owner action, so the
    * two are guaranteed to be out of step for a while. In that window the browser and the sweep judge a
@@ -230,7 +233,7 @@ export interface BinInventory { id: string; farm_id: string; grain_bin_id: strin
  * `grain_load_id` names the load that created the row, which is how a void finds what to reverse. */
 export interface BinTransaction { id: string; farm_id: string; grain_bin_id: string; direction: BinTransactionDirection; bushels: number; commodity_id: string; crop_year: number | null; occurred_on: string; note: string | null; source_kind: string | null; grain_load_id: string | null; created_at: string }
 /** A farmer's bid keeps the three feed columns null; a GL-1 USDA MARS feed row sets them (display-and-history only, never position math). */
-export interface CashBid { id: string; farm_id: string; elevator: string; commodity_id: string; bid_date: string; basis: number; cash_price: number | null; delivery_start: string | null; delivery_end: string | null; notes: string | null; feed_source: string | null; feed_report_id: string | null; feed_geography: string | null; created_at: string; updated_at: string }
+export interface CashBid { id: string; farm_id: string; elevator: string; commodity_id: string; bid_date: string; basis: number | null; cash_price: number | null; delivery_start: string | null; delivery_end: string | null; notes: string | null; feed_source: string | null; feed_report_id: string | null; feed_geography: string | null; created_at: string; updated_at: string }
 export interface MarketingAlertRule extends PositionScope { id: string; rule_type: MarketingAlertRuleType; direction: MarketingAlertDirection | null; threshold: number | null; remind_on: string | null; message: string | null; active: boolean; last_triggered_at: string | null; created_at: string; updated_at: string }
 export interface FirmOffer extends PositionScope { id: string; buyer: string; offer_type: FirmOfferType; bushels: number; price: number | null; basis: number | null; contract_month: string | null; expires_on: string | null; delivery_location: string | null; notes: string | null; status: FirmOfferStatus; filled_contract_id: string | null; created_at: string; updated_at: string }
 export interface FirmOfferFill { contract: GrainContract; offer: FirmOffer }
@@ -902,6 +905,7 @@ export function validateGrainContract(contract: GrainContract, commodityIds: Set
   if (!finite(contract.cash_price) || !finite(contract.futures_price) || !finite(contract.basis) || (contract.cash_price !== null && contract.cash_price < 0) || (contract.futures_price !== null && contract.futures_price < 0)) errors.push('Prices and basis must be finite; cash and futures prices cannot be negative.')
   if (!Number.isFinite(contract.premium_cents_per_bu) || contract.premium_cents_per_bu < 0) errors.push('Premium must be a finite value of zero or more cents per bushel.')
   if (!Number.isSafeInteger(contract.fee_cents ?? 0) || (contract.fee_cents ?? 0) < 0) errors.push('Fees must be a whole number of cents, zero or more.')
+  if (contract.delivery_cost_per_bushel != null && inputAmount(String(contract.delivery_cost_per_bushel), 6, 999999.999999) !== contract.delivery_cost_per_bushel) errors.push('Per-bushel delivery cost must be between $0 and less than $1,000,000, with up to six decimals.')
   if (contract.delivery_location != null && (!contract.delivery_location.trim() || contract.delivery_location.length > 200)) errors.push('Delivery location must be 1 to 200 characters when present.')
   if (contract.sale_date != null && !isCalendarDate(contract.sale_date)) errors.push('Sale date must be a real date (YYYY-MM-DD) or left blank.')
   if (contract.pricing_deadline != null && !isCalendarDate(contract.pricing_deadline)) errors.push('Pricing deadline must be a real date (YYYY-MM-DD) or left blank.')

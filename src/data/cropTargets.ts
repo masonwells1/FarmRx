@@ -14,6 +14,12 @@ export function elevatorPrice(net: number, delivery: number) {
   return Number(scaled(net) + scaled(delivery)) / Number(unit)
 }
 
+// Bushels carry two decimal places. Round a signed per-bushel amount only on the total.
+export function grainValueCents(bushels: number, rate: number) {
+  const value = BigInt(Math.round(bushels * 100)) * scaled(rate)
+  return Number((value + (value < 0n ? -unit : unit) / 2n) / unit)
+}
+
 export function targetBid(costPerAcre: number, yieldPerAcre: number, profitGoalPerAcre: number, deliveryCostPerBushel: number) {
   if (![costPerAcre, yieldPerAcre, profitGoalPerAcre, deliveryCostPerBushel].every(n => Number.isFinite(n) && n >= 0) || yieldPerAcre < 0.000001) {
     throw new Error('Check the production cost, yield, profit goal and delivery costs.')
@@ -23,7 +29,7 @@ export function targetBid(costPerAcre: number, yieldPerAcre: number, profitGoalP
 }
 
 export type ProfitUnit = 'ac' | 'bu' | 'total'
-export type PricedCrop = { acres: number; priced: number; committed: number; revenue: number; deductionsCents: number }
+export type PricedCrop = { acres: number; priced: number; committed: number; revenue: number; deductionsCents: number; deliveryCostAdjustmentCents?: number }
 
 // A price scenario changes only grain without a final price. A short crop has no assumed buyout cost.
 export function cropResult(cost: number, production: number | { bushels: number }, price: number, delivery: number,
@@ -34,7 +40,7 @@ export function cropResult(cost: number, production: number | { bushels: number 
   if (area <= 0n || bushels <= 0n || bushels < scaled(sales?.committed ?? 0) * unit || (display === 'total' && !sales && !acres)) return null
   const open = bushels - scaled(sales?.priced ?? 0) * unit
   // Bushels = yield × acres (unit²). Match priced revenue, open revenue, delivery and cost at unit³.
-  const pricedRevenue = (scaled(sales?.revenue ?? 0) - BigInt(sales?.deductionsCents ?? 0) * (unit / 100n)) * unit ** 2n
+  const pricedRevenue = (scaled(sales?.revenue ?? 0) + BigInt(sales?.deliveryCostAdjustmentCents ?? 0) * (unit / 100n) - BigInt(sales?.deductionsCents ?? 0) * (unit / 100n)) * unit ** 2n
   const receipts = pricedRevenue + open * scaled(price) - bushels * scaled(delivery)
   const margin = receipts - scaled(cost) * area * unit
   const perAcre = area * unit * unit

@@ -39,10 +39,9 @@ export function cropYearBids(workspace: GrainWorkspace, scope: Pick<PositionScop
     .sort(newestBidFirst)
 }
 
-/** Latest basis used in position/revenue math: the newest farmer-entered bid for this crop year, or 0
- * when there is none (the position card says so). */
+/** Latest known basis used in position/revenue math. Cash-only quotes do not erase the last basis. */
 export function latestBasis(workspace: GrainWorkspace, scope: PositionScope) {
-  return cropYearBids(workspace, scope)[0]?.basis ?? 0
+  return cropYearBids(workspace, scope).find((bid) => bid.basis !== null)?.basis ?? 0
 }
 
 /** GL-3: the buyers and elevators this farm has actually dealt with, for the type-ahead suggestions on

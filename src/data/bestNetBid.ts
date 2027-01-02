@@ -1,4 +1,4 @@
-import { elevatorPrice } from './cropTargets'
+import { elevatorPrice, grainValueCents } from './cropTargets'
 import { elevatorCost, elevatorKey } from './elevatorCosts'
 import type { CashBid, GrainWorkspace } from './grain'
 import type { manualCashBidsForDelivery } from './todayMarketing'
@@ -44,9 +44,7 @@ export function bestNetBid(workspace: GrainWorkspace, options: BidOption[], deli
   if ((a.delivery_start ?? a.bid_date) > (b.delivery_end ?? b.bid_date) ||
       (b.delivery_start ?? b.bid_date) > (a.delivery_end ?? a.bid_date)) return null
   const advantagePerBushel = elevatorPrice(best.net, -runnerUp.net)
-  // Hundredths of a bushel × millionths of a dollar. Round once, at the final cent.
-  const proceeds = BigInt(Math.round(bushels * 100)) * BigInt(Math.round(advantagePerBushel * 1_000_000))
-  const cents = Number((proceeds + 500_000n) / 1_000_000n)
+  const cents = grainValueCents(bushels, advantagePerBushel)
   if (!Number.isSafeInteger(cents)) return null
   const advantageTotal = cents / 100
   return { best, runnerUp, bushels, advantagePerBushel, advantageTotal }

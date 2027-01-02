@@ -1,6 +1,6 @@
 import { activeProductionForScope, sameScope, type GrainWorkspace, type PositionScope } from './grain'
-import { calculateGrainPosition } from './grainPosition'
-import { cropResult, elevatorPrice, productionCost, targetBid, type PricedCrop } from './cropTargets'
+import { calculateGrainPosition, contractPricing, type SettledQuantities } from './grainPosition'
+import { cropResult, elevatorPrice, grainValueCents, productionCost, targetBid, type PricedCrop } from './cropTargets'
 import { farmCalendarDate } from './farmDates'
 import { settlementSummary } from './settlementSummary'
 import { isIncompleteBudget } from './budgetInputCosts'
@@ -18,6 +18,7 @@ export interface CurrentMarketingPosition {
   directSaleBushels: number
   contractBushels: number
   pricedRevenue: number
+  deliveryCostAdjustmentCents: number
   feesCents: number
   deductionsCents: number
   costPerAcre: number
@@ -31,6 +32,13 @@ export interface CurrentMarketingPosition {
   projectedProfitPerAcre: number | null
   projectedProfitTotal: number | null
   shortfallBushels: number
+}
+
+export function contractDeliveryCostAdjustmentCents(contracts: GrainWorkspace['grain_contracts'], budgetCost: number, settlements?: SettledQuantities) {
+  return contracts.reduce((sum, row) => {
+    if (row.delivery_cost_per_bushel == null) return sum
+    return sum + grainValueCents(contractPricing(row, settlements).priced, elevatorPrice(budgetCost, -row.delivery_cost_per_bushel))
+  }, 0)
 }
 
 export function calculateCurrentMarketingPosition(input: {
@@ -60,6 +68,7 @@ export function calculateCurrentMarketingPosition(input: {
   const position = calculateGrainPosition(productionBushels, contracts, input.currentBasis ?? 0, null, sales.direct, sales.settledContracts)
   const feesCents = contracts.reduce((sum, row) => sum + (row.fee_cents ?? 0), 0)
   const deductionsCents = sales.checkoffCents + sales.discountsCents + feesCents
+  const deliveryCostAdjustmentCents = contractDeliveryCostAdjustmentCents(contracts, budget.delivery_cost_per_bushel ?? 0, sales.settledContracts)
   // cropResult applies the trial bid to production minus final bushels, including open contract legs.
   // Committed quantity only checks for a short crop. Treating it as priced would omit that revenue.
   const priced: PricedCrop = {
@@ -68,6 +77,7 @@ export function calculateCurrentMarketingPosition(input: {
     priced: position.finalBushels,
     revenue: position.finalRevenue,
     deductionsCents,
+    deliveryCostAdjustmentCents,
   }
   const deliveryCostPerBushel = budget.delivery_cost_per_bushel ?? 0
   const profitGoalPerAcre = budget.profit_goal_per_acre ?? 0
@@ -76,7 +86,8 @@ export function calculateCurrentMarketingPosition(input: {
   const shortfallBushels = Math.max(0, priced.committed - productionBushels)
   const targetMarketBid = elevatorPrice(budget.expected_price_per_bushel, deliveryCostPerBushel)
   const projected = profitAtBid({ costPerAcre: cost, productionBushels, deliveryCostPerBushel, profitGoalPerAcre, acres,
-    pricedBushels: priced.priced, committedBushels: priced.committed, pricedRevenue: priced.revenue, deductionsCents }, targetMarketBid)
+    pricedBushels: priced.priced, committedBushels: priced.committed, pricedRevenue: priced.revenue, deductionsCents,
+    deliveryCostAdjustmentCents }, targetMarketBid)
 
   return {
     productionBushels,
@@ -90,6 +101,7 @@ export function calculateCurrentMarketingPosition(input: {
     directSaleBushels: position.directBushels,
     contractBushels: contracts.reduce((sum, row) => sum + row.bushels, 0),
     pricedRevenue: position.finalRevenue,
+    deliveryCostAdjustmentCents,
     feesCents,
     deductionsCents,
     costPerAcre: cost,
@@ -107,10 +119,11 @@ export function calculateCurrentMarketingPosition(input: {
 }
 
 export function profitAtBid(position: Pick<CurrentMarketingPosition, 'costPerAcre' | 'productionBushels' | 'deliveryCostPerBushel' |
-  'profitGoalPerAcre' | 'acres' | 'pricedBushels' | 'committedBushels' | 'pricedRevenue' | 'deductionsCents'>, bid: number, deliveryCost = position.deliveryCostPerBushel) {
+  'profitGoalPerAcre' | 'acres' | 'pricedBushels' | 'committedBushels' | 'pricedRevenue' | 'deductionsCents' | 'deliveryCostAdjustmentCents'>, bid: number, deliveryCost = position.deliveryCostPerBushel) {
   if (!Number.isFinite(bid) || bid < 0 || !Number.isFinite(deliveryCost) || deliveryCost < 0) return null
   const sales = { acres: position.acres, priced: position.pricedBushels, committed: position.committedBushels,
-    revenue: position.pricedRevenue, deductionsCents: position.deductionsCents }
+    revenue: position.pricedRevenue, deductionsCents: position.deductionsCents,
+    deliveryCostAdjustmentCents: position.deliveryCostAdjustmentCents }
   const result = (display: 'ac' | 'total') => cropResult(position.costPerAcre, { bushels: position.productionBushels },
       // Only unpriced grain goes to the proposed buyer. Preserve budget hauling on prior sales.
     bid + position.deliveryCostPerBushel - deliveryCost, position.deliveryCostPerBushel, position.profitGoalPerAcre, position.acres, display, sales)
