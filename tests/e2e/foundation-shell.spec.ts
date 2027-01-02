@@ -5848,6 +5848,12 @@ test('Cash deadline counts a proposed sale only when its estimated payment meets
   await expect(reviewCash).toHaveCount(0)
   await contractForm.getByLabel('Hauling and fees ($/bu)').fill('0.10')
   await expect(reviewCash).toContainText('Check the payment date')
+  await page.goBack()
+  await todayDate.fill('2027-12-05')
+  await saleToday.getByRole('button', { name: 'Review 20,000 bu sale' }).click()
+  await expect(contractForm.getByLabel('Buyer')).toHaveValue('River')
+  await expect(reviewCash).toContainText('Expected payment Dec 5, 2027')
+  await expect(reviewCash).toContainText('$185,000.00 still needed')
   expect([contracts.length, planWrites()]).toEqual([1, 0])
 
   await page.goto('/grain/plan')

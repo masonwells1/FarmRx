@@ -4189,7 +4189,8 @@ export function ContractEntry({
   const [buyer, setBuyer] = useState(initialOffer?.buyer ?? saleReview?.buyer ?? "");
   const reviewCost = !initialOffer && !!saleReview?.buyer && saleReview.haulingPerBushel != null;
   const [hauling, setHauling] = useState(saleReview?.haulingPerBushel?.toString() ?? "");
-  const [estimatedPayment, setEstimatedPayment] = useState(saleReview?.expectedPaymentDate ?? "");
+  const estimatedPayment = saleReview?.buyer && elevatorKey(buyer) !== elevatorKey(saleReview.buyer)
+    ? "" : saleReview?.expectedPaymentDate ?? "";
   const deliveryCost = reviewCost ? inputAmount(hauling, 6, 999999.999999) : null;
   const costUnavailable = reviewCost && !workspace.capabilities?.contract_delivery_cost;
   const [type, setType] = useState<GrainContractType>(
@@ -4389,10 +4390,7 @@ export function ContractEntry({
           value={buyer}
           onChange={(event) => {
             const next = event.target.value;
-            if (reviewCost && elevatorKey(next) !== elevatorKey(buyer)) {
-              setHauling("");
-              setEstimatedPayment("");
-            }
+            if (reviewCost && elevatorKey(next) !== elevatorKey(buyer)) setHauling("");
             setBuyer(next);
           }}
         />
