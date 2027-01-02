@@ -1,6 +1,6 @@
 import { roundDecimalHalfUp } from './decimal'
 import type { CurrentMarketingPosition } from './currentMarketingPosition'
-import { cropResult } from './cropTargets'
+import { cropResult, elevatorPrice, grainValueCents } from './cropTargets'
 
 export function proposedSale(position: CurrentMarketingPosition, bushels: number, cashBid: number, laterBid: number, pendingBushels: number, saleDeliveryCost = position.deliveryCostPerBushel) {
   const valid = (value: number, places: number) => Number.isFinite(value) && value >= 0 && roundDecimalHalfUp(value, places) === value
@@ -16,16 +16,19 @@ export function proposedSale(position: CurrentMarketingPosition, bushels: number
     || !valid(pendingBushels, 2)
     || units(bushels, 2) + units(pendingBushels, 2) > units(position.productionBushels, 2) - units(position.committedBushels, 2)) return null
 
-  const gross = Number((units(bushels, 2) * units(cashBid, 6) + 500_000n) / 1_000_000n) / 100
+  const grossCents = grainValueCents(bushels, cashBid)
+  const netCents = grainValueCents(bushels, elevatorPrice(cashBid, -saleDeliveryCost))
+  if (!Number.isSafeInteger(grossCents) || !Number.isSafeInteger(netCents)) return null
+  const gross = grossCents / 100
   // cropResult already charges budget hauling on the entire crop. Adjust only the proposed sale.
-  const extraHaul = (units(saleDeliveryCost, 6) - units(position.deliveryCostPerBushel, 6)) * units(bushels, 2)
-  const extraCents = (extraHaul + (extraHaul < 0 ? -500_000n : 500_000n)) / 1_000_000n
+  const extraCents = grainValueCents(bushels, elevatorPrice(saleDeliveryCost, -position.deliveryCostPerBushel))
   const sales = {
     acres: position.acres,
     priced: roundDecimalHalfUp(position.pricedBushels + bushels, 2),
     committed: roundDecimalHalfUp(position.committedBushels + bushels, 2),
-    revenue: roundDecimalHalfUp(position.pricedRevenue + gross - Number(extraCents) / 100, 2),
+    revenue: roundDecimalHalfUp(position.pricedRevenue + gross, 2),
     deductionsCents: position.deductionsCents,
+    deliveryCostAdjustmentCents: position.deliveryCostAdjustmentCents - extraCents,
   }
   const result = (display: 'ac' | 'total', goal: number) => cropResult(position.costPerAcre,
     { bushels: position.productionBushels }, laterBid, position.deliveryCostPerBushel, goal, position.acres, display, sales)
@@ -35,6 +38,7 @@ export function proposedSale(position: CurrentMarketingPosition, bushels: number
   if (!total || profitPerAcre === undefined) return null
   return {
     gross,
+    netProceeds: netCents / 100,
     committedBushels: sales.committed,
     unpricedBushels: Math.max(0, roundDecimalHalfUp(position.unpricedBushels - bushels, 2)),
     goalBid: total.goalBid,

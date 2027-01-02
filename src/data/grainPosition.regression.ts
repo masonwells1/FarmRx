@@ -78,6 +78,8 @@ const both = workspace([spotOct2026, newCropNov2027])
 assert.equal(latestBasis(both, scope(2026)), -0.4, "An October 2026 spot bid is the 2026 crop's basis")
 assert.equal(latestBasis(both, scope(2027)), -0.25, "A November 2027 delivery bid is the 2027 crop's basis, not today's spot")
 assert.equal(latestBasis(workspace([spotOct2026]), scope(2027)), 0, 'With no 2027-crop bid, a 2027 HTA gets no basis from the 2026 crop')
+assert.equal(latestBasis(workspace([{ ...spotOct2026, bid_date: '2026-10-16', basis: null, cash_price: 4.9 }, spotOct2026]), scope(2026)), -0.4, 'A newer cash-only quote does not erase the last known basis')
+assert.equal(latestBasis(workspace([{ ...spotOct2026, basis: 0 }]), scope(2026)), 0, 'A known zero basis remains a valid basis')
 // Same day, two bids: the one entered later wins, every time.
 const morning = { ...bid('b-a', '2026-10-15', -0.4), created_at: '2026-10-15T08:00:00Z' }
 const afternoon = { ...bid('a-b', '2026-10-15', -0.35), created_at: '2026-10-15T15:00:00Z' }

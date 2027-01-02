@@ -18,3 +18,9 @@ const zeroBid = createGrainSaleReviewIntent({ ...draft, cashPrice: 0, cashBidId:
 if (!zeroBid || takeGrainSaleReviewDraft(zeroBid.draftKey, draft.userId, scope, estimateId)?.cashPrice !== 0) throw new Error('An explicit zero bid must carry through review.')
 if (createGrainSaleReviewIntent({ ...draft, cashPrice: -1 }, scope)) throw new Error('Negative bids must not be reviewed.')
 if (createGrainSaleReviewIntent({ ...draft, bushels: 0 }, scope) !== null) throw new Error('A zero-bushel preview must not create a contract draft.')
+for (const haulingPerBushel of [-0.01, 0.0000001, NaN, Infinity, 1_000_000]) {
+  if (createGrainSaleReviewIntent({ ...draft, haulingPerBushel }, scope)) throw new Error('Invalid hauling must not reach a contract.')
+}
+const edited = createGrainSaleReviewIntent({ ...draft, cashPrice: 5.36, originalCashPrice: 5.35, haulingPerBushel: 0 }, scope)
+const reviewed = edited && takeGrainSaleReviewDraft(edited.draftKey, draft.userId, scope, estimateId)
+if (reviewed?.originalCashPrice !== 5.35 || reviewed.cashPrice !== 5.36 || reviewed.haulingPerBushel !== 0) throw new Error('Price edits must keep the source bid and explicit zero hauling.')

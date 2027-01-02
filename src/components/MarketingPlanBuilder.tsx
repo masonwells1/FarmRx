@@ -41,6 +41,7 @@ export function MarketingPlanBuilder({
   scope,
   budgetId,
   fromToday,
+  compareBids,
   recordedBidId,
   seasonOpen,
   onToggleSeason,
@@ -54,6 +55,7 @@ export function MarketingPlanBuilder({
   scope: PositionScope
   budgetId?: string | null
   fromToday?: boolean
+  compareBids?: boolean
   recordedBidId?: string
   seasonOpen: boolean
   onToggleSeason: () => void
@@ -106,10 +108,17 @@ export function MarketingPlanBuilder({
 
   useEffect(() => {
     if (!fromToday || loading || !budgetData) return
+    const comparison = compareBids && document.querySelector<HTMLDetailsElement>('.marketing-plan-builder .marketing-bid-compare')
+    if (comparison) {
+      comparison.open = true
+      comparison.querySelector('summary')?.focus({ preventScroll: true })
+      comparison.scrollIntoView({ block: 'center', behavior: 'instant' })
+      return
+    }
     const title = document.getElementById('grain-plan-title')
     title?.focus({ preventScroll: true })
     document.querySelector('.marketing-plan-builder')?.scrollIntoView({ block: 'start', behavior: 'instant' })
-  }, [fromToday, loading, budgetData])
+  }, [fromToday, compareBids, loading, budgetData])
 
   if (loading) return <section className="grain-section marketing-plan-builder"><h2>Plan from budget</h2><p>Loading your crop budget…</p></section>
   if (loadError || !budgetData) return <section className="grain-section marketing-plan-builder"><h2>Plan from budget</h2><p>{loadError} <Link to="/profitability">Open Profitability</Link></p></section>

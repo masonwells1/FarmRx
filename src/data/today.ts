@@ -236,9 +236,11 @@ export function todayGrainLine(input: { profile: FarmAccessProfile; grain: Grain
     if (latest.cash_price !== null) {
       const change = previous?.cash_price != null ? `, ${centsChange(latest.cash_price - previous.cash_price)} since ${bidDay(previous.bid_date)}` : ''
       bid = `${latest.elevator} ${grainBidFormat.format(latest.cash_price)}${change}`
-    } else {
-      const change = previous ? `, ${centsChange(latest.basis - previous.basis)} since ${bidDay(previous.bid_date)}` : ''
+    } else if (latest.basis !== null) {
+      const change = previous?.basis !== null && previous?.basis !== undefined ? `, ${centsChange(latest.basis - previous.basis)} since ${bidDay(previous.bid_date)}` : ''
       bid = `${latest.elevator} basis ${latest.basis >= 0 ? '+' : '−'}${grainBidFormat.format(Math.abs(latest.basis))}${change}`
+    } else {
+      bid = `${latest.elevator} · cash bid saved, basis not provided`
     }
   }
   return { headline: `${commodity} ${scope.crop_year}${entity === null ? '' : ` (${entity})`}: ${sold}% sold`, detail: `${plan} · ${bid}`, to: '/grain', state: todayGrainLineIntent(estimate.id), estimateId: estimate.id }

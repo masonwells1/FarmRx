@@ -12,9 +12,11 @@ import { deliveryDefaultEstimate, grainBidFormat, sameScope, type GrainRepositor
 import type { ProfitabilityRepository, ProfitabilityWorkspace } from './data/profitability'
 import { calculateCurrentMarketingPosition, profitAtBid } from './data/currentMarketingPosition'
 import { todayMarketingChoices } from './data/todayMarketing'
-import { netBidSummary, plannedSaleBids } from './data/weeklyMarketing'
+import { month, netBidSummary, plannedSaleBids } from './data/weeklyMarketing'
 import { elevatorPrice } from './data/cropTargets'
-import { elevatorCost } from './data/elevatorCosts'
+import { elevatorCost, elevatorKey } from './data/elevatorCosts'
+import { proposedSale } from './data/proposedSale'
+import { createGrainSaleReviewIntent } from './data/grainSaleReviewDraft'
 import { todayGrainLine, todayNextUp, todayRecordTiles, todaySprayWindow, type TodayGrainLine, type TodayNextUpItem, type TodaySprayCard } from './data/today'
 import { readCachedForecast } from './data/weatherService'
 import { glyph, tileGlyphs } from './components/RecordGlyphs'
@@ -85,6 +87,7 @@ export async function loadTodayMarketingSnapshot(profile: LoadedFarmAccessProfil
 }
 
 export function TodayPage({ fieldsRepository, equipmentTasksRepository, notificationsRepository, inventoryRepository, programsRepository, grainRepository, profitabilityRepository }: { fieldsRepository: FieldsRepository; equipmentTasksRepository: EquipmentTasksRepository; notificationsRepository: NotificationsRepository; inventoryRepository: InventoryRepository; programsRepository: ProgramsRepository; grainRepository: GrainRepository; profitabilityRepository?: ProfitabilityRepository }) {
+  const navigate = useNavigate()
   const { profile, activeFarm } = useFarmAccess()
   const [snapshots, setSnapshots] = useState<TodaySnapshots>({ fields: loading, equipment: loading, notifications: loading, inventory: loading, programs: loading, grain: loading })
   const [marketingSnapshot, setMarketingSnapshot] = useState<Section<ProfitabilityWorkspace | null>>(loading)
@@ -138,10 +141,21 @@ export function TodayPage({ fieldsRepository, equipmentTasksRepository, notifica
   const quotes = grain && marketingChoice && marketingPosition
     ? plannedSaleBids(grain, marketingChoice.scope, marketingPosition, new Date()) : null
   const comparison = quotes?.comparison
-  const localBid = comparison?.best.bid ?? quotes?.matching[0]?.bid ?? null
+  const localBid = comparison ? comparison.best.bid : quotes?.matching[0]?.bid ?? null
   const trialBid = localBid?.cash_price ?? marketingPosition?.budgetBid ?? null
   const buyerCost = grain && localBid ? elevatorCost(grain, localBid.elevator)?.cost_per_bushel : null
-  const bidProfit = trialBid !== null && marketingPosition ? profitAtBid(marketingPosition, trialBid, buyerCost ?? marketingPosition.deliveryCostPerBushel) : null
+  const saleCost = comparison?.best.cost ?? buyerCost ?? marketingPosition?.deliveryCostPerBushel ?? 0
+  const bidProfit = trialBid !== null && marketingPosition ? profitAtBid(marketingPosition, trialBid, saleCost) : null
+  const nextSaleBushels = quotes?.canPlanSale ? Math.min(quotes.remaining[0]?.gap ?? 0, quotes.remainingLimit) : 0
+  // Multiple elevators without a comparison can have non-overlapping delivery windows.
+  const clearSaleChoice = comparison ? comparison.advantagePerBushel > 0
+    : quotes?.matching.every(row => elevatorKey(row.bid.elevator) === elevatorKey(localBid?.elevator ?? ''))
+  const nextSale = quotes?.deliveryMonth && quotes.deliveryMonth >= quotes.today.slice(0, 7) && clearSaleChoice &&
+    localBid?.cash_price != null && marketingPosition && nextSaleBushels > 0
+    ? proposedSale(marketingPosition, nextSaleBushels, localBid.cash_price, marketingPosition.budgetBid, quotes.limits.pending, saleCost)
+    : null
+  const saleImprovement = nextSale && marketingPosition?.projectedProfitTotal != null
+    ? Math.round(nextSale.profitTotal * 100) - Math.round(marketingPosition.projectedProfitTotal * 100) : null
   const grainLine = todayGrainLine({ profile, grain, today, estimateId: marketingChoice?.estimate.id })
   const tiles = todayRecordTiles(profile, nextUp)
   const stillLoading = snapshots.equipment.status === 'loading' || snapshots.notifications.status === 'loading' || snapshots.fields.status === 'loading' || snapshots.inventory.status === 'loading'
@@ -179,7 +193,7 @@ export function TodayPage({ fieldsRepository, equipmentTasksRepository, notifica
               {netBidSummary(comparison)}
             </p>}
             {localBid && <p>{localBid.elevator} · {formatFarmDate(localBid.bid_date)}
-              {localBid.delivery_start && quotes && ' · ' + new Date((quotes.deliveryMonth ?? localBid.delivery_start.slice(0, 7)) + '-01T12:00:00').toLocaleString('en-US', { month: 'long', year: 'numeric' }) + ' delivery'}
+              {localBid.delivery_start && quotes && ' · ' + month(quotes.deliveryMonth ?? localBid.delivery_start) + ' delivery'}
               {comparison ? <> · {pricePerBu(comparison.best.cost)} {buyerCost != null ? 'saved hauling and fees' : 'budget hauling'}</>
                 : buyerCost != null && localBid.cash_price !== null && <> · Net {pricePerBu(elevatorPrice(localBid.cash_price, -buyerCost))} after {pricePerBu(buyerCost)} saved hauling and fees</>}</p>}
             {quotes && grain && canEditFarmModule(profile, 'grain') && grain.capabilities?.marketing_plan_settings
@@ -197,7 +211,30 @@ export function TodayPage({ fieldsRepository, equipmentTasksRepository, notifica
               ? 'Older quote. Check a fresh bid for this delivery.'
               : 'No current bid for the planned delivery month.'}</p>}
             <p>{marketingPosition.unpricedBushels.toLocaleString()} bu unpriced · Goal {money.format(marketingPosition.profitGoalPerAcre)}/ac</p>
-            <p>{bidProfit ? <>{comparison ? 'Profit if all unpriced grain sells at this bid' : localBid ? 'Profit at fresh bid' : 'Projected profit'} <strong>{money.format(bidProfit.perAcre)}/ac · {money.format(bidProfit.total)} total</strong></> : 'Sales exceed production. Review your commitments.'}</p>
+            {localBid && quotes?.deliveryMonth && nextSale && saleImprovement !== null && canEditFarmModule(profile, 'grain') && <section className="today-next-sale" aria-label="Next planned sale">
+              <strong>{nextSaleBushels.toLocaleString()} bu at {localBid.elevator} · {month(quotes.deliveryMonth)} delivery</strong>
+              <dl className="today-sale-numbers">
+                <div><dt>Net bid</dt><dd>{pricePerBu(elevatorPrice(trialBid, -saleCost))}</dd></div>
+                <div><dt>Estimated proceeds</dt><dd>{money.format(nextSale.netProceeds)}</dd></div>
+                <div><dt>Breakeven after sale</dt><dd>{pricePerBu(nextSale.breakevenBid)}</dd></div>
+                <div><dt>Goal after sale</dt><dd>{pricePerBu(nextSale.goalBid)}</dd></div>
+              </dl>
+              <p><strong>{saleImprovement === 0 ? 'Same as waiting' : `${money.format(Math.abs(saleImprovement) / 100)} ${saleImprovement > 0 ? 'more' : 'less'} than waiting`}</strong>Assumes {pricePerBu(marketingPosition.budgetBid)} later.</p>
+              <p>{money.format(nextSale.profitTotal)} projected crop profit</p>
+              <p>{quotes.remainingLimit.toLocaleString()} bu left {quotes.limits.ceiling === quotes.limits.preHarvestLimit ? 'under your preharvest limit' : quotes.limits.ceiling === quotes.limits.limit ? 'under your sale limit' : 'to sell'} before this sale.</p>
+              <button type="button" className="primary-action" onClick={() => {
+                const draft = { userId: profile.userId, farmId: profile.farmId, estimateId: marketingChoice.estimate.id,
+                  bushels: nextSaleBushels, cashPrice: trialBid, cashBidId: localBid.id,
+                  haulingPerBushel: saleCost, deliveryMonth: quotes.deliveryMonth }
+                const intent = createGrainSaleReviewIntent(draft, marketingChoice.scope)
+                if (intent) void navigate('/grain/contracts', { state: intent })
+              }}>Review {nextSaleBushels.toLocaleString()} bu sale</button>
+              <Link to="/grain/plan" state={{ kind: 'budget-plan', budgetId: marketingChoice.budget.id, fromToday: true, compareBids: true }}>Compare bids and fees</Link>
+            </section>}
+            {bidProfit && nextSale ? <details className="today-all-grain-profit">
+              <summary>Profit if all unpriced grain sells at this bid · {money.format(bidProfit.total)} total</summary>
+              <p>{money.format(bidProfit.perAcre)}/ac after already priced sales and recorded fees.</p>
+            </details> : bidProfit ? <p>{comparison ? 'Profit if all unpriced grain sells at this bid' : localBid ? 'Profit at fresh bid' : 'Projected profit'} <strong>{money.format(bidProfit.perAcre)}/ac · {money.format(bidProfit.total)} total</strong></p> : <p>Sales exceed production. Review your commitments.</p>}
             {grain && canEditFarmModule(profile, 'grain')
               ? <WeeklyMarketing workspace={grain} estimate={marketingChoice.estimate} position={marketingPosition} budgetId={marketingChoice.budget.id} />
               : <Link className="secondary-action" to="/grain/plan" state={{ kind: 'budget-plan', budgetId: marketingChoice.budget.id, fromToday: true }}>Review marketing plan</Link>}

@@ -578,7 +578,7 @@ export class MockGrainRepository implements GrainRepository {
     await this.replaceMarketingPlanTargets(scope, [...existing, ...targets])
   }
   async saveCashBid(bid: CashBid) {
-    if (!Number.isFinite(bid.basis) || (bid.cash_price !== null && (!Number.isFinite(bid.cash_price) || bid.cash_price < 0)) || (bid.delivery_start && bid.delivery_end && bid.delivery_end < bid.delivery_start)) throw new Error('Enter a valid basis, cash price, and delivery window.')
+    if ((bid.basis !== null && !Number.isFinite(bid.basis)) || (bid.cash_price !== null && (!Number.isFinite(bid.cash_price) || bid.cash_price < 0)) || (bid.cash_price === null && bid.basis === null) || (bid.delivery_start && bid.delivery_end && bid.delivery_end < bid.delivery_start)) throw new Error('Enter a valid cash price or basis, and delivery window.')
     // Refusal audit (LD-010): an elevator is required (1-200 characters) and the bid needs a real date.
     const elevator = bid.elevator.trim()
     if (!elevator || elevator.length > 200 || !isCalendarDate(bid.bid_date)) throw new Error('Enter the elevator and the date of this bid.')
