@@ -42,6 +42,32 @@
 .sale-preview { border-top: 1px solid var(--hairline); }
 .sale-preview summary { min-height: 48px; padding: 13px 0; color: var(--deep-green); font-size: 16px; font-weight: 700; cursor: pointer; }
 .sale-preview p { margin: 0; }
+.sale-payment {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  padding-block: 10px;
+  border-block: 1px solid var(--hairline);
+  color: var(--charcoal);
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.sale-payment [aria-live] strong { color: var(--charcoal); }
+.sale-payment label { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-width: 0; }
+.sale-payment input[type="date"] {
+  width: 164px;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  border: 1px solid var(--border, #a8b9af);
+  border-radius: 8px;
+  padding: 8px;
+  font: inherit;
+  background: white;
+  color: var(--charcoal);
+}
 .sale-inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr)); gap: 10px; margin: 12px 0; }
 .sale-inputs label { display: grid; align-content: end; gap: 5px; font-size: 16px; font-weight: 650; }
 .sale-inputs > button { align-self: end; justify-self: start; min-height: 48px; }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
+import { SalePayment, useSalePayments } from './components/SalePayment'
 import { canAccessFarmModule, canEditFarmModule, type LoadedFarmAccessProfile } from './auth/farmContext'
 import { useFarmAccess } from './auth/FarmAccessContext'
 import type { EquipmentTasksRepository, EquipmentTasksWorkspace } from './data/equipmentTasks'
@@ -146,7 +147,9 @@ export function TodayPage({ fieldsRepository, equipmentTasksRepository, notifica
   const buyerCost = grain && localBid ? elevatorCost(grain, localBid.elevator)?.cost_per_bushel : null
   const saleCost = comparison?.best.cost ?? buyerCost ?? marketingPosition?.deliveryCostPerBushel ?? 0
   const bidProfit = trialBid !== null && marketingPosition ? profitAtBid(marketingPosition, trialBid, saleCost) : null
-  const nextSaleBushels = quotes?.canPlanSale ? Math.min(quotes.remaining[0]?.gap ?? 0, quotes.remainingLimit) : 0
+  const nextSaleBushels = quotes?.nextSaleBushels ?? 0
+  const paymentFor = useSalePayments(grain, marketingChoice?.estimate, quotes)
+  const payment = paymentFor(localBid, quotes?.deliveryMonth)
   // Multiple elevators without a comparison can have non-overlapping delivery windows.
   const clearSaleChoice = comparison ? comparison.advantagePerBushel > 0
     : quotes?.matching.every(row => elevatorKey(row.bid.elevator) === elevatorKey(localBid?.elevator ?? ''))
@@ -222,9 +225,11 @@ export function TodayPage({ fieldsRepository, equipmentTasksRepository, notifica
               <p><strong>{saleImprovement === 0 ? 'Same as waiting' : `${money.format(Math.abs(saleImprovement) / 100)} ${saleImprovement > 0 ? 'more' : 'less'} than waiting`}</strong>Assumes {pricePerBu(marketingPosition.budgetBid)} later.</p>
               <p>{money.format(nextSale.profitTotal)} projected crop profit</p>
               <p>{quotes.remainingLimit.toLocaleString()} bu left {quotes.limits.ceiling === quotes.limits.preHarvestLimit ? 'under your preharvest limit' : quotes.limits.ceiling === quotes.limits.limit ? 'under your sale limit' : 'to sell'} before this sale.</p>
+              <SalePayment trial={payment} netCents={nextSale.netCents} />
               <button type="button" className="primary-action" onClick={() => {
                 const draft = { userId: profile.userId, farmId: profile.farmId, estimateId: marketingChoice.estimate.id,
                   bushels: nextSaleBushels, cashPrice: trialBid, cashBidId: localBid.id,
+                  expectedPaymentDate: payment?.date || undefined,
                   haulingPerBushel: saleCost, deliveryMonth: quotes.deliveryMonth }
                 const intent = createGrainSaleReviewIntent(draft, marketingChoice.scope)
                 if (intent) void navigate('/grain/contracts', { state: intent })

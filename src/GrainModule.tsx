@@ -1,4 +1,6 @@
-import { cropResult, productionCost } from "./data/cropTargets";
+import { cropResult, elevatorPrice, grainValueCents, productionCost } from "./data/cropTargets";
+import { saleCashNeed } from "./data/planTiming";
+import { SalePayment } from "./components/SalePayment";
 import { DraftBoundary, useDraftLock, useFormDrafts } from "./components/FormDrafts";
 import { AmendContract, ContractHistory, OpeningCrop } from "./GrainMarketing";
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
@@ -981,6 +983,7 @@ export function GrainPage({ services, canManageFarm = false }: { services: Grain
     bushels: activeSaleReviewDraft.bushels,
     cashPrice: activeSaleReviewDraft.cashPrice,
     haulingPerBushel: activeSaleReviewDraft.haulingPerBushel,
+    expectedPaymentDate: activeSaleReviewDraft.expectedPaymentDate,
     ...saleReviewBid,
   } : undefined;
   // Filter presentation only. Reconciliation, duplicate checks and saves need the complete farm.
@@ -4165,7 +4168,7 @@ export function ContractEntry({
   scope: PositionScope;
   services: GrainServices;
   onSaved: () => Promise<void>;
-  saleReview?: { bushels: number; cashPrice: number; buyer?: string; deliveryStart?: string; deliveryEnd?: string; haulingPerBushel?: number };
+  saleReview?: { bushels: number; cashPrice: number; buyer?: string; deliveryStart?: string; deliveryEnd?: string; haulingPerBushel?: number; expectedPaymentDate?: string };
   initialOffer?: FirmOffer;
   onFilled?: (contract: GrainContract) => Promise<void>;
   isSaving?: boolean;
@@ -4184,8 +4187,10 @@ export function ContractEntry({
       )
     : null;
   const [buyer, setBuyer] = useState(initialOffer?.buyer ?? saleReview?.buyer ?? "");
-  const reviewCost = !initialOffer && saleReview?.haulingPerBushel != null;
+  const reviewCost = !initialOffer && !!saleReview?.buyer && saleReview.haulingPerBushel != null;
   const [hauling, setHauling] = useState(saleReview?.haulingPerBushel?.toString() ?? "");
+  const estimatedPayment = saleReview?.buyer && elevatorKey(buyer) !== elevatorKey(saleReview.buyer)
+    ? "" : saleReview?.expectedPaymentDate ?? "";
   const deliveryCost = reviewCost ? inputAmount(hauling, 6, 999999.999999) : null;
   const costUnavailable = reviewCost && !workspace.capabilities?.contract_delivery_cost;
   const [type, setType] = useState<GrainContractType>(
@@ -4239,6 +4244,17 @@ export function ContractEntry({
   const openCash = marketingType === "delayed_price" || marketingType === "minimum_price";
   const split = type === "forward_cash" && splitPrice && !openCash;
   const purchaseCash = split && price && basis ? (Math.round(Number(price) * 1e6) + Math.round(Number(basis) * 1e6)) / 1e6 : null;
+  // Without a quoted buyer, budget hauling belongs only to the estimate.
+  const previewCost = reviewCost ? deliveryCost : saleReview?.haulingPerBushel;
+  const cashNeed = !initialOffer && previewCost != null && saleCashNeed(workspace, scope, farmCalendarDate(new Date(), workspace.fields.farm.time_zone));
+  const reviewPrice = split ? purchaseCash : inputAmount(price, 6, 999999.999999);
+  const reviewNet = cashNeed && !costUnavailable && !openCash && !landlordShare && !saleLimitMessage &&
+    (type === "forward_cash" || type === "cash_spot") &&
+    reviewPrice !== null && reviewPrice >= 0 && reviewPrice < 1_000_000 &&
+    inputAmount(bushelCount, 2, 9999999999.99) && inputAmount(fee || "0", 2, 9999999999.99) !== null &&
+    inputAmount(premium || "0", 4, 999999.9999) !== null && (!start || !end || start <= end)
+    ? grainValueCents(proposedBushels, elevatorPrice(reviewPrice, Number(premium) / 100 - previewCost)) - Math.round(Number(fee) * 100)
+    : null;
   const offerOverage = initialOffer && Number.isFinite(proposedBushels) && proposedBushels > initialOffer.bushels
     ? Math.round((proposedBushels - initialOffer.bushels) * 100) / 100
     : 0;
@@ -4535,6 +4551,10 @@ export function ContractEntry({
         </div>
       </details>
       {!detailsAvailable && <p className="contract-entry-hint">Sale date and contract terms are available after the grain contract database update.</p>}
+      {cashNeed && reviewNet !== null && <SalePayment netCents={reviewNet} trial={{
+        need: cashNeed, earliest: [cashNeed.earliest, saleDate, start].sort().at(-1)!,
+        date: marketingType === "deferred_payment" ? deferredPaymentDate : estimatedPayment,
+      }} />}
       {error && (
         <p className="form-error grain-inline-error" role="alert">
           {error}

@@ -9,7 +9,8 @@ import { type marketingLimits, netBidSummary, plannedSaleBids } from '../data/we
 import { grainBidFormat, type CashBid, type ProductionEstimate, type GrainWorkspace } from '../data/grain'
 import { formatFarmDate } from '../lib/farmDate'
 import { profitAtBid, type CurrentMarketingPosition } from '../data/currentMarketingPosition'
-import { elevatorPrice } from '../data/cropTargets'
+import { elevatorPrice, grainValueCents } from '../data/cropTargets'
+import { SalePayment, useSalePayments, type PaymentTrial } from './SalePayment'
 import type { GrainRepository } from '../data/grain'
 import { createSubmitLockMap } from '../lib/submitLock'
 import { elevatorCost, elevatorKey, type ElevatorCost } from '../data/elevatorCosts'
@@ -47,12 +48,13 @@ export function MarketingPositionSummary({ estimate, position, workspace, prefer
     const text = edits.get(scopedKey(name))?.text
     return text === undefined ? undefined : inputAmount(text, 6, 999999.999999)
   }
-  const { limits, remainingLimit, deliveryMonth: targetDeliveryMonth, needsDeliveryMonth, bidOptions, matching, comparison } =
-    plannedSaleBids(workspace, estimate, position, now, costOverride)
+  const quotes = plannedSaleBids(workspace, estimate, position, now, costOverride)
+  const { limits, remainingLimit, nextSaleBushels, deliveryMonth: targetDeliveryMonth, needsDeliveryMonth, bidOptions, matching, comparison } = quotes
+  const paymentFor = useSalePayments(workspace, estimate, quotes)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const defaultId = matching.find(row => row.bid.id === preferredBidId)?.bid.id ?? comparison?.best.bid.id ?? matching[0]?.bid.id
   const selected = bidOptions.find(row => row.bid.id === (selectedId ?? defaultId) && row.fresh)
-  const recommendationIsSelected = comparison && trial === null && selected?.bid.id === comparison.best.bid.id
+  const plannedQuote = selected?.matchesDelivery && targetDeliveryMonth && trial === null && nextSaleBushels > 0
   const comparisonHasTemporaryCost = comparison && matching.some(({ bid }) => {
     const amount = costOverride(bid.elevator)
     return amount !== undefined && amount !== (elevatorCost(workspace, bid.elevator)?.cost_per_bushel ?? position.deliveryCostPerBushel)
@@ -154,6 +156,9 @@ export function MarketingPositionSummary({ estimate, position, workspace, prefer
             {edit?.error && <p className="form-error" role="alert">{edit.error}</p>}
             <p>Bid {moneyPerBu(option.bid.cash_price ?? 0)} · <strong>Net {net === null ? 'enter a valid cost' : moneyPerBu(net)}</strong>
               {option.fresh && difference !== null && (difference === 0 ? ' · At goal' : ' · ' + moneyPerBu(Math.abs(difference)) + (difference > 0 ? ' above goal' : ' below goal'))}</p>
+            {option.fresh && option.matchesDelivery && net !== null && nextSaleBushels > 0 &&
+              <SalePayment trial={paymentFor(option.bid, option.deliveryMonth)} elevator={option.bid.elevator}
+                bushels={nextSaleBushels} netCents={grainValueCents(nextSaleBushels, net)} />}
             <button type="button" className="secondary-action" disabled={!option.fresh || haul === null || edit?.saving}
               aria-pressed={trial === null && selected?.bid.id === option.bid.id} onClick={() => { setSelectedId(option.bid.id); setTrial(null) }}>
               {trial === null && selected?.bid.id === option.bid.id ? 'Selected' : option.fresh ? `Use ${monthName(option.deliveryMonth)} bid` : 'Not current'}
@@ -169,16 +174,18 @@ export function MarketingPositionSummary({ estimate, position, workspace, prefer
           {' '}Includes priced sales, fees and settlement deductions.
         </p>}
       {position.unpricedBushels > 0 && <SalePreview estimate={estimate} position={position} limits={limits} remainingLimit={remainingLimit}
+        payment={paymentFor(selected?.bid, selected?.deliveryMonth)}
         invalidQuote={selectedHaul === null || (selectedId !== null && !selected)}
         selectedQuote={selected && selectedHaul !== null ? { bid: selected.bid, haulingPerBushel: selectedHaul, costSource, deliveryMonth: selected.deliveryMonth } : null}
         defaultBid={trial ?? (selectedHaul === null ? '' : String(selected?.bid.cash_price ?? ''))}
         onPreview={() => { if (selected) setSelectedId(selected.bid.id) }}
-        recommendedBushels={recommendationIsSelected ? comparison.bushels : undefined} />}
+        recommendedBushels={plannedQuote ? nextSaleBushels : undefined} />}
     </>}
   </aside>
 }
 
-function SalePreview({ estimate, position, limits, remainingLimit, invalidQuote, defaultBid, selectedQuote, recommendedBushels, onPreview }: SaleProps & {
+function SalePreview({ estimate, position, limits, remainingLimit, invalidQuote, defaultBid, selectedQuote, recommendedBushels, onPreview, payment }: SaleProps & {
+  payment: PaymentTrial | null
   remainingLimit: number; invalidQuote: boolean; onPreview: () => void; defaultBid: string
   selectedQuote: { bid: CashBid; haulingPerBushel: number; costSource: string; deliveryMonth: string } | null
   recommendedBushels?: number
@@ -231,13 +238,15 @@ function SalePreview({ estimate, position, limits, remainingLimit, invalidQuote,
           </dl>}
         </> : quantity && <p>{error ?? 'Check your proposed bushels and bid.'}</p>}
       </div>
+      {sale && sale.committedBushels + pending <= ceiling && <SalePayment trial={payment} netCents={sale.netCents} />}
       {sale && amount && bid !== null && profile?.farmId === estimate.farm_id && canEditFarmModule(profile, 'grain') ? <>
         <button type="button" className="primary-action" onClick={() => {
           const state = createGrainSaleReviewIntent({ userId: profile.userId, farmId: profile.farmId, estimateId: estimate.id,
             bushels: amount, cashPrice: bid, cashBidId: selectedQuote?.bid.id,
             originalCashPrice: selectedQuote?.bid.cash_price ?? undefined,
             deliveryMonth: selectedQuote?.deliveryMonth,
-            haulingPerBushel: selectedQuote?.haulingPerBushel }, estimate)
+            expectedPaymentDate: payment?.date || undefined,
+            haulingPerBushel: selectedQuote?.haulingPerBushel ?? (payment ? position.deliveryCostPerBushel : undefined) }, estimate)
           if (state) void navigate('/grain/contracts', { state })
         }}>Review sale</button>
         <p>Check the details before you add the contract. Nothing has been saved.</p>

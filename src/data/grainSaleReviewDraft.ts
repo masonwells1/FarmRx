@@ -1,4 +1,4 @@
-import type { GrainWorkspace, PositionScope } from './grain'
+import { isCalendarDate, type GrainWorkspace, type PositionScope } from './grain'
 import { inputAmount } from './decimal'
 import { deliveryWindow } from './firmOffers'
 import { farmCalendarDate } from './farmDates'
@@ -14,6 +14,7 @@ export interface GrainSaleReviewDraft {
   originalCashPrice?: number
   haulingPerBushel?: number
   deliveryMonth?: string
+  expectedPaymentDate?: string
 }
 
 export interface GrainSaleReviewIntent {
@@ -34,6 +35,7 @@ export function createGrainSaleReviewIntent(draft: GrainSaleReviewDraft, scope: 
   if (!draft.userId || draft.farmId !== scope.farm_id || !draft.estimateId ||
       !Number.isFinite(draft.bushels) || draft.bushels <= 0 || !Number.isFinite(draft.cashPrice) || draft.cashPrice < 0 ||
       (draft.cashBidId !== undefined && !draft.cashBidId) ||
+      (draft.expectedPaymentDate !== undefined && !isCalendarDate(draft.expectedPaymentDate)) ||
       (draft.deliveryMonth !== undefined && (!draft.cashBidId || !deliveryWindow(draft.deliveryMonth).start)) ||
       (draft.originalCashPrice !== undefined && (!draft.cashBidId || inputAmount(String(draft.originalCashPrice), 6, 999999.999999) !== draft.originalCashPrice)) ||
       (draft.haulingPerBushel !== undefined && inputAmount(String(draft.haulingPerBushel), 6, 999999.999999) !== draft.haulingPerBushel)) return null
