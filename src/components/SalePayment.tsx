@@ -61,7 +61,7 @@ export function SalePayment({ trial, netCents, elevator, bushels }: {
           min={earliest} max="9999-12-31" value={date} aria-invalid={status === 'invalid'} onChange={e => change(e.target.value)} />
       </label> : date && <div>Expected payment {formatFarmDate(date)}</div>}
     </>}
-    <div role="status">{outcome}{remainingCents !== null && remainingCents > 0 && <>
+    <div aria-live="polite" aria-atomic="true">{outcome}{remainingCents !== null && remainingCents > 0 && <>
       {' '}<strong>{dollars(remainingCents)} still needed</strong>
     </>}</div>
   </section>
