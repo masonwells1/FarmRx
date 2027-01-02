@@ -186,8 +186,8 @@ function SalePreview({ estimate, position, limits, remainingLimit, invalidQuote,
   const navigate = useNavigate()
   const profile = useOptionalFarmAccess()?.profile
   const [quantity, setQuantity] = useState('')
-  const [offer, setOffer] = useState<string | null>(null)
-  useEffect(() => { setOffer(null) }, [selectedQuote?.bid.id])
+  const [editedCashBid, setEditedCashBid] = useState<string | null>(null)
+  useEffect(() => { setEditedCashBid(null) }, [selectedQuote?.bid.id])
   const [later, setLater] = useState(String(position.budgetBid))
   const { committedBushels, productionBushels } = position
   const unpricedBushels = Math.round(position.unpricedBushels * 100) / 100
@@ -195,7 +195,7 @@ function SalePreview({ estimate, position, limits, remainingLimit, invalidQuote,
   const available = Math.max(0, Math.round((productionBushels - committedBushels - pending) * 100) / 100)
   const bu = (value: number) => value.toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' bu'
   const amount = inputAmount(quantity, 2, 9999999999.99)
-  const bid = inputAmount(offer ?? defaultBid, 6, 999999.999999)
+  const bid = inputAmount(editedCashBid ?? defaultBid, 6, 999999.999999)
   const rest = amount === unpricedBushels ? 0 : inputAmount(later, 6, 999999.999999)
   const error = !amount ? 'Enter bushels above zero with up to two decimals.'
     : amount > available ? 'Only ' + bu(available) + ' available after commitments and open offers.'
@@ -213,8 +213,8 @@ function SalePreview({ estimate, position, limits, remainingLimit, invalidQuote,
       {selectedQuote && <p>{selectedQuote.bid.elevator} · {monthName(selectedQuote.deliveryMonth)} delivery · {bid === selectedQuote.bid.cash_price ? formatFarmDate(selectedQuote.bid.bid_date) : 'Trial price'}. {moneyPerBu(selectedQuote.haulingPerBushel)} {selectedQuote.costSource}{bid !== null && <> · Net {moneyPerBu(elevatorPrice(bid, -selectedQuote.haulingPerBushel))}</>}</p>}
       <div className="sale-inputs">
         <label>Bushels to sell<input inputMode="decimal" value={quantity} onChange={e => setQuantity(e.target.value)} /></label>
-        {!quantity && offer === null && recommendedBushels && <button type="button" className="secondary-action" onClick={() => setQuantity(String(recommendedBushels))}>Use {bu(recommendedBushels)}</button>}
-        <label>Sale bid ($/bu)<input inputMode="decimal" value={offer ?? defaultBid} onChange={e => setOffer(e.target.value)} /></label>
+        {!quantity && editedCashBid === null && recommendedBushels && <button type="button" className="secondary-action" onClick={() => setQuantity(String(recommendedBushels))}>Use {bu(recommendedBushels)}</button>}
+        <label>Sale bid ($/bu)<input inputMode="decimal" value={editedCashBid ?? defaultBid} onChange={e => setEditedCashBid(e.target.value)} /></label>
         {amount !== unpricedBushels && <label>Later bid ($/bu)<input inputMode="decimal" value={later} onChange={e => setLater(e.target.value)} /></label>}
       </div>
       {amount !== unpricedBushels && <p>Use elevator bids before hauling. The later bid applies to all grain still unpriced.</p>}

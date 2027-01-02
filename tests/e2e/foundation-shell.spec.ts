@@ -5580,7 +5580,12 @@ test('Review sale carries the chosen October bid to one editable contract and ch
     { farm_id: farmA, elevator_key: 'river', cost_per_bushel: 0.34, updated_at: now },
     { farm_id: farmB, elevator_key: 'town', cost_per_bushel: 0.43, updated_at: now },
   ]
-  const { farm, budget, estimate, contracts, settings, targets, cashBids, planWrites, unexpected } = await cornPlanFixture(page, context, { grain_elevator_costs: elevatorCosts })
+  const steps: Record<string, unknown>[] = []
+  const { farm, budget, estimate, contracts, settings, targets, cashBids, planWrites, unexpected } = await cornPlanFixture(page, context, { grain_elevator_costs: elevatorCosts, profitability_matrix_steps: steps })
+  steps.push(...[4.30, 4.60, 4.90, 180, 200, 220].map((value, i) => ({
+    id: '00000000-0000-4000-8000-00000000732' + i, farm_id: farmA, budget_id: budget.id,
+    axis: i < 3 ? 'price' : 'yield', step_order: i % 3, value, created_at: now, updated_at: now, notes: null,
+  })))
   Object.assign(estimate, { aph_yield: 200, expected_bushels: 200000 })
   const scope = { farm_id: farmA, commodity_id: commodityId, crop_year: 2027, operating_entity_id: null, enterprise_label: null, created_at: now, updated_at: now }
   contracts.push({ ...todayRows(farm).grain_contracts![0] as object, ...scope, sale_date: '2026-07-05', bushels: 40000,
@@ -5761,6 +5766,7 @@ test('Review sale carries the chosen October bid to one editable contract and ch
   // A 10¢ rate increase affects the 40,000 legacy bushels. The 20,000 with a recorded rate stay fixed.
   await matrix.getByLabel('Extra hauling').fill('0.25')
   await expect(matrix.locator('.matrix-answer')).toContainText('-$2,800.00 total')
+  await expect(matrix.getByRole('button', { name: /200 bu\/ac, \$4\.85\/bu/ })).toHaveText('-$2,800.00')
   await expect(matrix.locator('.profit-matrix tbody tr').filter({ hasText: '200 est.' }).locator('td').last()).toHaveText('$5.23')
   await matrix.getByLabel('Extra hauling').fill('0.15')
   await expect(matrix.locator('.matrix-answer')).toContainText('$1,200.00 total')
