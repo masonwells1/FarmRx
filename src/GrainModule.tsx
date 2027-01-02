@@ -1,4 +1,4 @@
-import { cropResult, elevatorPrice, grainValueCents, productionCost } from "./data/cropTargets";
+import { cropResult, elevatorPrice, productionCost } from "./data/cropTargets";
 import { saleCashNeed } from "./data/planTiming";
 import { SalePayment } from "./components/SalePayment";
 import { DraftBoundary, useDraftLock, useFormDrafts } from "./components/FormDrafts";
@@ -97,7 +97,7 @@ import {
 } from "./data/grainPosition";
 import { fillFirmOfferFallback, firmOfferContractId } from "./data/firmOfferFill";
 import { bidDate, latestAlertEligibleCashBid, marketedPercentLabel, validateAlertEmails, validateMarketingAlertRule } from "./data/marketingAlerts";
-import { marketingLimits } from "./data/weeklyMarketing";
+import { availableSaleBushels, marketingLimits } from "./data/weeklyMarketing";
 import { normalizeBidDelivery } from "./data/todayMarketing";
 import { reviewQuote, takeGrainSaleReviewDraft, type GrainSaleReviewDraft, type GrainSaleReviewIntent } from "./data/grainSaleReviewDraft";
 
@@ -110,12 +110,13 @@ const money = new Intl.NumberFormat("en-US", {
 
 function contractWarningLimit(workspace: GrainWorkspace, scope: PositionScope, saleLimit: number | null) {
   const production = activeProductionForScope(workspace, scope);
-  const { preHarvestLimit } = marketingLimits(workspace, scope, production);
+  const { preHarvestLimit, ceiling } = marketingLimits(workspace, scope, production);
   const effectiveLimit = preHarvestLimit === null
     ? saleLimit
     : saleLimit === null ? preHarvestLimit : Math.min(preHarvestLimit, saleLimit);
   return {
     limit: effectiveLimit,
+    ceiling: Math.min(ceiling, saleLimit ?? production),
     label: preHarvestLimit !== null && (saleLimit === null || preHarvestLimit <= saleLimit) ? "preharvest limit" : "sale limit",
   };
 }
@@ -4248,12 +4249,13 @@ export function ContractEntry({
   const previewCost = reviewCost ? deliveryCost : saleReview?.haulingPerBushel;
   const cashNeed = !initialOffer && previewCost != null && saleCashNeed(workspace, scope, farmCalendarDate(new Date(), workspace.fields.farm.time_zone));
   const reviewPrice = split ? purchaseCash : inputAmount(price, 6, 999999.999999);
-  const reviewNet = cashNeed && !costUnavailable && !openCash && !landlordShare && !saleLimitMessage &&
+  const available = availableSaleBushels(warningLimit.ceiling, contracted, pendingBeforeProposal);
+  const reviewNetBid = cashNeed && !costUnavailable && !openCash && !landlordShare && !saleLimitMessage && proposedBushels <= available &&
     (type === "forward_cash" || type === "cash_spot") &&
     reviewPrice !== null && reviewPrice >= 0 && reviewPrice < 1_000_000 &&
     inputAmount(bushelCount, 2, 9999999999.99) && inputAmount(fee || "0", 2, 9999999999.99) !== null &&
     inputAmount(premium || "0", 4, 999999.9999) !== null && (!start || !end || start <= end)
-    ? grainValueCents(proposedBushels, elevatorPrice(reviewPrice, Number(premium) / 100 - previewCost)) - Math.round(Number(fee) * 100)
+    ? elevatorPrice(reviewPrice, Number(premium) / 100 - previewCost)
     : null;
   const offerOverage = initialOffer && Number.isFinite(proposedBushels) && proposedBushels > initialOffer.bushels
     ? Math.round((proposedBushels - initialOffer.bushels) * 100) / 100
@@ -4551,8 +4553,8 @@ export function ContractEntry({
         </div>
       </details>
       {!detailsAvailable && <p className="contract-entry-hint">Sale date and contract terms are available after the grain contract database update.</p>}
-      {cashNeed && reviewNet !== null && <SalePayment netCents={reviewNet} trial={{
-        need: cashNeed, earliest: [cashNeed.earliest, saleDate, start].sort().at(-1)!,
+      {cashNeed && reviewNetBid !== null && <SalePayment bushels={proposedBushels} netPerBushel={reviewNetBid} feeCents={Math.round(Number(fee) * 100)} trial={{
+        need: cashNeed, available, earliest: [cashNeed.earliest, saleDate, start].sort().at(-1)!,
         date: marketingType === "deferred_payment" ? deferredPaymentDate : estimatedPayment,
       }} />}
       {error && (

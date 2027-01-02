@@ -9,7 +9,7 @@ import { type marketingLimits, netBidSummary, plannedSaleBids } from '../data/we
 import { grainBidFormat, type CashBid, type ProductionEstimate, type GrainWorkspace } from '../data/grain'
 import { formatFarmDate } from '../lib/farmDate'
 import { profitAtBid, type CurrentMarketingPosition } from '../data/currentMarketingPosition'
-import { elevatorPrice, grainValueCents } from '../data/cropTargets'
+import { elevatorPrice } from '../data/cropTargets'
 import { SalePayment, useSalePayments, type PaymentTrial } from './SalePayment'
 import type { GrainRepository } from '../data/grain'
 import { createSubmitLockMap } from '../lib/submitLock'
@@ -158,7 +158,7 @@ export function MarketingPositionSummary({ estimate, position, workspace, prefer
               {option.fresh && difference !== null && (difference === 0 ? ' · At goal' : ' · ' + moneyPerBu(Math.abs(difference)) + (difference > 0 ? ' above goal' : ' below goal'))}</p>
             {option.fresh && option.matchesDelivery && net !== null && nextSaleBushels > 0 &&
               <SalePayment trial={paymentFor(option.bid, option.deliveryMonth)} elevator={option.bid.elevator}
-                bushels={nextSaleBushels} netCents={grainValueCents(nextSaleBushels, net)} />}
+                bushels={nextSaleBushels} netPerBushel={net} />}
             <button type="button" className="secondary-action" disabled={!option.fresh || haul === null || edit?.saving}
               aria-pressed={trial === null && selected?.bid.id === option.bid.id} onClick={() => { setSelectedId(option.bid.id); setTrial(null) }}>
               {trial === null && selected?.bid.id === option.bid.id ? 'Selected' : option.fresh ? `Use ${monthName(option.deliveryMonth)} bid` : 'Not current'}
@@ -209,6 +209,7 @@ function SalePreview({ estimate, position, limits, remainingLimit, invalidQuote,
     : bid === null ? 'Enter an elevator bid of zero or more with up to six decimals.'
     : rest === null ? 'Enter a later bid of zero or more with up to six decimals.' : null
   const sale = !invalidQuote && !error && amount && bid !== null && rest !== null ? proposedSale(position, amount, bid, rest, pending, selectedQuote?.haulingPerBushel) : null
+  const netBid = bid === null ? null : elevatorPrice(bid, -(selectedQuote?.haulingPerBushel ?? position.deliveryCostPerBushel))
   const waiting = sale && rest !== null && sale.unpricedBushels > 0 ? profitAtBid(position, rest) : null
   const change = waiting && sale ? Math.round(sale.profitTotal * 100) - Math.round(waiting.total * 100) : 0
 
@@ -238,7 +239,9 @@ function SalePreview({ estimate, position, limits, remainingLimit, invalidQuote,
           </dl>}
         </> : quantity && <p>{error ?? 'Check your proposed bushels and bid.'}</p>}
       </div>
-      {sale && sale.committedBushels + pending <= ceiling && <SalePayment trial={payment} netCents={sale.netCents} />}
+      {netBid !== null && !invalidQuote && remainingLimit > 0 &&
+        ((!quantity && netBid > 0) || (sale && amount && amount <= remainingLimit)) &&
+        <SalePayment trial={payment} bushels={amount} netPerBushel={netBid} onTry={value => setQuantity(String(value))} />}
       {sale && amount && bid !== null && profile?.farmId === estimate.farm_id && canEditFarmModule(profile, 'grain') ? <>
         <button type="button" className="primary-action" onClick={() => {
           const state = createGrainSaleReviewIntent({ userId: profile.userId, farmId: profile.farmId, estimateId: estimate.id,

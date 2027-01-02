@@ -44,6 +44,11 @@ function planProgress(workspace: GrainWorkspace, scope: PositionScope, position:
   return { targets, remaining }
 }
 
+// Open offers reserve capacity but do not fulfill a target. Round down to sellable hundredths.
+export function availableSaleBushels(ceiling: number, committed: number, pending: number) {
+  return Math.max(0, Math.floor((ceiling - committed - pending) * 100 + 1e-6) / 100)
+}
+
 export function plannedSaleBids(workspace: GrainWorkspace, scope: PositionScope, position: CurrentMarketingPosition,
   now: Date, costOverride?: (name: string) => number | null | undefined) {
   const today = farmCalendarDate(now, workspace.fields.farm.time_zone)
@@ -53,9 +58,7 @@ export function plannedSaleBids(workspace: GrainWorkspace, scope: PositionScope,
   const deliveryMonth = first && limits.settings?.timing_by_month[first.target.target_month]?.delivery_month?.slice(0, 7)
   const bidOptions = manualCashBidsForDelivery(workspace, scope, today, now, deliveryMonth)
   const matching = bidOptions.filter(row => row.fresh && row.matchesDelivery)
-  // Open offers reserve capacity but do not fulfill a target. Round down to sellable hundredths.
-  const room = limits.ceiling - position.committedBushels - limits.pending
-  const remainingLimit = Math.max(0, Math.floor(room * 100 + 1e-6) / 100)
+  const remainingLimit = availableSaleBushels(limits.ceiling, position.committedBushels, limits.pending)
   const canPlanSale = !!first && remainingLimit > 0 && (!first.target.deadline || first.target.deadline >= today)
   const nextSaleBushels = canPlanSale ? Math.min(first.gap, remainingLimit) : 0
   const comparison = canPlanSale && deliveryMonth && deliveryMonth >= today.slice(0, 7) && matching.length > 1

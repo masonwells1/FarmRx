@@ -5784,8 +5784,10 @@ test('Review sale carries the chosen October bid to one editable contract and ch
   expect(unexpected).toEqual([])
 })
 
-test('Cash deadline counts a proposed sale only when its estimated payment meets the deadline', async ({ page, context }) => {
+async function cornCashGoalFixture(page: Page, context: BrowserContext) {
   await page.clock.setFixedTime(new Date(now))
+  const offers: object[] = []
+  const saleLimits: object[] = []
   const costs = [
     { farm_id: farmA, elevator_key: 'town', cost_per_bushel: 0.15, updated_at: now },
     { farm_id: farmA, elevator_key: 'river', cost_per_bushel: 0.34, updated_at: now },
@@ -5794,6 +5796,8 @@ test('Cash deadline counts a proposed sale only when its estimated payment meets
     grain_elevator_costs: costs,
     grain_settlements: [],
     grain_settlement_payments: [],
+    firm_offers: offers,
+    grain_sale_limits: saleLimits,
   })
   Object.assign(estimate, { aph_yield: 200, expected_bushels: 200000 })
   const scope = { farm_id: farmA, commodity_id: commodityId, crop_year: 2027, operating_entity_id: null, enterprise_label: null, created_at: now, updated_at: now }
@@ -5811,6 +5815,11 @@ test('Cash deadline counts a proposed sale only when its estimated payment meets
     { ...quote, id: '00000000-0000-4000-8000-000000007332', elevator: 'Town', bid_date: '2026-07-14', cash_price: 5.10 },
     { ...quote, id: '00000000-0000-4000-8000-000000007333', elevator: 'River', bid_date: '2026-07-15', cash_price: 5.35 })
   await page.route('https://*.supabase.co/functions/v1/deliver-grain-alert', route => fulfillJson(route, {}))
+  return { scope, contracts, settingsRow, cashBids, offers, saleLimits, planWrites, unexpected }
+}
+
+test('Cash deadline counts a proposed sale only when its estimated payment meets the deadline', async ({ page, context }) => {
+  const { contracts, settingsRow, cashBids, planWrites, unexpected } = await cornCashGoalFixture(page, context)
   await page.goto('/today')
   const saleToday = page.getByRole('region', { name: 'Next planned sale' })
   const todayCash = saleToday.getByRole('region', { name: 'Cash deadline' })
@@ -5819,12 +5828,15 @@ test('Cash deadline counts a proposed sale only when its estimated payment meets
   const todayDate = todayCash.getByLabel('Expected payment date')
   await expect(todayDate).toHaveValue('2027-12-15')
   await expect(todayCash).toContainText('After the deadline')
+  await expect(todayCash).not.toContainText('bu total')
   await expect(todayCash).toContainText('$185,000.00 still needed')
   await todayDate.fill('2027-09-30')
   await expect(todayCash).toContainText('Earliest payment is Oct 1, 2027')
+  await expect(todayCash).not.toContainText('bu total')
   await expect(todayCash).toContainText('$185,000.00 still needed')
   await todayDate.fill('2027-11-01')
   await expect(todayCash).toContainText('$84,800.00 still needed')
+  await expect(todayCash).toContainText('36,927 bu total for the cash goal (16,927 bu more)')
   await expect(todayCash).toContainText('Estimate only')
   await saleToday.getByRole('button', { name: 'Review 20,000 bu sale' }).click()
   const contractForm = page.locator('form.contract-entry')
@@ -5835,11 +5847,16 @@ test('Cash deadline counts a proposed sale only when its estimated payment meets
   await expect(contractForm.getByLabel('Sales arrangement')).toHaveValue('')
   await contractForm.getByLabel('Fees, total dollars').fill('250')
   await expect(reviewCash).toContainText('$85,050.00 still needed')
+  await expect(reviewCash).toContainText('36,977 bu total')
+  await contractForm.getByLabel('Premium, cents per bu').fill('10')
+  await expect(reviewCash).toContainText('36,253 bu total')
+  await contractForm.getByLabel('Premium, cents per bu').fill('0')
   await contractForm.getByLabel('Sales arrangement').selectOption('deferred_payment')
   await expect(reviewCash.locator('input')).toHaveCount(0)
   await expect(contractForm.getByLabel('Payment date')).toHaveValue('')
   await contractForm.getByLabel('Payment date').fill('2027-11-02')
   await expect(reviewCash).toContainText('After the deadline')
+  await expect(reviewCash).not.toContainText('bu total')
   await expect(reviewCash).toContainText('$185,000.00 still needed')
   await contractForm.getByLabel('Payment date').fill('2027-11-01')
   await expect(reviewCash).toContainText('$85,050.00 still needed')
@@ -5873,6 +5890,8 @@ test('Cash deadline counts a proposed sale only when its estimated payment meets
   await expect(row('Town')).toContainText('After the deadline')
   await townDate.fill('2027-11-01')
   await expect(row('Town').getByRole('region', { name: 'Cash deadline' })).toContainText('$86,000.00 still needed')
+  await expect(row('Town')).toContainText('37,374 bu total')
+  await expect(row('River')).toContainText('36,927 bu total')
   await expect(townDate).toHaveValue('2027-11-01')
   await expect(riverDate).toHaveValue('2027-11-01')
 
@@ -5884,7 +5903,18 @@ test('Cash deadline counts a proposed sale only when its estimated payment meets
   await expect(previewDate).toHaveValue('2027-11-01')
   await previewDate.fill('2027-12-15')
   await expect(previewCash).toContainText('After the deadline')
+  await expect(previewCash.getByRole('button')).toHaveCount(0)
   await previewDate.fill('2027-11-01')
+  await whatIf.getByLabel('Bushels to sell').fill('36926')
+  await expect(previewCash).toContainText('$0.74 still needed')
+  await previewCash.getByRole('button', { name: 'Try 36,927 bu' }).click()
+  await expect(whatIf.getByLabel('Bushels to sell')).toHaveValue('36927')
+  await expect(previewCash).toContainText('$185,004.27 net')
+  await expect(previewCash).toContainText('Would cover')
+  await expect(previewCash.getByRole('button')).toHaveCount(0)
+  await whatIf.getByLabel('Bushels to sell').fill('36926.15')
+  await expect(previewCash).toContainText('Would cover')
+  await expect(previewCash.getByRole('button')).toHaveCount(0)
   await whatIf.getByLabel('Bushels to sell').fill('20000')
   await expect(previewCash).toContainText('$84,800.00 still needed')
   await whatIf.getByLabel('Bushels to sell').fill('10000')
@@ -5903,6 +5933,7 @@ test('Cash deadline counts a proposed sale only when its estimated payment meets
   const unknownCash = noPaymentToday.getByRole('region', { name: 'Cash deadline' })
   await expect(unknownCash.getByLabel('Expected payment date')).toHaveValue('')
   await expect(unknownCash).toContainText('Check the payment date')
+  await expect(unknownCash).not.toContainText('bu total')
   const review = noPaymentToday.getByRole('button', { name: 'Review 20,000 bu sale' })
   await expect(review).toBeEnabled()
   await review.click()
@@ -5932,11 +5963,14 @@ test('Cash deadline counts a proposed sale only when its estimated payment meets
   cashBids.length = 0
   await page.goto('/grain/plan')
   await whatIf.getByText('What if I sell?').click()
-  await whatIf.getByLabel('Bushels to sell').fill('20000')
   await whatIf.getByLabel('Sale bid').fill('5.10')
   await previewDate.fill('2027-09-30')
   await expect(previewCash).toContainText('Earliest payment is Oct 1, 2027')
   await previewDate.fill('2027-11-01')
+  await expect(whatIf.getByLabel('Bushels to sell')).toHaveValue('')
+  await previewCash.getByRole('button', { name: 'Try 37,374 bu' }).click()
+  await expect(whatIf.getByLabel('Bushels to sell')).toHaveValue('37374')
+  await whatIf.getByLabel('Bushels to sell').fill('20000')
   await expect(previewCash).toContainText('$86,000.00 still needed')
   await whatIf.getByRole('button', { name: 'Review sale' }).click()
   await contractForm.getByLabel('Buyer').fill('Other elevator')
@@ -5955,6 +5989,30 @@ test('Cash deadline counts a proposed sale only when its estimated payment meets
   await contractForm.getByLabel('Payment date').fill('2027-11-01')
   await expect(reviewCash).toContainText('$86,000.00 still needed')
   await expect(contractForm.getByLabel('Hauling and fees ($/bu)')).toHaveCount(0)
+  expect([contracts.length, planWrites()]).toEqual([1, 0])
+  expect(unexpected).toEqual([])
+})
+
+test('Cash deadline counts open offers and honors the tighter sale limit through review', async ({ page, context }) => {
+  const { scope, offers, saleLimits, contracts, settingsRow, planWrites, unexpected } = await cornCashGoalFixture(page, context)
+  settingsRow.timing_by_month['2027-07-01'].payment_date = '2027-11-01'
+  offers.push({ ...scope, id: '00000000-0000-4000-8000-000000007334', status: 'open', buyer: 'Town', offer_type: 'cash',
+    expires_on: null, bushels: 5000, price: 5.20, basis: null, contract_month: '2027-10', filled_contract_id: null, delivery_location: null, notes: null })
+  await page.goto('/today')
+  const nextSale = page.getByRole('region', { name: 'Next planned sale' })
+  const cash = nextSale.getByRole('region', { name: 'Cash deadline' })
+  await expect(cash).toContainText('35,000 bu available')
+  await expect(cash).toContainText('$9,650.00 short')
+  await expect(cash).not.toContainText('36,927 bu')
+  saleLimits.push({ ...scope, id: '00000000-0000-4000-8000-000000007335', sale_limit_bushels: 75000 })
+  await page.goto('/today')
+  await expect(cash).toContainText('30,000 bu available')
+  await expect(cash).toContainText('$34,700.00 short')
+  await nextSale.getByRole('button', { name: 'Review 20,000 bu sale' }).click()
+  const form = page.locator('form.contract-entry')
+  await form.getByLabel('Fees, total dollars').fill('250')
+  await expect(form).toContainText('30,000 bu available')
+  await expect(form).toContainText('$34,950.00 short')
   expect([contracts.length, planWrites()]).toEqual([1, 0])
   expect(unexpected).toEqual([])
 })

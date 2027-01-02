@@ -225,7 +225,7 @@ export function TodayPage({ fieldsRepository, equipmentTasksRepository, notifica
               <p><strong>{saleImprovement === 0 ? 'Same as waiting' : `${money.format(Math.abs(saleImprovement) / 100)} ${saleImprovement > 0 ? 'more' : 'less'} than waiting`}</strong>Assumes {pricePerBu(marketingPosition.budgetBid)} later.</p>
               <p>{money.format(nextSale.profitTotal)} projected crop profit</p>
               <p>{quotes.remainingLimit.toLocaleString()} bu left {quotes.limits.ceiling === quotes.limits.preHarvestLimit ? 'under your preharvest limit' : quotes.limits.ceiling === quotes.limits.limit ? 'under your sale limit' : 'to sell'} before this sale.</p>
-              <SalePayment trial={payment} netCents={nextSale.netCents} />
+              <SalePayment trial={payment} bushels={nextSaleBushels} netPerBushel={elevatorPrice(trialBid, -saleCost)} />
               <button type="button" className="primary-action" onClick={() => {
                 const draft = { userId: profile.userId, farmId: profile.farmId, estimateId: marketingChoice.estimate.id,
                   bushels: nextSaleBushels, cashPrice: trialBid, cashBidId: localBid.id,
